@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.6.3)
+    WinUpdateLock GUI (v0.6.4)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -61,6 +61,8 @@ $script:SelResult = $null
 $script:SelDialog = $null
 $script:SelShownIndices = @()
 $script:SelFeatureCheck = $null
+$script:SelTimedOut = $false
+$script:SelTimer = $null
 $script:IconPath = Join-Path $PSScriptRoot 'assets\win-updatelock.ico'
 $script:AppIcon = $null
 try {
@@ -255,6 +257,8 @@ function Show-UpdateSelection {
     $script:SelResult = $null
     $script:SelShownIndices = @()
     $script:SelFeatureCheck = $null
+    $script:SelTimedOut = $false
+    $script:SelTimer = $null
     $script:SelDialog = New-Object System.Windows.Forms.Form
     $script:SelDialog.Text = '选择要安装的更新'
     $script:SelDialog.ClientSize = New-Object System.Drawing.Size(620, 430)
@@ -355,8 +359,26 @@ function Show-UpdateSelection {
     $script:SelDialog.Controls.Add($btnCancel)
     $script:SelDialog.CancelButton = $btnCancel
 
+    $script:SelTimer = New-Object System.Windows.Forms.Timer
+    $script:SelTimer.Interval = 3000
+    $script:SelTimer.Add_Tick({
+        if (-not $script:SelDialog) { return }
+        try {
+            if ($script:SelDialog.IsDisposed) { return }
+            if (-not (Test-UpdateModeActive)) {
+                $script:SelTimedOut = $true
+                $script:SelResult = $null
+                if ($script:SelTimer) { $script:SelTimer.Stop() }
+                $script:SelDialog.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+                $script:SelDialog.Close()
+            }
+        } catch { }
+    })
+    $script:SelTimer.Start()
+
     $script:SelDialog.Add_FormClosing({
         param($sender, $e)
+        if ($script:SelTimer) { $script:SelTimer.Stop() }
         if ($script:SelDialog.DialogResult -eq [System.Windows.Forms.DialogResult]::None) {
             $script:SelResult = $null
             $script:SelDialog.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
@@ -368,6 +390,10 @@ function Show-UpdateSelection {
     $script:SelDialog.Dispose()
     $script:SelDialog = $null
     $script:SelFeatureCheck = $null
+    if ($script:SelTimer) {
+        try { $script:SelTimer.Stop(); $script:SelTimer.Dispose() } catch { }
+        $script:SelTimer = $null
+    }
     return $result
 }
 
@@ -391,6 +417,10 @@ function Invoke-UpdateQueryResult {
     }
     $featureCount = @($items | Where-Object { $_.PSObject.Properties['IsFeature'] -and [bool]$_.IsFeature }).Count
     $indices = Show-UpdateSelection -Items $items -FeatureCount $featureCount
+    if ($script:SelTimedOut) {
+        Update-UiState
+        Show-UiMessage '等待超时，Windows 更新已自动重新上锁，本次更新选择已取消。' 'WinUpdateLock' 'Information'
+    }
     if ($null -eq $indices) { $indices = @() }
     $indices = @($indices)
     if ($indices.Count -eq 0) {
