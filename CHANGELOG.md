@@ -26,10 +26,15 @@
 - T71：隔离副本运行卸载脚本：自定义位置日志被删除，DataPath 删除，临时任务和测试快捷方式被清理；真实 ProgramData 和公共启动器未受影响
 - 见 docs/TESTING.md v0.7.1
 
-### 未覆盖
+### 未覆盖（发布时）
 
-- UAC 弹窗路径：本机 EnableLUA=0。临时设置 EnableLUA=1 和 PromptOnSecureDesktop=0 后，用 runas /trustlevel 启动非管理员实例，未出现 UAC 弹窗；随后已恢复 EnableLUA=0/PromptOnSecureDesktop=1。要真正覆盖它，需要在启用 UAC 的环境里重启后测试
+- UAC 弹窗路径：本机 EnableLUA=0。临时设置 EnableLUA=1 和 PromptOnSecureDesktop=0 后，用 runas /trustlevel 启动非管理员实例，未出现 UAC 弹窗；随后已恢复 EnableLUA=0/PromptOnSecureDesktop=1。要真正覆盖它，需要在启用 UAC 的环境里重启后测试（后续重启后已由用户确认覆盖，见“后续验证补充”）
 - “更改...”的文件夹选择器使用系统对话框；已验证按钮能打开它并触发目录变更，但没有对指定临时目录完成稳定的键盘自动化选择（该次变更已还原）。目录迁移逻辑由 T66 覆盖
+
+### 后续验证补充（2026-12-31 重启后）
+
+- UAC 弹窗路径：重启后 EnableLUA=1 生效；用户现场反馈 UAC 弹窗已覆盖（本会话为非管理员，不能读取管理员级 UAC 日志，按用户反馈记录）
+- UAC 后台占用：Appinfo 是 Windows 自带 Manual 启动服务，当前 Running，只在独立 svchost 中运行；15 秒空闲采样 CPU 增量 0 秒、工作集约 3.2 MB、线程 3、句柄约 260；空闲时没有 consent.exe 常驻。按用户要求保持 UAC 开启
 
 ### 已知限制
 

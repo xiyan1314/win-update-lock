@@ -1,5 +1,18 @@
 # 测试记录
 
+## v0.7.1 UAC 重启后验证（2026-12-31）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T74 | UAC 弹窗路径（重启后） | 2026-12-31 22:44:40 重启完成，EnableLUA=1 生效；本会话为 Medium 完整性、IsAdmin=False。用户现场反馈：UAC 弹窗覆盖。因当前会话非管理员，无法读取管理员级 UAC 日志；UAC/Operational 无事件、Security 4688 不可用，本项以用户反馈为准 |
+| T75 | UAC 后台占用 | Appinfo（Application Information）是 Windows 自带 Manual 启动服务，当前 Running；只在独立 svchost 中承载 Appinfo（pid 11704）。15 秒空闲采样 CPU 增量 0 秒，工作集约 3.2 MB、线程 3、句柄约 260；无常驻 consent.exe。按用户要求保持 UAC 开启 |
+
+### 备注
+
+- 当前 UAC 配置：EnableLUA=1、ConsentPromptBehaviorAdmin=5、PromptOnSecureDesktop=1。
+- 本次是发布后的验证补记，不改动已发布的 v0.7.1 标签；v0.7.1 节内 T73 记录的是重启前的临时尝试。
+- UAC 开启后，每次需要管理员权限的启动都会出现 UAC 确认；本次检查关注空闲后台资源，没有发现常驻的 UAC 弹窗进程。
+
 ## v0.7.1（2026-12-31）
 
 | 编号 | 测试 | 结果 |
@@ -18,7 +31,7 @@
 - 自动化设置窗口、数据与历史窗口、确认框时，UIA 的桌面根节点没有列出部分 owned 窗口；通过 EnumWindows + AutomationElement.FromHandle 取得句柄后操作。该现象不影响实际手工操作。
 - 测试过程中曾通过文件夹选择器把日志目录改到 ProgramData 下的一个意外目录；已用 Core 的 Set-UpdateLogDirectory 移回默认并清理空目录，真实 settings.json 最终 LogDir 为默认，日志文件已恢复。
 - 图标只验证了 Shell 提取结果；没有重新登录/重启资源管理器来验证桌面图标的实时刷新显示。
-- UAC 部分的本机状态已恢复为原来的关闭；尝试启用 UAC 未重启，不构成“已启用 UAC 环境下的弹窗路径”验证。
+- 该次发布前对 UAC 的临时尝试未成功；重启后 UAC 弹窗路径已由 T74 补充（用户现场反馈），UAC 目前保持开启。
 
 ## v0.7.0 补充覆盖（2026-12-31）
 
