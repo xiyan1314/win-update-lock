@@ -1,5 +1,50 @@
 # Changelog
 
+## v0.6.0 - 2026-12-31
+
+### 新增
+
+- 键盘快捷键（主窗口）
+  - F1 显示快捷键帮助
+  - F5 刷新状态
+  - Ctrl+E 我要更新
+  - Ctrl+L 锁定更新
+  - Ctrl+U 永久解锁
+  - Ctrl+Shift+U 检查软件更新
+- “更多...”菜单：检查软件更新、快捷键、卸载 WinUpdateLock
+- WinUpdateLock 自身软件更新
+  - 从 GitHub 仓库 tags 中确定最新版本
+  - 下载对应标签的源码压缩包，校验版本号和 PowerShell 语法
+  - 更新前备份当前程序文件到 ProgramData 下的 app-backups
+  - 复制失败时回滚；更新完成后需要重启程序
+  - 命令行 -Action checkupdate 和 -Action updateapp
+  - Windows 更新会话进行中禁止安装软件更新
+- 卸载程序 Uninstall.ps1 / Uninstall.cmd
+  - 永久恢复 Windows 更新
+  - 删除 WinUpdateLock 的计划任务、快捷方式、数据目录和程序目录
+  - 恢复 Windows 更新失败时停止删除
+  - -Force、-KeepData、-KeepFiles、-WaitForPid、-DataPath 选项（部分用于维护/测试）
+  - GUI“更多...”菜单中的卸载入口会启动卸载脚本并退出
+- 托盘菜单增加检查软件更新、卸载 WinUpdateLock 项
+- GUI 底部增加 F1 快捷键提示
+
+### 修复
+
+- 卸载脚本的隔离测试参数改名为 -DataPath，避免与 Core 的 $script:DataDir 变量同名而被覆盖
+
+### 验证
+
+- F1、Ctrl+L、Ctrl+Shift+U 通过实际按键注入验证
+- CLI 与 GUI 软件更新在隔离副本中从 0.4.1 更新到远端标签 0.5.0，备份/下载/应用/版本校验通过
+- 卸载脚本在隔离副本中验证了计划任务、快捷方式、测试数据、程序目录的删除
+- 见 docs/TESTING.md T30–T34
+
+### 已知限制
+
+- 卸载脚本的 Windows 更新恢复步骤在隔离测试中跳过了（Invoke-Unlock 本身已另行验证）；GUI 的卸载入口没有跑完整卸载
+- 软件更新依赖 GitHub 网络访问，且不验证发布签名
+- 未在工作区里对 Ctrl+E、Ctrl+U、F5 逐一按键注入（它们共用同一按键分发逻辑）
+
 ## v0.5.0 - 2026-12-31
 
 ### 新增

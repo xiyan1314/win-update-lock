@@ -8,7 +8,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet('menu', 'lock', 'unlock', 'update', 'status', 'help', 'autolock')]
+    [ValidateSet('menu', 'lock', 'unlock', 'update', 'status', 'help', 'autolock', 'checkupdate', 'updateapp')]
     [string]$Action = 'menu',
 
     [switch]$DryRun,
@@ -40,6 +40,26 @@ switch ($Action) {
     'status' { Write-Get-Status }
     'help' { Show-Help }
     'autolock' { Remove-UpdateWatchdog; Invoke-Lock }
+    'checkupdate' {
+        try {
+            $info = Get-AppUpdateInfo
+            if ($info.UpdateAvailable) {
+                Write-Host ('发现新版本 ' + $info.LatestVersion + '（当前 ' + $info.CurrentVersion + '）')
+            } else {
+                Write-Host ('当前已是最新版本 ' + $info.CurrentVersion)
+            }
+        } catch { Write-Host ('检查更新失败: ' + $_.Exception.Message) }
+    }
+    'updateapp' {
+        try {
+            $res = Invoke-AppUpdate
+            if ($res.Installed) {
+                Write-Host ('软件更新已安装: ' + $res.NewVersion + '；请重新打开程序。旧文件备份在: ' + $res.BackupDir)
+            } else {
+                Write-Host $res.Message
+            }
+        } catch { Write-Host ('软件更新失败: ' + $_.Exception.Message) }
+    }
     default { Show-Menu }
 }
 

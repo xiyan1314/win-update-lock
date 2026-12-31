@@ -10,9 +10,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.5.0**（图形界面 + 托盘图标 + 单实例 + 更新模式 + 更新超时自动上锁 + 命令行）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
-
-> v0.5.0：使用“我要更新”时，Windows 更新服务临时放开，但自动更新任务和策略保持关闭，只安装你勾选的更新；原始备份不会被更新会话覆盖。
+当前版本：**v0.6.0**（图形界面 + 命令行的 Windows 更新控制；快捷键、自身软件更新、卸载程序、托盘、单实例、更新模式、超时守护）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
 
 ![WinUpdateLock 图形界面](docs/screenshot-gui.png)
 
@@ -24,8 +22,11 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **我要更新**：临时解锁 → 查询 Windows 更新 → 选择更新（功能升级默认隐藏）→ 下载、安装 → 自动重新上锁
 - **更新模式**：更新期间只放开 Windows 更新服务；自动更新任务和策略保持关闭，只安装你明确勾选的更新
 - **GUI**：状态卡片、锁定、永久解锁、更新选择、最近操作日志；耗时操作在后台任务中执行，界面不会卡住
-- **托盘图标**：最小化到系统托盘，双击恢复窗口；右键托盘菜单显示当前状态，并可快速锁定/永久解锁、打开窗口或退出
+- **托盘图标**：最小化到系统托盘，双击恢复窗口；右键托盘菜单显示当前状态，并可快速锁定/永久解锁、检查软件更新、卸载 WinUpdateLock、打开窗口或退出
 - **单实例**：再次启动只会唤醒已运行窗口，不会出现第二个托盘图标
+- **快捷键**：F1 帮助、F5 刷新、Ctrl+E 我要更新、Ctrl+L 锁定、Ctrl+U 永久解锁、Ctrl+Shift+U 检查软件更新
+- **软件更新（自身）**：从 GitHub 标签检查并下载 WinUpdateLock 新版本，自动备份旧文件，重启后生效
+- **卸载程序**：一键永久恢复 Windows 更新，并删除计划任务、快捷方式、数据与程序文件
 - **更新超时保护**：选择更新或安装阶段若长时间未完成，会由 SYSTEM 计划任务自动重新上锁（即使 GUI 被强制结束）
 - **可回滚**：全部通过 Windows 自带机制（服务、计划任务、策略、注册表权限）实现，没有内核驱动
 
@@ -43,6 +44,8 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
    - **刷新状态**：重新读取服务、任务、策略、备份和日志
    - **最小化/托盘**：点最小化后窗口隐藏到系统托盘；双击托盘图标恢复窗口；右键托盘菜单可查看状态、快捷锁定/解锁、打开窗口或退出。点关闭按钮(X)会直接退出程序
    - **单实例**：重复启动会通知已运行的窗口显示并退出（程序需要管理员权限，重复启动时仍可能先出现 UAC）
+   - **更多...**：检查软件更新、查看快捷键、卸载 WinUpdateLock
+   - **快捷键**：F1 显示帮助，其他快捷键见下方“快捷键”章节
 3. 也可以双击 **UpdateLock.cmd** 使用命令行菜单（v0.1 风格）：
    - 1 = 锁定 Windows 更新（默认）
    - 2 = 我要更新…（解锁 → 选择更新 → 安装 → 自动再锁）
@@ -58,12 +61,25 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
     powershell -NoProfile -ExecutionPolicy Bypass -File .\UpdateLock.ps1 -Action status
     powershell -NoProfile -ExecutionPolicy Bypass -File .\UpdateLock.ps1 -Action update
     powershell -NoProfile -ExecutionPolicy Bypass -File .\UpdateLock.ps1 -Action unlock
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\UpdateLock.ps1 -Action checkupdate
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\UpdateLock.ps1 -Action updateapp
 
 更新流程参数：
 
 - -DryRun：只查询并列出可用更新，不下载、不安装（结束时仍会重新上锁）
 - -IncludeFeatureUpdates：显示 Windows 大版本升级（例如 26H2），默认隐藏（当前仅命令行支持）
 - -NoPause：执行完命令后不等待按回车（适合脚本调用）
+
+## 快捷键
+
+- F1：显示快捷键帮助
+- F5：刷新状态
+- Ctrl+E：我要更新…
+- Ctrl+L：锁定更新
+- Ctrl+U：永久解锁
+- Ctrl+Shift+U：检查软件更新
+- “更多...”菜单：检查软件更新、快捷键、卸载 WinUpdateLock
+- 卸载没有快捷键，避免误触
 
 ## “我要更新”流程
 
@@ -107,11 +123,33 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 如果备份缺失（例如这台机器之前被其他工具锁过），会按 Windows 默认值恢复并输出警告；
 - 服务键 Owner 在解锁后保持 Administrators（Windows 不允许普通管理员把它改回 SYSTEM），但 SYSTEM 写权限已经恢复，不影响正常更新。
 
-## 备份、日志与卸载
+## 软件更新
+
+WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
+
+- **GUI**：点“更多...” → “检查软件更新”，或按 Ctrl+Shift+U；有新版本时会询问是否下载并安装
+- **命令行**：-Action checkupdate 只检查；-Action updateapp 下载并安装
+- 更新来源是仓库的版本标签（tags，例如 v0.6.0），下载该标签的源码压缩包
+- 安装前会校验版本号和 PowerShell 语法，并把当前程序文件备份到 C:\ProgramData\WinUpdateLock\app-backups\<时间>-<旧版本>
+- 更新完成后需要关闭并重新打开程序；Windows 更新的锁定状态不受影响
+- Windows 更新会话进行中不能安装软件更新
+- 需要能访问 GitHub；如果你使用 git clone，.git 目录不会被覆盖
+
+## 卸载程序
+
+- **GUI**：“更多...” → “卸载 WinUpdateLock...”，确认后程序会启动卸载脚本并退出
+- **命令行**：运行 Uninstall.cmd，或管理员 PowerShell 运行 Uninstall.ps1；默认需要输入 UNINSTALL 确认（-Force 可跳过）
+- 卸载会永久恢复 Windows 更新，并删除 WinUpdateLock 计划任务、指向本程序的快捷方式、数据目录和程序目录
+- 如果恢复 Windows 更新失败，卸载会停止，不删除数据和程序文件
+- -KeepData 可保留数据目录；-KeepFiles 可保留程序文件（用于维护/测试）
+- 卸载后本程序将不能再锁定 Windows 更新
+
+## 备份与日志
 
 - 备份：C:\ProgramData\WinUpdateLock\backup.json
 - 日志：C:\ProgramData\WinUpdateLock\update-lock.log
-- 工具不安装服务、不写注册表自启动；删除程序文件即可卸载（建议先执行“永久解锁”）
+- 旧程序文件备份（软件更新时）：C:\ProgramData\WinUpdateLock\app-backups\
+- 工具不安装服务、不写注册表自启动；卸载请使用“卸载程序”章节
 
 ## 文件
 
@@ -121,6 +159,8 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **SystemTaskAction.ps1**：以 SYSTEM 身份启用/禁用受保护更新任务的辅助脚本
 - **UpdateLock.GUI.cmd**：图形界面启动器
 - **UpdateLock.cmd**：命令行启动器
+- **Uninstall.ps1**：卸载脚本（恢复 Windows 更新、清理任务/快捷方式/数据/程序文件）
+- **Uninstall.cmd**：卸载启动器
 - assets/win-updatelock.ico：程序/托盘/快捷方式图标
 - docs/TESTING.md：实测记录
 - docs/screenshot-gui.png：界面截图
@@ -135,8 +175,9 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **更新模式窗口期**：点击“我要更新…”后会临时解锁 Windows 更新。正常情况下完成/取消会自动上锁；若 GUI 被强制结束或托盘退出，系统计划任务会在超时后自动上锁（默认选择阶段 30 分钟、安装阶段 120 分钟）。守护任务依赖仓库脚本路径，移动仓库可能导致守护任务无法执行。
 - 重复启动 GUI 仍可能先请求 UAC（因为程序需要管理员权限），确认后才会唤醒已有窗口；不会产生第二个实例或托盘图标。
 - 界面目前不提供显示功能更新（Windows 大版本升级）；需要时请用命令行 -Action update -IncludeFeatureUpdates。
-- 界面里实际的“下载 + 安装”路径在当前版本的自动化测试中尚未走完（只验证到查询、选择窗口和取消/上锁；见 docs/TESTING.md）。
-- 不同 Windows 版本的更新服务/任务名称可能变化；v0.5.0 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
+- 软件更新会从 GitHub 下载并覆盖本地程序文件；“软件更新”使用仓库标签而不是签名安装包，在受限网络/代理环境中可能失败。
+- 卸载程序会永久取消本工具的 Windows 更新锁定并删除程序和备份；仅在确认恢复 Windows 更新后再删除。
+- 不同 Windows 版本的更新服务/任务名称可能变化；v0.6.0 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
 ## 路线图
@@ -148,6 +189,9 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - [x] 托盘快捷锁定/永久解锁
 - [x] 更新超时自动上锁（SYSTEM 计划任务守护，GUI 被强制结束后仍生效）
 - [x] 更新窗口期间保持“自动更新关闭”，只安装用户勾选的更新
+- [x] 键盘快捷键
+- [x] WinUpdateLock 自身软件更新（GitHub tags）
+- [x] 卸载程序（恢复 Windows 更新并清理任务/快捷方式/数据/程序）
 - [ ] 只装安全更新预设 / 更新完成后自动重启选项
 - [ ] GUI 中显示功能更新
 - [ ] 超时后自动关闭仍然打开的选择窗口
@@ -160,4 +204,4 @@ MIT。见 LICENSE。
 
 ---
 
-**English summary**: WinUpdateLock hard-locks Windows Update by default (services, scheduled tasks, policies and registry ACLs), survives reboots, and lets you explicitly unlock, pick updates, install them, and automatically re-lock. v0.5 adds an update mode that keeps automatic-update tasks and policies disabled while the update services are available for the updates you selected; original backups are preserved. Earlier releases added a responsive WinForms GUI, background operations, tray quick lock/unlock, single-instance behavior, and a timeout watchdog that survives GUI termination. Requires Windows PowerShell 5.1+ and administrator rights. Use at your own risk; updates are security-critical.
+**English summary**: WinUpdateLock hard-locks Windows Update by default (services, scheduled tasks, policies and registry ACLs), survives reboots, and lets you explicitly unlock, pick updates, install them, and automatically re-lock. v0.6 adds keyboard shortcuts, self-update from GitHub tags, and an uninstaller that restores Windows Update and removes tasks, shortcuts, data, and program files. Earlier releases added a responsive WinForms GUI, background operations, tray quick lock/unlock, single-instance behavior, an update mode that keeps automatic updates off during selected installs, and a timeout watchdog that survives GUI termination. Requires Windows PowerShell 5.1+ and administrator rights. Use at your own risk; updates are security-critical.

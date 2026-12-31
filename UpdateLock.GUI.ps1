@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.5.0)
+    WinUpdateLock GUI (v0.6.0)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -72,6 +72,8 @@ $script:TrayMenu = $null
 $script:TrayStatusItem = $null
 $script:TrayLockItem = $null
 $script:TrayUnlockItem = $null
+$script:MoreLink = $null
+$script:MoreMenu = $null
 $script:HidingToTray = $false
 
 function Get-UiFont {
@@ -512,6 +514,113 @@ function Invoke-UnlockFromUi {
     }
 }
 
+function Show-ShortcutHelp {
+    $lines = @(
+        'WinUpdateLock 快捷键',
+        '',
+        'F1            显示此帮助',
+        'F5            刷新状态',
+        'Ctrl+E        我要更新...',
+        'Ctrl+L        锁定更新',
+        'Ctrl+U        永久解锁',
+        'Ctrl+Shift+U  检查软件更新',
+        '',
+        '“更多...”菜单中还有：检查软件更新、卸载 WinUpdateLock。'
+    )
+    Show-UiMessage ($lines -join [Environment]::NewLine) 'WinUpdateLock - 快捷键' 'Information'
+}
+
+function Show-MoreMenu {
+    if (-not $script:MoreLink) { return }
+    if ($script:MoreMenu) {
+        try { $script:MoreMenu.Dispose() } catch { }
+    }
+    $script:MoreMenu = New-Object System.Windows.Forms.ContextMenuStrip
+    $checkItem = New-Object System.Windows.Forms.ToolStripMenuItem
+    $checkItem.Text = '检查软件更新'
+    $checkItem.ShortcutKeyDisplayString = 'Ctrl+Shift+U'
+    $checkItem.Add_Click({ Invoke-CheckAppUpdateFromUi })
+    [void]$script:MoreMenu.Items.Add($checkItem)
+    $keysItem = New-Object System.Windows.Forms.ToolStripMenuItem
+    $keysItem.Text = '快捷键'
+    $keysItem.ShortcutKeyDisplayString = 'F1'
+    $keysItem.Add_Click({ Show-ShortcutHelp })
+    [void]$script:MoreMenu.Items.Add($keysItem)
+    [void]$script:MoreMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+    $uninstallItem = New-Object System.Windows.Forms.ToolStripMenuItem
+    $uninstallItem.Text = '卸载 WinUpdateLock...'
+    $uninstallItem.Add_Click({ Invoke-UninstallFromUi })
+    [void]$script:MoreMenu.Items.Add($uninstallItem)
+    [void]$script:MoreMenu.Show($script:MoreLink, (New-Object System.Drawing.Point(0, $script:MoreLink.Height)))
+}
+
+function Invoke-CheckAppUpdateFromUi {
+    if ($script:Busy -or $script:SelDialog) { return }
+    if (Test-UpdateModeActive) {
+        Show-UiMessage '请先完成当前 Windows 更新流程，再检查软件更新。' 'WinUpdateLock' 'Warning'
+        return
+    }
+    Set-UiBusy -Busy $true -Text '正在检查软件更新...'
+    [System.Windows.Forms.Application]::DoEvents()
+    try {
+        $info = Get-AppUpdateInfo
+    } catch {
+        Set-UiBusy -Busy $false
+        Update-UiState
+        Show-UiMessage ('检查更新失败: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
+        return
+    }
+    if (-not $info.UpdateAvailable) {
+        Set-UiBusy -Busy $false
+        Update-UiState
+        Show-UiMessage ('当前已是最新版本 v' + $info.CurrentVersion + '。') 'WinUpdateLock' 'Information'
+        return
+    }
+    $ans = [System.Windows.Forms.MessageBox]::Show('发现 WinUpdateLock 新版本 v' + $info.LatestVersion + '（当前 v' + $info.CurrentVersion + '）。' + [Environment]::NewLine + '是否下载并安装软件更新？更新会备份旧程序文件，Windows 更新锁定状态不受影响。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) {
+        Set-UiBusy -Busy $false
+        Update-UiState
+        return
+    }
+    Set-UiBusy -Busy $true -Text '正在下载并安装 WinUpdateLock 软件更新...'
+    [System.Windows.Forms.Application]::DoEvents()
+    try {
+        $res = Invoke-AppUpdate
+    } catch {
+        Set-UiBusy -Busy $false
+        Update-UiState
+        Show-UiMessage ('软件更新失败: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
+        return
+    }
+    Set-UiBusy -Busy $false
+    Update-UiState
+    if ($res.Installed) {
+        Show-UiMessage ('WinUpdateLock 已更新到 v' + $res.NewVersion + '。' + [Environment]::NewLine + '请退出并重新打开程序以使用新版本。' + [Environment]::NewLine + '旧程序文件已备份到: ' + $res.BackupDir) 'WinUpdateLock' 'Information'
+    } else {
+        Show-UiMessage ([string]$res.Message) 'WinUpdateLock' 'Information'
+    }
+}
+
+function Invoke-UninstallFromUi {
+    if ($script:Busy -or $script:SelDialog) { return }
+    $msg = '确定要卸载 WinUpdateLock 吗？' + [Environment]::NewLine + '将永久恢复 Windows 自动更新，并删除本程序的计划任务、快捷方式、数据和应用文件。' + [Environment]::NewLine + '此操作不可撤销。'
+    $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    $uninstaller = Join-Path $PSScriptRoot 'Uninstall.ps1'
+    if (-not (Test-Path -LiteralPath $uninstaller)) {
+        Show-UiMessage '未找到 Uninstall.ps1。' 'WinUpdateLock' 'Error'
+        return
+    }
+    $argLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $uninstaller + '" -Force -WaitForPid ' + $PID
+    try {
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine | Out-Null
+    } catch {
+        Show-UiMessage ('启动卸载程序失败: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
+        return
+    }
+    $script:Form.Close()
+}
+
 # ---------------- main window ----------------
 $script:Form = New-Object System.Windows.Forms.Form
 $script:Form.Text = 'WinUpdateLock'
@@ -522,6 +631,7 @@ $script:Form.MaximizeBox = $false
 $script:Form.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 252)
 $script:Form.Font = Get-UiFont 9.5
 $script:Form.Icon = $script:AppIcon
+$script:Form.KeyPreview = $true
 
 $title = New-Object System.Windows.Forms.Label
 $title.Text = 'WinUpdateLock'
@@ -537,6 +647,14 @@ $subtitle.Location = New-Object System.Drawing.Point(31, 62)
 $subtitle.AutoSize = $true
 $subtitle.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
 $script:Form.Controls.Add($subtitle)
+
+$script:MoreLink = New-Object System.Windows.Forms.LinkLabel
+$script:MoreLink.Text = '更多...'
+$script:MoreLink.Location = New-Object System.Drawing.Point(486, 28)
+$script:MoreLink.AutoSize = $true
+$script:MoreLink.LinkColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$script:MoreLink.Add_LinkClicked({ Show-MoreMenu })
+$script:Form.Controls.Add($script:MoreLink)
 
 $github = New-Object System.Windows.Forms.LinkLabel
 $github.Text = 'GitHub'
@@ -641,7 +759,7 @@ $script:LogBox.Font = Get-UiFont 8.5
 $script:Form.Controls.Add($script:LogBox)
 
 $footer = New-Object System.Windows.Forms.Label
-$footer.Text = 'v' + $script:Version + '   日志: C:\ProgramData\WinUpdateLock\update-lock.log'
+$footer.Text = 'v' + $script:Version + '   F1 快捷键   日志: ' + $script:LogFile
 $footer.Location = New-Object System.Drawing.Point(28, 566)
 $footer.AutoSize = $true
 $footer.ForeColor = [System.Drawing.Color]::FromArgb(156, 163, 175)
@@ -654,6 +772,35 @@ $script:ExitButton.Size = New-Object System.Drawing.Size(72, 32)
 $script:ExitButton.FlatStyle = 'Flat'
 $script:ExitButton.Add_Click({ $script:Form.Close() })
 $script:Form.Controls.Add($script:ExitButton)
+
+$script:Form.Add_KeyDown({
+    param($sender, $e)
+    if ($e.Control) {
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::L) {
+            $e.Handled = $true; $e.SuppressKeyPress = $true
+            Invoke-LockFromUi
+            return
+        }
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::E) {
+            $e.Handled = $true; $e.SuppressKeyPress = $true
+            Start-UpdateQuery
+            return
+        }
+        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::U) {
+            $e.Handled = $true; $e.SuppressKeyPress = $true
+            if ($e.Shift) { Invoke-CheckAppUpdateFromUi } else { Invoke-UnlockFromUi }
+            return
+        }
+    } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::F5) {
+        $e.Handled = $true; $e.SuppressKeyPress = $true
+        if (-not $script:Busy) { Update-UiState }
+        return
+    } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::F1) {
+        $e.Handled = $true; $e.SuppressKeyPress = $true
+        Show-ShortcutHelp
+        return
+    }
+})
 
 $script:UiTimer = New-Object System.Windows.Forms.Timer
 $script:UiTimer.Interval = 400
@@ -702,6 +849,15 @@ $script:TrayUnlockItem = New-Object System.Windows.Forms.ToolStripMenuItem
 $script:TrayUnlockItem.Text = '永久解锁'
 $script:TrayUnlockItem.Add_Click({ Invoke-UnlockFromUi })
 [void]$script:TrayMenu.Items.Add($script:TrayUnlockItem)
+[void]$script:TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$trayCheckItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$trayCheckItem.Text = '检查软件更新'
+$trayCheckItem.Add_Click({ Invoke-CheckAppUpdateFromUi })
+[void]$script:TrayMenu.Items.Add($trayCheckItem)
+$trayUninstallItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$trayUninstallItem.Text = '卸载 WinUpdateLock...'
+$trayUninstallItem.Add_Click({ Invoke-UninstallFromUi })
+[void]$script:TrayMenu.Items.Add($trayUninstallItem)
 [void]$script:TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $exitItem = New-Object System.Windows.Forms.ToolStripMenuItem
 $exitItem.Text = '退出'

@@ -10,10 +10,11 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.5.0'
+$script:Version = '0.6.0'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
+$script:AppRoot = $PSScriptRoot
 $script:HelperSource = Join-Path $PSScriptRoot 'SystemTaskAction.ps1'
 $script:HelperCopy = Join-Path $script:DataDir 'SystemTaskAction.ps1'
 $script:TaskRequest = Join-Path $script:DataDir 'task-request.json'
@@ -412,6 +413,122 @@ function Remove-UpdateWatchdog {
     }
 }
 
+function Get-AppUpdateInfo {
+    $tagsUrl = 'https://api.github.com/repos/xiyan1314/win-update-lock/tags?per_page=100'
+    $headers = @{ 'User-Agent' = ('WinUpdateLock/' + $script:Version) }
+    try {
+        $response = Invoke-WebRequest -Uri $tagsUrl -Headers $headers -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
+        $parsedTags = $response.Content | ConvertFrom-Json
+        $tags = @($parsedTags)
+    } catch {
+        throw ('无法连接 GitHub 检查更新: ' + $_.Exception.Message)
+    }
+    $best = $null
+    foreach ($tag in $tags) {
+        $name = [string]$tag.name
+        if ($name -match '^v?(\d+(?:\.\d+){1,2})$') {
+            $versionText = $Matches[1]
+            $ver = $null
+            try { $ver = [version]$versionText } catch { continue }
+            if (-not $best -or $ver -gt $best.Version) {
+                $best = [pscustomobject]@{ Version = $ver; VersionString = $versionText; Tag = $name }
+            }
+        }
+    }
+    if (-not $best) { throw '无法从 GitHub 标签中确定最新版本。' }
+    $current = [version]$script:Version
+    return [pscustomobject]@{
+        CurrentVersion = $script:Version
+        LatestVersion = $best.VersionString
+        LatestTag = $best.Tag
+        UpdateAvailable = ($best.Version -gt $current)
+        Repository = 'xiyan1314/win-update-lock'
+    }
+}
+
+function Invoke-AppUpdate {
+    param([switch]$CheckOnly)
+    $info = Get-AppUpdateInfo
+    if ($CheckOnly) { return $info }
+    if (-not $info.UpdateAvailable) {
+        return [pscustomobject]@{
+            Installed = $false
+            CurrentVersion = $info.CurrentVersion
+            NewVersion = $info.LatestVersion
+            LatestTag = $info.LatestTag
+            BackupDir = ''
+            Message = ('当前已是最新版本 ' + $info.CurrentVersion)
+        }
+    }
+    if (Test-UpdateModeActive) {
+        throw '当前正在 Windows 更新会话中，请先完成或取消更新，再安装软件更新。'
+    }
+    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('WinUpdateLockUpdate-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
+    try {
+        $zipPath = Join-Path $tempRoot 'release.zip'
+        $extractDir = Join-Path $tempRoot 'extract'
+        $zipUrl = 'https://github.com/' + $info.Repository + '/archive/refs/tags/' + $info.LatestTag + '.zip'
+        Write-AppLog ('开始下载软件更新 ' + $info.LatestTag + '...')
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force -ErrorAction Stop
+        $candidate = Get-ChildItem -LiteralPath $extractDir -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'UpdateLock.Core.ps1') } | Select-Object -First 1
+        if (-not $candidate) { throw '下载包中没有找到 UpdateLock.Core.ps1。' }
+        $newRoot = $candidate.FullName
+        foreach ($required in @('UpdateLock.Core.ps1', 'UpdateLock.GUI.ps1', 'UpdateLock.ps1', 'SystemTaskAction.ps1', 'UpdateLock.cmd', 'UpdateLock.GUI.cmd')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $newRoot $required))) {
+                throw ('下载包缺少必需文件: ' + $required)
+            }
+        }
+        $remoteCoreText = Get-Content -LiteralPath (Join-Path $newRoot 'UpdateLock.Core.ps1') -Raw -Encoding UTF8
+        if ($remoteCoreText -notmatch "Version\s*=\s*'([0-9]+\.[0-9]+\.[0-9]+)'") {
+            throw '无法读取下载包的版本号。'
+        }
+        $newVersionText = $Matches[1]
+        if ([version]$newVersionText -ne [version]$info.LatestVersion) {
+            throw ('下载包版本 ' + $newVersionText + ' 与标签 ' + $info.LatestVersion + ' 不一致。')
+        }
+        foreach ($ps1 in Get-ChildItem -LiteralPath $newRoot -Filter '*.ps1' -File -Recurse) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($ps1.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors -and $errors.Count -gt 0) {
+                throw ('下载的 ' + $ps1.Name + ' 无法通过语法检查。')
+            }
+        }
+        $backupDir = Join-Path $script:DataDir ('app-backups\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $script:Version)
+        New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+        foreach ($item in Get-ChildItem -LiteralPath $script:AppRoot -Force) {
+            if ($item.Name -eq '.git') { continue }
+            Copy-Item -LiteralPath $item.FullName -Destination $backupDir -Recurse -Force
+        }
+        Write-AppLog ('已备份当前程序文件到 ' + $backupDir)
+        try {
+            foreach ($item in Get-ChildItem -LiteralPath $newRoot -Force) {
+                Copy-Item -LiteralPath $item.FullName -Destination $script:AppRoot -Recurse -Force
+            }
+        } catch {
+            Write-AppLog ('更新文件时出错，尝试回滚: ' + $_.Exception.Message) 'ERROR'
+            foreach ($item in Get-ChildItem -LiteralPath $backupDir -Force) {
+                Copy-Item -LiteralPath $item.FullName -Destination $script:AppRoot -Recurse -Force
+            }
+            throw
+        }
+        Write-AppLog ('软件更新已安装: ' + $info.LatestVersion + '（需要重新打开程序）')
+        return [pscustomobject]@{
+            Installed = $true
+            CurrentVersion = $info.CurrentVersion
+            NewVersion = $info.LatestVersion
+            LatestTag = $info.LatestTag
+            BackupDir = $backupDir
+            Message = ('已更新到 ' + $info.LatestVersion)
+        }
+    } finally {
+        try { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+    }
+}
+
 function Test-UpdateModeActive {
     return (Test-Path -LiteralPath $script:UpdateModeMarker)
 }
@@ -797,6 +914,8 @@ function Show-Help {
     Write-Host '  UpdateLock.ps1 -Action unlock  永久解锁，恢复系统的正常更新'
     Write-Host '  UpdateLock.ps1 -Action update  临时解锁 -> 选择更新 -> 安装 -> 自动上锁'
     Write-Host '  UpdateLock.ps1 -Action status  查看状态'
+    Write-Host '  UpdateLock.ps1 -Action checkupdate  检查 WinUpdateLock 自身更新'
+    Write-Host '  UpdateLock.ps1 -Action updateapp    下载并安装 WinUpdateLock 自身更新'
     Write-Host ''
     Write-Host '更新流程参数:'
     Write-Host '  -DryRun                 只列出更新，不下载不安装'
@@ -805,8 +924,9 @@ function Show-Help {
     Write-Host ''
     Write-Host '更新超时保护: 选择阶段 30 分钟 / 安装阶段 120 分钟，到期自动重新上锁。'
     Write-Host '更新模式期间自动更新任务/策略保持关闭，只下载/安装你明确选择的更新。'
+    Write-Host 'GUI 快捷键: F5 刷新, F1 帮助, Ctrl+E 我要更新, Ctrl+L 锁定, Ctrl+U 永久解锁, Ctrl+Shift+U 检查软件更新。'
     Write-Host ''
-    Write-Host '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.cmd, assets\win-updatelock.ico'
+    Write-Host '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.cmd, Uninstall.ps1, Uninstall.cmd, assets\win-updatelock.ico'
     Write-Host ('备份和日志在: ' + $script:DataDir)
     Write-Host '注意: 长期不安装安全更新有安全风险；Windows 大版本升级后建议重新检查状态。'
 }

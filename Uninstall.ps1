@@ -1,0 +1,169 @@
+﻿#Requires -Version 5.1
+<#
+    WinUpdateLock uninstaller.
+    - Permanently unlocks Windows Update (unless -SkipWindowsUpdateRestore is used for testing)
+    - Removes WinUpdateLock scheduled tasks, desktop shortcuts, app data and program files
+    Optional parameters:
+      -Force                      skip the confirmation prompt
+      -KeepData                   do not delete ProgramData\WinUpdateLock
+      -KeepFiles                  do not delete the program folder
+      -SkipWindowsUpdateRestore   test/maintenance: skip invoking Windows Update unlock
+      -WaitForPid <pid>           wait for a process (for example the GUI) to exit first
+      -DataPath <path>            override the data directory (used for isolated testing)
+#>
+
+[CmdletBinding()]
+param(
+    [switch]$Force,
+    [switch]$KeepData,
+    [switch]$KeepFiles,
+    [switch]$SkipWindowsUpdateRestore,
+    [int]$WaitForPid = 0,
+    [string]$DataPath = ''
+)
+
+$ErrorActionPreference = 'Continue'
+$script:UninstallRoot = $PSScriptRoot
+. (Join-Path $PSScriptRoot 'UpdateLock.Core.ps1')
+
+if (-not (Test-IsAdministrator)) {
+    $argLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '"'
+    if ($Force) { $argLine += ' -Force' }
+    if ($KeepData) { $argLine += ' -KeepData' }
+    if ($KeepFiles) { $argLine += ' -KeepFiles' }
+    if ($SkipWindowsUpdateRestore) { $argLine += ' -SkipWindowsUpdateRestore' }
+    if ($WaitForPid -gt 0) { $argLine += (' -WaitForPid ' + $WaitForPid) }
+    if ($DataPath) { $argLine += (' -DataPath "' + $DataPath + '"') }
+    try {
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs | Out-Null
+    } catch {
+        Write-Host '需要管理员权限，UAC 被取消或失败。'
+    }
+    exit 1
+}
+
+if ($WaitForPid -gt 0) {
+    Write-Host ('等待进程 ' + $WaitForPid + ' 退出...')
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline) {
+        $proc = Get-Process -Id $WaitForPid -ErrorAction SilentlyContinue
+        if (-not $proc) { break }
+        Start-Sleep -Milliseconds 300
+    }
+    if (Get-Process -Id $WaitForPid -ErrorAction SilentlyContinue) {
+        Write-Host '进程仍在运行，停止卸载。'
+        exit 1
+    }
+}
+
+if ($DataPath) {
+    $script:DataDir = $DataPath
+    $script:BackupFile = Join-Path $DataPath 'backup.json'
+    $script:LogFile = Join-Path $DataPath 'update-lock.log'
+    $script:HelperCopy = Join-Path $DataPath 'SystemTaskAction.ps1'
+    $script:TaskRequest = Join-Path $DataPath 'task-request.json'
+    $script:TaskResult = Join-Path $DataPath 'task-result.json'
+    $script:UpdateModeMarker = Join-Path $DataPath 'update-mode.json'
+}
+
+if (-not $Force) {
+    Write-Host ''
+    Write-Host '=== WinUpdateLock 卸载程序 ==='
+    Write-Host '将执行以下操作：'
+    Write-Host '  1. 永久恢复 Windows 更新（关闭本工具的锁定）'
+    Write-Host '  2. 删除 WinUpdateLock 的 Windows 计划任务'
+    Write-Host '  3. 删除桌面上指向本程序的快捷方式'
+    if (-not $KeepData) { Write-Host '  4. 删除备份和日志数据目录' }
+    if (-not $KeepFiles) { Write-Host '  5. 删除程序文件夹（本目录）' }
+    Write-Host ''
+    $answer = Read-Host '如果确定继续，请输入 UNINSTALL'
+    if ($answer -cne 'UNINSTALL') {
+        Write-Host '已取消卸载。'
+        exit 1
+    }
+}
+
+if (-not $SkipWindowsUpdateRestore) {
+    Write-Host '正在永久恢复 Windows 更新...'
+    Invoke-Unlock
+    $state = Get-OverallState
+    if ($state -ne 'Unlocked') {
+        Write-Host ('错误: Windows 更新未恢复（当前状态: ' + $state + '）。为安全起见已停止卸载，未删除程序或数据。')
+        exit 1
+    }
+    Write-Host 'Windows 更新已恢复。'
+} else {
+    Write-Host '跳过 Windows 更新恢复（SkipWindowsUpdateRestore）。'
+}
+
+'正在删除 WinUpdateLock 计划任务...'
+foreach ($taskName in @($script:AutoRelockTaskName, $script:SystemTaskName)) {
+    $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if ($task) {
+        try {
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
+            Write-Host ('  已删除计划任务: ' + $taskName)
+        } catch {
+            Write-Host ('  无法删除计划任务 ' + $taskName + ': ' + $_.Exception.Message)
+        }
+    }
+}
+
+'正在删除本程序的桌面/开始菜单快捷方式...'
+$wsh = New-Object -ComObject WScript.Shell
+$appRootPrefix = $script:AppRoot.TrimEnd('\') + '\'
+$shortcutFolders = @()
+$desktopPath = [Environment]::GetFolderPath('Desktop')
+if ($desktopPath) { $shortcutFolders += $desktopPath }
+$startMenu = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs'
+if ($startMenu -and (Test-Path -LiteralPath $startMenu)) { $shortcutFolders += $startMenu }
+foreach ($folder in $shortcutFolders) {
+    if (-not (Test-Path -LiteralPath $folder)) { continue }
+    foreach ($lnk in @(Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -Recurse -Force -ErrorAction SilentlyContinue)) {
+        try {
+            $sc = $wsh.CreateShortcut($lnk.FullName)
+            $target = [string]$sc.TargetPath
+            if ($target -and ($target.StartsWith($appRootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or $target.Equals($script:AppRoot, [System.StringComparison]::OrdinalIgnoreCase))) {
+                Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction SilentlyContinue
+                Write-Host ('  已删除快捷方式: ' + $lnk.FullName)
+            }
+        } catch { }
+    }
+}
+
+if (-not $KeepData) {
+    if (Test-Path -LiteralPath $script:DataDir) {
+        try {
+            Remove-Item -LiteralPath $script:DataDir -Recurse -Force -ErrorAction Stop
+            Write-Host ('已删除数据目录: ' + $script:DataDir)
+        } catch {
+            Write-Host ('无法删除数据目录 ' + $script:DataDir + ': ' + $_.Exception.Message)
+        }
+    }
+} else {
+    Write-Host ('数据目录保留: ' + $script:DataDir)
+}
+
+if (-not $KeepFiles) {
+    $escapedRoot = $script:AppRoot.Replace("'", "''")
+    $cleanupLines = @(
+        'Start-Sleep -Seconds 3',
+        'for ($i = 0; $i -lt 20; $i++) {',
+        ("    if (-not (Test-Path -LiteralPath '" + $escapedRoot + "')) { break }"),
+        ("    Remove-Item -LiteralPath '" + $escapedRoot + "' -Recurse -Force -ErrorAction SilentlyContinue"),
+        '    Start-Sleep -Milliseconds 500',
+        '}',
+        'Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue'
+    )
+    $cleanupPath = Join-Path $env:TEMP ('WinUpdateLock-uninstall-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6) + '.ps1')
+    Set-Content -LiteralPath $cleanupPath -Value ($cleanupLines -join [Environment]::NewLine) -Encoding UTF8
+    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $cleanupPath + '"')) -WorkingDirectory $env:TEMP -WindowStyle Hidden | Out-Null
+    Write-Host '程序文件夹将在本卸载进程退出后删除：'
+    Write-Host ('  ' + $script:AppRoot)
+} else {
+    Write-Host ('程序文件保留: ' + $script:AppRoot)
+}
+
+Write-Host ''
+Write-Host 'WinUpdateLock 卸载流程完成。' -ForegroundColor Green
+exit 0
