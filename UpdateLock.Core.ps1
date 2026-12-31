@@ -10,9 +10,10 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.7.0'
+$script:Version = '0.7.1'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
+$script:LogDir = $script:DataDir
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
 $script:AppRoot = $PSScriptRoot
 $script:AppRepositorySlug = 'xiyan1314/win-update-lock'
@@ -67,6 +68,8 @@ function Write-AppLog {
     Write-Host $line
     try {
         Initialize-AppData
+        $logDir = Split-Path -Parent $script:LogFile
+        if ($logDir -and -not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
         Add-Content -LiteralPath $script:LogFile -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue
     } catch { }
 }
@@ -376,6 +379,14 @@ function Get-LockSelfCheck {
     }
 }
 
+function Normalize-AppDirectoryPath {
+    param([string]$Path)
+    if (-not $Path) { throw '路径为空。' }
+    $full = [IO.Path]::GetFullPath($Path)
+    if ($full.Length -gt 3) { $full = $full.TrimEnd('\') }
+    return $full
+}
+
 function ConvertTo-UpdateReminderTime {
     param([string]$Time)
     if ($Time -notmatch '^\s*(\d{1,2}):(\d{2})\s*$') { throw '提醒时间格式应为 HH:mm。' }
@@ -391,6 +402,7 @@ function Get-DefaultAppSettings {
         CloseToTray = $false
         ReminderDay = 1
         ReminderTime = '10:00'
+        LogDir = $script:DataDir
     }
 }
 
@@ -415,6 +427,9 @@ function Read-AppSettings {
         if ($raw.PSObject.Properties['ReminderTime'] -and $raw.ReminderTime) {
             try { $settings.ReminderTime = ConvertTo-UpdateReminderTime -Time ([string]$raw.ReminderTime) } catch { }
         }
+        if ($raw.PSObject.Properties['LogDir'] -and $raw.LogDir) {
+            try { $settings.LogDir = Normalize-AppDirectoryPath -Path ([string]$raw.LogDir) } catch { }
+        }
     }
     return $settings
 }
@@ -422,6 +437,10 @@ function Read-AppSettings {
 function Save-AppSettings {
     param($Settings)
     $normalized = Get-DefaultAppSettings
+    try {
+        $existing = Read-AppSettings
+        if ($existing -and $existing.LogDir) { $normalized.LogDir = $existing.LogDir }
+    } catch { }
     if ($Settings) {
         if ($Settings.PSObject.Properties['CloseToTray']) { $normalized.CloseToTray = [bool]$Settings.CloseToTray }
         if ($Settings.PSObject.Properties['ReminderDay']) {
@@ -430,6 +449,7 @@ function Save-AppSettings {
             $normalized.ReminderDay = $day
         }
         if ($Settings.PSObject.Properties['ReminderTime']) { $normalized.ReminderTime = ConvertTo-UpdateReminderTime -Time ([string]$Settings.ReminderTime) }
+        if ($Settings.PSObject.Properties['LogDir'] -and $Settings.LogDir) { $normalized.LogDir = Normalize-AppDirectoryPath -Path ([string]$Settings.LogDir) }
     }
     Initialize-AppData
     $json = $normalized | ConvertTo-Json -Depth 5
@@ -443,6 +463,92 @@ function Save-AppSettings {
         [IO.File]::Move($temp, $script:SettingsFile)
     }
     return $normalized
+}
+
+function Move-UpdateLogFile {
+    param([string]$FromDir, [string]$ToDir)
+    $fromDirPath = Normalize-AppDirectoryPath -Path $FromDir
+    $toDirPath = Normalize-AppDirectoryPath -Path $ToDir
+    $from = Join-Path $fromDirPath 'update-lock.log'
+    $to = Join-Path $toDirPath 'update-lock.log'
+    if ($from.Equals($to, [System.StringComparison]::OrdinalIgnoreCase)) { return $to }
+    if (-not (Test-Path -LiteralPath $toDirPath)) { New-Item -ItemType Directory -Force -Path $toDirPath | Out-Null }
+    if (-not (Test-Path -LiteralPath $toDirPath -PathType Container)) { throw ('日志位置不是文件夹: ' + $toDirPath) }
+    if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { return $to }
+    if (Test-Path -LiteralPath $to -PathType Leaf) {
+        $sourceText = [IO.File]::ReadAllText($from, (New-Object System.Text.UTF8Encoding($false)))
+        $targetText = [IO.File]::ReadAllText($to, (New-Object System.Text.UTF8Encoding($false)))
+        if ($targetText.Length -gt 0 -and -not $targetText.EndsWith([Environment]::NewLine)) {
+            $sourceText = [Environment]::NewLine + $sourceText
+        }
+        [IO.File]::AppendAllText($to, $sourceText, (New-Object System.Text.UTF8Encoding($false)))
+        Remove-Item -LiteralPath $from -Force
+    } else {
+        Move-Item -LiteralPath $from -Destination $to -Force
+    }
+    return $to
+}
+
+function Set-UpdateLogDirectory {
+    param([string]$NewDir)
+    $target = Normalize-AppDirectoryPath -Path $NewDir
+    if (-not (Test-Path -LiteralPath $target)) { New-Item -ItemType Directory -Force -Path $target | Out-Null }
+    if (-not (Test-Path -LiteralPath $target -PathType Container)) { throw ('日志保存位置不是文件夹: ' + $target) }
+    $current = Read-AppSettings
+    $oldDir = $current.LogDir
+    if (-not $oldDir) { $oldDir = $script:DataDir }
+    if ((-not $oldDir.Equals($target, [System.StringComparison]::OrdinalIgnoreCase))) {
+        Move-UpdateLogFile -FromDir $oldDir -ToDir $target | Out-Null
+    }
+    $current.LogDir = $target
+    $saved = Save-AppSettings -Settings $current
+    $script:LogDir = $saved.LogDir
+    $script:LogFile = Join-Path $script:LogDir 'update-lock.log'
+    return $saved
+}
+
+function Clear-UpdateLogFile {
+    param([string]$Path = $script:LogFile)
+    if (Test-Path -LiteralPath $Path -PathType Leaf) { Remove-Item -LiteralPath $Path -Force }
+}
+
+function Get-UpdateLogSummary {
+    param([string]$Path = $script:LogFile)
+    $result = [pscustomobject]@{
+        Path = $Path
+        Exists = $false
+        TotalBytes = [long]0
+        Earliest = $null
+        InfoBytes = [long]0
+        WarnBytes = [long]0
+        ErrorBytes = [long]0
+        InfoCount = 0
+        WarnCount = 0
+        ErrorCount = 0
+        Error = ''
+    }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $result }
+    try {
+        $result.Exists = $true
+        $result.TotalBytes = (Get-Item -LiteralPath $Path).Length
+        $earliest = $null
+        $enc = New-Object System.Text.UTF8Encoding($false)
+        foreach ($line in [IO.File]::ReadLines($Path, [Text.Encoding]::UTF8)) {
+            $lineBytes = [long]$enc.GetByteCount([string]$line) + 2
+            if ([string]$line -match '\[ERROR\]') { $result.ErrorBytes += $lineBytes; $result.ErrorCount++ }
+            elseif ([string]$line -match '\[WARN\]') { $result.WarnBytes += $lineBytes; $result.WarnCount++ }
+            else { $result.InfoBytes += $lineBytes; $result.InfoCount++ }
+            $m = [regex]::Match([string]$line, '^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]')
+            if ($m.Success) {
+                try {
+                    $dt = [datetime]::ParseExact($m.Groups[1].Value, 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+                    if (-not $earliest -or $dt -lt $earliest) { $earliest = $dt }
+                } catch { }
+            }
+        }
+        $result.Earliest = $earliest
+    } catch { $result.Error = [string]$_.Exception.Message }
+    return $result
 }
 
 function Get-UpdateDesktopLauncherPath {
@@ -508,8 +614,14 @@ function Set-UpdateDesktopLauncher {
     $shortcut.TargetPath = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
     $shortcut.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $script:AppRoot 'UpdateLock.GUI.ps1') + '"'
     $shortcut.WorkingDirectory = $script:AppRoot
-    $icon = Join-Path $script:AppRoot 'assets\win-updatelock.ico'
-    if (Test-Path -LiteralPath $icon) { $shortcut.IconLocation = ($icon + ',0') }
+    $sourceIcon = Join-Path $script:AppRoot 'assets\win-updatelock.ico'
+    if (Test-Path -LiteralPath $sourceIcon) {
+        Initialize-AppData
+        $launcherIcon = Join-Path $script:DataDir 'win-updatelock.ico'
+        Copy-Item -LiteralPath $sourceIcon -Destination $launcherIcon -Force -ErrorAction Stop
+        if (-not (Test-Path -LiteralPath $launcherIcon)) { throw '复制桌面启动器图标失败。' }
+        $shortcut.IconLocation = ($launcherIcon + ',0')
+    }
     $shortcut.Description = 'WinUpdateLock - 默认锁定 Windows 更新，想更新时点一下（图形界面）'
     $shortcut.Save()
     if (-not (Test-Path -LiteralPath $targetPath)) { throw '创建桌面启动器后未找到快捷方式文件。' }
@@ -1386,3 +1498,11 @@ function Install-UpdatesByTitles {
         return [pscustomobject]$result
     }
 }
+
+try {
+    $initialSettings = Read-AppSettings
+    if ($initialSettings -and $initialSettings.LogDir) {
+        $script:LogDir = $initialSettings.LogDir
+        $script:LogFile = Join-Path $script:LogDir 'update-lock.log'
+    }
+} catch { }

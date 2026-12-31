@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.7.0)
+    WinUpdateLock GUI (v0.7.1)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -75,6 +75,9 @@ $script:SelAutoRestartCheck = $null
 $script:PendingAutoRestart = $false
 $script:IconPath = Join-Path $PSScriptRoot 'assets\win-updatelock.ico'
 $script:AppIcon = $null
+$script:FooterLabel = $null
+$script:DataHistoryDialog = $null
+$script:DataHistoryUiControls = $null
 try {
     if (Test-Path -LiteralPath $script:IconPath) { $script:AppIcon = New-Object System.Drawing.Icon($script:IconPath) }
 } catch { }
@@ -914,6 +917,15 @@ function Show-SettingsDialog {
     $reminderDay.Enabled = $reminderCheck.Checked
     $reminderTime.Enabled = $reminderCheck.Checked
 
+    $dataBtn = New-Object System.Windows.Forms.Button
+    $dataBtn.Name = 'SettingsDataHistory'
+    $dataBtn.Text = '数据与历史...'
+    $dataBtn.Location = New-Object System.Drawing.Point(20, 570)
+    $dataBtn.Size = New-Object System.Drawing.Size(128, 32)
+    $dataBtn.FlatStyle = 'Flat'
+    $dataBtn.Add_Click({ Show-DataHistoryDialog })
+    $dlg.Controls.Add($dataBtn)
+
     $saveBtn = New-Object System.Windows.Forms.Button
     $saveBtn.Name = 'SettingsSave'
     $saveBtn.Text = '保存'
@@ -946,6 +958,7 @@ function Show-SettingsDialog {
             CloseToTray = [bool]$c.CloseTrayCheck.Checked
             ReminderDay = $dayNumber
             ReminderTime = $timeText
+            LogDir = [string]$script:LogDir
         }
         $saved = $null
         $savedOk = $false
@@ -973,7 +986,14 @@ function Show-SettingsDialog {
                 else { Disable-UpdateReminder }
             } catch { $errors.Add('每月提醒: ' + $_.Exception.Message) }
         }
-        if ($saved) { $script:Settings = $saved } else { try { $script:Settings = Read-AppSettings } catch { } }
+        if ($saved) {
+            $script:Settings = $saved
+            if ($saved.LogDir) {
+                $script:LogDir = [string]$saved.LogDir
+                $script:LogFile = Join-Path $script:LogDir 'update-lock.log'
+            }
+            Update-LogPathUi
+        } else { try { $script:Settings = Read-AppSettings } catch { } }
         if ($errors.Count -gt 0) {
             $message = $errors -join [Environment]::NewLine
             Show-UiMessage $message 'WinUpdateLock - 设置' 'Error'
@@ -995,6 +1015,308 @@ function Show-SettingsDialog {
     try { $dlg.Dispose() } catch { }
     $script:SettingsDialog = $null
     $script:SettingsUiControls = $null
+}
+
+function Format-UpdateLogSize {
+    param([long]$Bytes)
+    if ($Bytes -ge 1GB) { return ('{0:N2} GB' -f ($Bytes / 1GB)) }
+    if ($Bytes -ge 1MB) { return ('{0:N2} MB' -f ($Bytes / 1MB)) }
+    if ($Bytes -ge 1KB) { return ('{0:N1} KB' -f ($Bytes / 1KB)) }
+    return ([string]$Bytes + ' B')
+}
+
+function Update-LogPathUi {
+    if ($script:FooterLabel) {
+        $script:FooterLabel.Text = 'v' + $script:Version + '   F1 快捷键   日志: ' + $script:LogFile
+    }
+}
+
+function Update-DataHistoryUi {
+    $c = $script:DataHistoryUiControls
+    if (-not $c) { return }
+    $summary = $null
+    try { $summary = Get-UpdateLogSummary -Path $script:LogFile } catch { $summary = $null }
+    $c.PathLabel.Text = [string]$script:LogDir
+    if (-not $summary -or -not $summary.Exists) {
+        $c.SummaryLabel.Text = '暂无已保存的历史。'
+        $infoBytes = [long]0; $warnBytes = [long]0; $errorBytes = [long]0
+        $c.ClearButton.Enabled = $false
+    } else {
+        $summaryText = '占用 ' + (Format-UpdateLogSize -Bytes $summary.TotalBytes)
+        if ($summary.Earliest) { $summaryText += '，最早记录于 ' + $summary.Earliest.ToString('yyyy-MM-dd HH:mm') }
+        $summaryText += '。'
+        if ($summary.Error) { $summaryText += ' 读取警告: ' + $summary.Error }
+        $c.SummaryLabel.Text = $summaryText
+        $infoBytes = [long]$summary.InfoBytes
+        $warnBytes = [long]$summary.WarnBytes
+        $errorBytes = [long]$summary.ErrorBytes
+        $c.ClearButton.Enabled = [bool]($summary.TotalBytes -gt 0)
+    }
+    $c.InfoLegend.Text = '■ 信息 ' + (Format-UpdateLogSize -Bytes $infoBytes)
+    $c.WarnLegend.Text = '■ 警告 ' + (Format-UpdateLogSize -Bytes $warnBytes)
+    $c.ErrorLegend.Text = '■ 错误 ' + (Format-UpdateLogSize -Bytes $errorBytes)
+    $barWidth = 560
+    $total = [double]($infoBytes + $warnBytes + $errorBytes)
+    if ($total -le 0) {
+        $c.BarInfo.Visible = $false
+        $c.BarWarn.Visible = $false
+        $c.BarError.Visible = $false
+        return
+    }
+    $infoWidth = [int][math]::Round($barWidth * $infoBytes / $total)
+    $warnWidth = [int][math]::Round($barWidth * $warnBytes / $total)
+    $errorWidth = [int][math]::Round($barWidth * $errorBytes / $total)
+    if ($infoBytes -gt 0 -and $infoWidth -lt 1) { $infoWidth = 1 }
+    if ($warnBytes -gt 0 -and $warnWidth -lt 1) { $warnWidth = 1 }
+    if ($errorBytes -gt 0 -and $errorWidth -lt 1) { $errorWidth = 1 }
+    $x = 16
+    $c.BarInfo.Location = New-Object System.Drawing.Point($x, 64)
+    $c.BarInfo.Size = New-Object System.Drawing.Size($infoWidth, 10)
+    $c.BarInfo.Visible = [bool]($infoWidth -gt 0)
+    $x += $infoWidth
+    $c.BarWarn.Location = New-Object System.Drawing.Point($x, 64)
+    $c.BarWarn.Size = New-Object System.Drawing.Size($warnWidth, 10)
+    $c.BarWarn.Visible = [bool]($warnWidth -gt 0)
+    $x += $warnWidth
+    $c.BarError.Location = New-Object System.Drawing.Point($x, 64)
+    $c.BarError.Size = New-Object System.Drawing.Size($errorWidth, 10)
+    $c.BarError.Visible = [bool]($errorWidth -gt 0)
+}
+
+function Show-DataHistoryDialog {
+    if ($script:Busy) { return }
+    if ($script:DataHistoryDialog) { return }
+    $dlg = New-Object System.Windows.Forms.Form
+    $script:DataHistoryDialog = $dlg
+    $dlg.Text = 'WinUpdateLock 数据与历史'
+    $dlg.ClientSize = New-Object System.Drawing.Size(640, 392)
+    $dlg.StartPosition = 'CenterParent'
+    $dlg.FormBorderStyle = 'FixedDialog'
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.ShowInTaskbar = $false
+    $dlg.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 252)
+    $dlg.Font = Get-UiFont 9.5
+    $dlg.Icon = $script:AppIcon
+
+    $info = New-Object System.Windows.Forms.Label
+    $info.Text = '数据与历史 — 以下操作会立即生效。'
+    $info.Location = New-Object System.Drawing.Point(20, 14)
+    $info.AutoSize = $true
+    $info.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $dlg.Controls.Add($info)
+
+    $locationGroup = New-Object System.Windows.Forms.GroupBox
+    $locationGroup.Text = '保存位置'
+    $locationGroup.Location = New-Object System.Drawing.Point(16, 42)
+    $locationGroup.Size = New-Object System.Drawing.Size(608, 120)
+    $locationGroup.BackColor = [System.Drawing.Color]::White
+    $dlg.Controls.Add($locationGroup)
+
+    $pathLabel = New-Object System.Windows.Forms.Label
+    $pathLabel.Name = 'HistoryPathLabel'
+    $pathLabel.Text = ''
+    $pathLabel.Location = New-Object System.Drawing.Point(16, 32)
+    $pathLabel.Size = New-Object System.Drawing.Size(318, 38)
+    $pathLabel.AutoEllipsis = $true
+    $pathLabel.ForeColor = [System.Drawing.Color]::FromArgb(31, 41, 55)
+    $locationGroup.Controls.Add($pathLabel)
+
+    $openBtn = New-Object System.Windows.Forms.Button
+    $openBtn.Name = 'HistoryOpen'
+    $openBtn.Text = '打开'
+    $openBtn.Location = New-Object System.Drawing.Point(346, 24)
+    $openBtn.Size = New-Object System.Drawing.Size(58, 28)
+    $openBtn.FlatStyle = 'Flat'
+    $locationGroup.Controls.Add($openBtn)
+
+    $changeBtn = New-Object System.Windows.Forms.Button
+    $changeBtn.Name = 'HistoryChange'
+    $changeBtn.Text = '更改...'
+    $changeBtn.Location = New-Object System.Drawing.Point(410, 24)
+    $changeBtn.Size = New-Object System.Drawing.Size(72, 28)
+    $changeBtn.FlatStyle = 'Flat'
+    $locationGroup.Controls.Add($changeBtn)
+
+    $resetBtn = New-Object System.Windows.Forms.Button
+    $resetBtn.Name = 'HistoryReset'
+    $resetBtn.Text = '恢复默认'
+    $resetBtn.Location = New-Object System.Drawing.Point(488, 24)
+    $resetBtn.Size = New-Object System.Drawing.Size(86, 28)
+    $resetBtn.FlatStyle = 'Flat'
+    $locationGroup.Controls.Add($resetBtn)
+
+    $locationDesc = New-Object System.Windows.Forms.Label
+    $locationDesc.Text = '保存位置决定操作日志 update-lock.log 的存放目录；更改或恢复默认时会把现有日志一起移动。'
+    $locationDesc.Location = New-Object System.Drawing.Point(16, 82)
+    $locationDesc.AutoSize = $true
+    $locationDesc.MaximumSize = New-Object System.Drawing.Size(570, 0)
+    $locationDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $locationGroup.Controls.Add($locationDesc)
+
+    $historyGroup = New-Object System.Windows.Forms.GroupBox
+    $historyGroup.Text = '已保存的历史'
+    $historyGroup.Location = New-Object System.Drawing.Point(16, 174)
+    $historyGroup.Size = New-Object System.Drawing.Size(608, 160)
+    $historyGroup.BackColor = [System.Drawing.Color]::White
+    $dlg.Controls.Add($historyGroup)
+
+    $summaryLabel = New-Object System.Windows.Forms.Label
+    $summaryLabel.Name = 'HistorySummary'
+    $summaryLabel.Text = ''
+    $summaryLabel.Location = New-Object System.Drawing.Point(16, 30)
+    $summaryLabel.AutoSize = $true
+    $summaryLabel.MaximumSize = New-Object System.Drawing.Size(470, 0)
+    $historyGroup.Controls.Add($summaryLabel)
+
+    $clearBtn = New-Object System.Windows.Forms.Button
+    $clearBtn.Name = 'HistoryClear'
+    $clearBtn.Text = '清除'
+    $clearBtn.Location = New-Object System.Drawing.Point(518, 22)
+    $clearBtn.Size = New-Object System.Drawing.Size(66, 28)
+    $clearBtn.FlatStyle = 'Flat'
+    $historyGroup.Controls.Add($clearBtn)
+
+    $colorInfo = [System.Drawing.Color]::FromArgb(37, 99, 235)
+    $colorWarn = [System.Drawing.Color]::FromArgb(124, 58, 237)
+    $colorError = [System.Drawing.Color]::FromArgb(180, 83, 9)
+
+    $barInfo = New-Object System.Windows.Forms.Panel
+    $barInfo.Location = New-Object System.Drawing.Point(16, 64)
+    $barInfo.Size = New-Object System.Drawing.Size(0, 10)
+    $barInfo.BackColor = $colorInfo
+    $historyGroup.Controls.Add($barInfo)
+    $barWarn = New-Object System.Windows.Forms.Panel
+    $barWarn.Location = New-Object System.Drawing.Point(16, 64)
+    $barWarn.Size = New-Object System.Drawing.Size(0, 10)
+    $barWarn.BackColor = $colorWarn
+    $historyGroup.Controls.Add($barWarn)
+    $barError = New-Object System.Windows.Forms.Panel
+    $barError.Location = New-Object System.Drawing.Point(16, 64)
+    $barError.Size = New-Object System.Drawing.Size(0, 10)
+    $barError.BackColor = $colorError
+    $historyGroup.Controls.Add($barError)
+
+    $infoLegend = New-Object System.Windows.Forms.Label
+    $infoLegend.Location = New-Object System.Drawing.Point(16, 84)
+    $infoLegend.AutoSize = $true
+    $infoLegend.ForeColor = $colorInfo
+    $historyGroup.Controls.Add($infoLegend)
+    $warnLegend = New-Object System.Windows.Forms.Label
+    $warnLegend.Location = New-Object System.Drawing.Point(180, 84)
+    $warnLegend.AutoSize = $true
+    $warnLegend.ForeColor = $colorWarn
+    $historyGroup.Controls.Add($warnLegend)
+    $errorLegend = New-Object System.Windows.Forms.Label
+    $errorLegend.Location = New-Object System.Drawing.Point(344, 84)
+    $errorLegend.AutoSize = $true
+    $errorLegend.ForeColor = $colorError
+    $historyGroup.Controls.Add($errorLegend)
+
+    $historyDesc = New-Object System.Windows.Forms.Label
+    $historyDesc.Text = '操作历史来自 update-lock.log；清除只删除日志文件，不会影响 Windows 更新备份、设置文件或锁定状态。'
+    $historyDesc.Location = New-Object System.Drawing.Point(16, 112)
+    $historyDesc.AutoSize = $true
+    $historyDesc.MaximumSize = New-Object System.Drawing.Size(570, 0)
+    $historyDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $historyGroup.Controls.Add($historyDesc)
+
+    $closeBtn = New-Object System.Windows.Forms.Button
+    $closeBtn.Name = 'HistoryClose'
+    $closeBtn.Text = '关闭'
+    $closeBtn.Location = New-Object System.Drawing.Point(532, 346)
+    $closeBtn.Size = New-Object System.Drawing.Size(84, 32)
+    $closeBtn.FlatStyle = 'Flat'
+    $dlg.Controls.Add($closeBtn)
+    $dlg.CancelButton = $closeBtn
+
+    $script:DataHistoryUiControls = @{
+        PathLabel = $pathLabel
+        SummaryLabel = $summaryLabel
+        ClearButton = $clearBtn
+        OpenButton = $openBtn
+        ChangeButton = $changeBtn
+        ResetButton = $resetBtn
+        BarInfo = $barInfo
+        BarWarn = $barWarn
+        BarError = $barError
+        InfoLegend = $infoLegend
+        WarnLegend = $warnLegend
+        ErrorLegend = $errorLegend
+    }
+
+    $openBtn.Add_Click({
+        try {
+            if (-not (Test-Path -LiteralPath $script:LogDir)) { New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null }
+            Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $script:LogDir + '"')
+        } catch { Show-UiMessage ('打开保存位置失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error' }
+    })
+
+    $changeBtn.Add_Click({
+        $folderDlg = New-Object System.Windows.Forms.FolderBrowserDialog
+        try {
+            $folderDlg.Description = '选择 WinUpdateLock 操作历史的保存位置'
+            $folderDlg.SelectedPath = $script:LogDir
+            $folderDlg.ShowNewFolderButton = $true
+            if ($folderDlg.ShowDialog($script:DataHistoryDialog) -ne [System.Windows.Forms.DialogResult]::OK) { return }
+            $newDir = [string]$folderDlg.SelectedPath
+            if (-not $newDir -or $newDir.Equals($script:LogDir, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+            try {
+                $saved = Set-UpdateLogDirectory -NewDir $newDir
+                $script:Settings = $saved
+                Write-AppLog ('已更改操作历史保存位置: ' + $saved.LogDir)
+                Update-LogPathUi
+                try { Update-UiState } catch { }
+                Update-DataHistoryUi
+            } catch { Show-UiMessage ('更改保存位置失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error' }
+        } finally { try { $folderDlg.Dispose() } catch { } }
+    })
+
+    $resetBtn.Add_Click({
+        try {
+            $defaultDir = $script:DataDir
+            if ([string]$script:LogDir -ne $defaultDir) {
+                $saved = Set-UpdateLogDirectory -NewDir $defaultDir
+                $script:Settings = $saved
+                Write-AppLog ('已恢复默认操作历史保存位置: ' + $saved.LogDir)
+                Update-LogPathUi
+                try { Update-UiState } catch { }
+                Update-DataHistoryUi
+            }
+        } catch { Show-UiMessage ('恢复默认保存位置失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error' }
+    })
+
+    $clearBtn.Add_Click({
+        if (-not $script:LogFile -or -not (Test-Path -LiteralPath $script:LogFile -PathType Leaf)) { Update-DataHistoryUi; return }
+        $answer = [System.Windows.Forms.MessageBox]::Show(
+            ('清除已保存的操作历史？' + [Environment]::NewLine + [Environment]::NewLine + '将删除日志文件：' + [Environment]::NewLine + $script:LogFile + [Environment]::NewLine + [Environment]::NewLine + 'Windows 更新备份、设置文件和锁定状态不会受影响。此操作不可撤销。'),
+            'WinUpdateLock - 数据与历史',
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        try {
+            Clear-UpdateLogFile -Path $script:LogFile
+            try { Update-UiState } catch { }
+            Update-DataHistoryUi
+        } catch { Show-UiMessage ('清除操作历史失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error' }
+    })
+
+    $closeBtn.Add_Click({
+        if ($script:DataHistoryDialog) {
+            $script:DataHistoryDialog.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+            $script:DataHistoryDialog.Close()
+        }
+    })
+
+    Update-DataHistoryUi
+    try {
+        if ($script:SettingsDialog) { [void]$dlg.ShowDialog($script:SettingsDialog) }
+        else { [void]$dlg.ShowDialog($script:Form) }
+    } finally {
+        try { $dlg.Dispose() } catch { }
+        $script:DataHistoryDialog = $null
+        $script:DataHistoryUiControls = $null
+    }
 }
 
 function Invoke-LockSelfCheckFromUi {
@@ -1460,6 +1782,7 @@ $script:Form.Controls.Add($script:LogBox)
 
 $footer = New-Object System.Windows.Forms.Label
 $footer.Text = 'v' + $script:Version + '   F1 快捷键   日志: ' + $script:LogFile
+$script:FooterLabel = $footer
 $footer.Location = New-Object System.Drawing.Point(28, 566)
 $footer.AutoSize = $true
 $footer.ForeColor = [System.Drawing.Color]::FromArgb(156, 163, 175)

@@ -1,5 +1,25 @@
 # 测试记录
 
+## v0.7.1（2026-12-31）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T66 | 日志目录 Core 函数 | 临时 settings.json：默认 LogDir=程序数据目录；保存/读回临时 LogDir 成功；保存其他字段时未提供的 LogDir 被保留；Write-AppLog 在自定义目录写入；Get-UpdateLogSummary 统计 186 B（信息 88、警告 48、错误 47）并正确解析最早时间；Set-UpdateLogDirectory 把日志移入新目录并在第二次迁移时与目标已有日志合并（6 行中两段内容都在）；Clear-UpdateLogFile 删除日志后汇总为不存在/0 字节 |
+| T67 | 数据与历史窗口 | 启动真实 GUI，点击设置链接、数据与历史按钮：窗口标题“WinUpdateLock 数据与历史”；显示保存位置 C:\ProgramData\WinUpdateLock、“占用 190 B，最早记录于 2026-12-31 21:37。”、信息/警告/错误图例，以及打开/更改/恢复默认/清除/关闭按钮 |
+| T68 | 恢复默认按钮 | 先把日志移到临时目录并在界面确认路径后，点击恢复默认：日志回到 C:\ProgramData\WinUpdateLock，界面路径变为默认、占用变为 411 B（写入恢复日志），临时目录里的日志被移走，settings.json 的 LogDir 变为默认 |
+| T69 | 清除按钮 | 点击清除：出现确认框（标题 WinUpdateLock - 数据与历史，按钮 是(Y)/否(N)）；点“是”后 update-lock.log 被删除，界面变为“暂无已保存的历史。”；Windows 更新备份、设置文件仍在 |
+| T70 | 桌面启动器图标 | 复现：快捷方式引用含空格仓库路径下的 ico 时，Shell 提取的是通用文件图标；把图标复制到无空格路径 C:\ProgramData\WinUpdateLock\win-updatelock.ico 并更新快捷方式后，Shell 提取到蓝底白锁的程序图标；真实公共桌面快捷方式已更新，旧用户桌面快捷方式不存在 |
+| T71 | 卸载脚本与自定义日志 | 临时副本 + 临时 DataPath + 临时自定义日志目录（settings.json LogDir 指向它），创建临时 Startup/Reminder 任务及测试快捷方式；运行副本 Uninstall.ps1 -SkipWindowsUpdateRestore -KeepFiles -Force：退出 0；删除任务、测试快捷方式和 update-lock.log，Temp DataPath 删除；自定义目录保留但为空；真实 ProgramData、真实公共启动器和锁定状态未受影响 |
+| T72 | 更改按钮与文件夹选择器 | 点击更改...打开系统“浏览文件夹”窗口；自动化用键盘输入路径并点确定后，应用确实将 LogDir 改成选择器返回的目录并移动了日志（选择器返回的路径与自动化预期不一致；测试后已用 Core 恢复默认并删除多余空目录）。目录迁移/合并逻辑另由 T66 覆盖 |
+| T73 | UAC 尝试（未完成） | 本机 EnableLUA=0；临时设置 EnableLUA=1、PromptOnSecureDesktop=0，然后用 runas /trustlevel:0x20000 启动非管理员 GUI 实例并等待 10 秒：没有出现 UAC 窗口或 consent 进程；随后恢复 EnableLUA=0、PromptOnSecureDesktop=1、清理临时进程和目录。要真正覆盖 UAC 弹窗需在启用 UAC 的环境里重启后测试 |
+
+### 备注
+
+- 自动化设置窗口、数据与历史窗口、确认框时，UIA 的桌面根节点没有列出部分 owned 窗口；通过 EnumWindows + AutomationElement.FromHandle 取得句柄后操作。该现象不影响实际手工操作。
+- 测试过程中曾通过文件夹选择器把日志目录改到 ProgramData 下的一个意外目录；已用 Core 的 Set-UpdateLogDirectory 移回默认并清理空目录，真实 settings.json 最终 LogDir 为默认，日志文件已恢复。
+- 图标只验证了 Shell 提取结果；没有重新登录/重启资源管理器来验证桌面图标的实时刷新显示。
+- UAC 部分的本机状态已恢复为原来的关闭；尝试启用 UAC 未重启，不构成“已启用 UAC 环境下的弹窗路径”验证。
+
 ## v0.7.0 补充覆盖（2026-12-31）
 
 | 编号 | 测试 | 结果 |

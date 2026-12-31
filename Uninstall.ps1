@@ -59,12 +59,32 @@ if ($WaitForPid -gt 0) {
 if ($DataPath) {
     $script:DataDir = $DataPath
     $script:BackupFile = Join-Path $DataPath 'backup.json'
+    $script:LogDir = $DataPath
     $script:LogFile = Join-Path $DataPath 'update-lock.log'
+    $script:SettingsFile = Join-Path $DataPath 'settings.json'
     $script:HelperCopy = Join-Path $DataPath 'SystemTaskAction.ps1'
     $script:TaskRequest = Join-Path $DataPath 'task-request.json'
     $script:TaskResult = Join-Path $DataPath 'task-result.json'
     $script:UpdateModeMarker = Join-Path $DataPath 'update-mode.json'
+    try {
+        $uninstallSettings = Read-AppSettings
+        if ($uninstallSettings -and $uninstallSettings.LogDir) {
+            $script:LogDir = $uninstallSettings.LogDir
+            $script:LogFile = Join-Path $script:LogDir 'update-lock.log'
+        }
+    } catch { }
 }
+
+$customLogFile = $null
+try {
+    if ($script:LogDir -and $script:DataDir) {
+        $logDirFull = [IO.Path]::GetFullPath($script:LogDir).TrimEnd('\')
+        $dataDirFull = [IO.Path]::GetFullPath($script:DataDir).TrimEnd('\')
+        if (-not $logDirFull.Equals($dataDirFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $customLogFile = Join-Path $logDirFull 'update-lock.log'
+        }
+    }
+} catch { }
 
 if (-not $Force) {
     Write-Host ''
@@ -143,6 +163,14 @@ if (-not $KeepData) {
             Write-Host ('已删除数据目录: ' + $script:DataDir)
         } catch {
             Write-Host ('无法删除数据目录 ' + $script:DataDir + ': ' + $_.Exception.Message)
+        }
+    }
+    if ($customLogFile -and (Test-Path -LiteralPath $customLogFile -PathType Leaf)) {
+        try {
+            Remove-Item -LiteralPath $customLogFile -Force -ErrorAction Stop
+            Write-Host ('已删除自定义位置的操作日志: ' + $customLogFile)
+        } catch {
+            Write-Host ('无法删除自定义位置的操作日志 ' + $customLogFile + ': ' + $_.Exception.Message)
         }
     }
 } else {
