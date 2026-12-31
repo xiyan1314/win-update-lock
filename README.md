@@ -10,8 +10,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.6.6**（图形界面 + 命令行的 Windows 更新控制；快捷键、自身软件更新与更新说明、卸载程序、托盘、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
+当前版本：**v0.6.7**（图形界面 + 命令行的 Windows 更新控制；快捷键、自身软件更新与更新说明、卸载程序、托盘、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、锁状态自检与每月更新提醒）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
 
+> v0.6.7：新增“锁状态自检”（F6 或“更多...”菜单），检查服务、更新任务、策略、服务键 ACL、备份、更新模式和超时守护任务；新增可选的“每月更新提醒”（F7 或“更多...”菜单开启/关闭），由 Windows 计划任务每月 1 日 10:00 运行，提醒窗口同时显示自检结果并可打开主界面。
+>
 > v0.6.6：更新选择窗口新增可选的“更新完成后如需重启，60 秒后自动重启（可用 shutdown /a 取消）”复选框；只有用户勾选、所有选中更新安装成功、系统确实要求重启且已确认重新上锁时才会安排重启。
 >
 > v0.6.5：更新选择窗口新增“只选安全更新”预设；安全更新/Defender 定义更新会带 [安全] 标记并可一键勾选，驱动和普通更新不会被误选；是否安装仍需用户点击“安装选中项”。
@@ -29,17 +31,19 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 ## 特性
 
 - **硬锁**：禁用 wuauserv / UsoSvc / WaaSMedicSvc，禁用 UpdateOrchestrator / WindowsUpdate 更新任务，设置 Windows Update 策略，并通过服务注册表键的 ACL 阻止 SYSTEM 把服务改回“按需启动”
-- **无后台常驻服务**：锁是系统配置层面的，不依赖开机自启的守护进程
+- **无后台常驻服务**：锁是系统配置层面的，不依赖开机自启的守护进程；可选的每月提醒使用 Windows 计划任务，未开启时没有任何常驻任务
 - **动态备份与恢复**：上锁前自动记录服务启动类型、更新任务状态、策略值和三个服务键的 DACL，解锁时按备份还原
 - **我要更新**：临时解锁 → 查询 Windows 更新 → 选择更新（功能更新默认隐藏，可在选择窗口勾选显示；可用“只选安全更新”预设）→ 下载、安装 → 自动重新上锁；可选择更新完成后自动重启
 - **更新模式**：更新期间只放开 Windows 更新服务；自动更新任务和策略保持关闭，只安装你明确勾选的更新
 - **GUI**：状态卡片、锁定、永久解锁、更新选择、最近操作日志；耗时操作在后台任务中执行，界面不会卡住
 - **托盘图标**：最小化到系统托盘，双击恢复窗口；右键托盘菜单显示当前状态，并可快速锁定/永久解锁、检查软件更新、卸载 WinUpdateLock、打开窗口或退出
 - **单实例**：再次启动只会唤醒已运行窗口，不会出现第二个托盘图标
-- **快捷键**：F1 帮助、F5 刷新、Ctrl+E 我要更新、Ctrl+L 锁定、Ctrl+U 永久解锁、Ctrl+Shift+U 检查软件更新
+- **快捷键**：F1 帮助、F5 刷新、F6 锁状态自检、F7 开启/关闭每月更新提醒、Ctrl+E 我要更新、Ctrl+L 锁定、Ctrl+U 永久解锁、Ctrl+Shift+U 检查软件更新
 - **软件更新（自身）**：从 GitHub 标签检查并下载 WinUpdateLock 新版本，通知窗口显示目标版本的更新说明，自动备份旧文件，重启后生效；是否更新由用户决定，失败时通知并给出 GitHub 地址
 - **卸载程序**：一键永久恢复 Windows 更新，并删除计划任务、快捷方式、数据与程序文件
 - **更新超时保护**：选择更新或安装阶段若长时间未完成，会由 SYSTEM 计划任务自动重新上锁；如果选择窗口还开着，会自动关闭并提示，即使 GUI 被强制结束
+- **锁状态自检**：F6、更多...菜单或命令行 -Action selfcheck，检查总体状态、三个更新服务、13 个更新任务、策略、服务键 ACL、备份、更新模式和超时守护任务
+- **每月更新提醒（可选）**：F7 或“更多...”菜单开启/关闭；默认关闭。开启后由 Windows 计划任务“WinUpdateLock-Reminder”每月 1 日 10:00 运行提醒窗口，窗口会显示当时的锁状态自检结果，并可打开 WinUpdateLock 主界面
 - **可回滚**：全部通过 Windows 自带机制（服务、计划任务、策略、注册表权限）实现，没有内核驱动
 
 ## 快速开始
@@ -56,7 +60,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
    - **刷新状态**：重新读取服务、任务、策略、备份和日志
    - **最小化/托盘**：点最小化后窗口隐藏到系统托盘；双击托盘图标恢复窗口；右键托盘菜单可查看状态、快捷锁定/解锁、打开窗口或退出。点关闭按钮(X)会直接退出程序
    - **单实例**：重复启动会通知已运行的窗口显示并退出（程序需要管理员权限，重复启动时仍可能先出现 UAC）
-   - **更多...**：检查软件更新、查看快捷键、卸载 WinUpdateLock
+   - **更多...**：检查软件更新、查看快捷键、锁状态自检、每月更新提醒（开启/关闭）、卸载 WinUpdateLock
    - **快捷键**：F1 显示帮助，其他快捷键见下方“快捷键”章节
 3. 也可以双击 **UpdateLock.cmd** 使用命令行菜单（v0.1 风格）：
    - 1 = 锁定 Windows 更新（默认）
@@ -73,6 +77,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
     powershell -NoProfile -ExecutionPolicy Bypass -File .\UpdateLock.ps1 -Action status
     powershell -NoProfile -ExecutionPolicy Bypass -File .\UpdateLock.ps1 -Action update
     powershell -NoProfile -ExecutionPolicy Bypass -File .\UpdateLock.ps1 -Action unlock
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\UpdateLock.ps1 -Action selfcheck
     powershell -NoProfile -ExecutionPolicy Bypass -File .\UpdateLock.ps1 -Action checkupdate
     powershell -NoProfile -ExecutionPolicy Bypass -File .\UpdateLock.ps1 -Action updateapp
 
@@ -86,11 +91,13 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 
 - F1：显示快捷键帮助
 - F5：刷新状态
+- F6：锁状态自检
+- F7：开启/关闭每月更新提醒（会弹出确认框）
 - Ctrl+E：我要更新…
 - Ctrl+L：锁定更新
 - Ctrl+U：永久解锁
 - Ctrl+Shift+U：检查软件更新
-- “更多...”菜单：检查软件更新、快捷键、卸载 WinUpdateLock
+- “更多...”菜单：检查软件更新、快捷键、锁状态自检、每月更新提醒、卸载 WinUpdateLock
 - 卸载没有快捷键，避免误触
 
 ## “我要更新”流程
@@ -138,6 +145,30 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 可用环境变量 `WINUPDATELOCK_UPDATE_TIMEOUT_MINUTES` 设置分钟数（同时覆盖两个阶段，主要用于测试）
 - 守护任务会调用仓库中的 UpdateLock.ps1；守护任务存在期间不要移动或删除仓库目录
 
+### 锁状态自检
+
+- 入口：主窗口按 F6、“更多...” → “锁状态自检”，或命令行 `-Action selfcheck`
+- 自检内容：
+  - 三个 Windows 更新服务是否停止、启动类型是否禁用、注册表 Start 是否为 4
+  - 三个服务键 ACL 是否仍锁定（阻止 SYSTEM 改回启动类型）
+  - Windows 更新任务是否全部禁用
+  - DisableWindowsUpdateAccess、SetDisableUXWUAccess、NoAutoUpdate 策略是否启用
+  - backup.json 是否存在
+  - 当前是否处于更新模式、是否有超时守护任务残留
+- 自检只读，不会自动重新上锁；发现问题时请根据主窗口状态决定是否点击“锁定更新”
+- 如果用户主动选择了“永久解锁”，自检会如实报告“未锁定”；这属于当前状态提示，不是错误
+
+### 每月更新提醒
+
+- 入口：F7，或“更多...” → “每月更新提醒”
+- 默认关闭；开启时会创建 Windows 计划任务 `WinUpdateLock-Reminder`，以当前用户、最高权限、仅在该用户登录时运行
+- 计划：每月 1 日 10:00 弹出一个提醒窗口；窗口会显示当天的锁状态自检结果，并可选择打开 WinUpdateLock 主界面
+- 提醒只提醒和自检，不会自动安装更新，也不会自动改变锁定状态
+- 关闭提醒或卸载 WinUpdateLock 时，会删除这个计划任务
+- 依赖仓库中的 UpdateLock.Reminder.ps1 路径；移动仓库后需要关闭再重新开启提醒
+- 未登录 Windows 时任务不会运行，因此不会弹出提醒
+
+
 ## “上锁”做了什么
 
 | 对象 | 操作 |
@@ -168,7 +199,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
   - 更新说明读取失败时会在通知窗口中提示，但仍可打开地址手动更新
   - 手动下载地址：https://github.com/xiyan1314/win-update-lock
 - **命令行**：-Action checkupdate 只检查；-Action updateapp 下载并安装；发现新版本时会打印更新说明，失败时会打印手动下载地址
-- 更新来源是仓库的版本标签（tags，例如 v0.6.6），下载该标签的源码压缩包
+- 更新来源是仓库的版本标签（tags，例如 v0.6.7），下载该标签的源码压缩包
 - 安装前会校验版本号和 PowerShell 语法，并把当前程序文件备份到 C:\ProgramData\WinUpdateLock\app-backups\<时间>-<旧版本>
 - 更新完成后需要关闭并重新打开程序；Windows 更新的锁定状态不受影响
 - Windows 更新会话进行中不能安装软件更新
@@ -196,6 +227,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - **UpdateLock.GUI.ps1**：图形界面（WinForms + 后台任务）
 - **UpdateLock.ps1**：命令行入口
 - **SystemTaskAction.ps1**：以 SYSTEM 身份启用/禁用受保护更新任务的辅助脚本
+- **UpdateLock.Reminder.ps1**：每月提醒窗口（显示自检结果，可打开主界面）
 - **UpdateLock.GUI.cmd**：图形界面启动器
 - **UpdateLock.cmd**：命令行启动器
 - **Uninstall.ps1**：卸载脚本（恢复 Windows 更新、清理任务/快捷方式/数据/程序文件）
@@ -218,7 +250,9 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - 卸载程序会永久取消本工具的 Windows 更新锁定并删除程序和备份；仅在确认恢复 Windows 更新后再删除。
 - 安全更新识别是启发式规则：依赖 Windows Update 返回的类别名/MSRC 严重性；不同系统语言或第三方更新可能识别不准，使用“只选安全更新”后请自己核对勾选结果。
 - 更新完成后自动重启选项会实际调用 shutdown.exe 计划重启；如果安装只是部分成功、结果要求重启但没有完全成功，或者系统未确认重新上锁，则不会自动重启。使用时请先保存工作，以免 60 秒倒计时造成数据丢失。
-- 不同 Windows 版本的更新服务/任务名称可能变化；v0.6.6 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
+- 每月更新提醒是 Windows 计划任务：仅在当前用户登录 Windows 时运行；它只提醒并显示自检结果，不会自动安装更新或自动重新锁定。任务依赖仓库中的 UpdateLock.Reminder.ps1 路径，移动仓库后需要重新开关提醒。
+- 锁状态自检只反映当前实际状态；如果你主动选择了“永久解锁”，自检会显示未锁定及相关差异，这是预期行为。自检不会自动修复锁定。
+- 不同 Windows 版本的更新服务/任务名称可能变化；v0.6.7 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
 ## 路线图
@@ -237,7 +271,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - [x] 更新完成后自动重启选项
 - [x] GUI 中显示功能更新
 - [x] 超时后自动关闭仍然打开的选择窗口
-- [ ] 计划提醒与锁状态自检
+- [x] 计划提醒与锁状态自检
 - [ ] 代码签名发布、多语言（English）
 
 ## License
@@ -246,4 +280,4 @@ MIT。见 LICENSE。
 
 ---
 
-**English summary**: WinUpdateLock hard-locks Windows Update by default (services, scheduled tasks, policies and registry ACLs), survives reboots, and lets you explicitly unlock, pick updates, install them, and automatically re-lock. v0.6 adds keyboard shortcuts, self-update from GitHub tags, and an uninstaller that restores Windows Update and removes tasks, shortcuts, data, and program files. v0.6.1 makes self-updates user-directed and, when checking or installing an update fails, shows a notification with the GitHub address so the user can decide whether to update manually. v0.6.2 shows the target version's release notes (read from CHANGELOG.md at the release tag) in the update notification and prints them in the CLI. v0.6.3 adds a checkbox in the GUI update-selection dialog to reveal Windows feature updates (they remain hidden by default). v0.6.4 automatically closes the update-selection window when the timeout watchdog relocks Windows Update, then shows a timeout notice. v0.6.5 adds a security-only selection preset in the GUI, with [安全] markers based on update categories and MSRC severity; it only checks items and never installs without the user confirming. v0.6.6 adds an optional post-update automatic restart with a 60-second countdown (cancellable with shutdown /a); it is scheduled only after fully successful installs, a required reboot, and confirmed re-locking. Earlier releases added a responsive WinForms GUI, background operations, tray quick lock/unlock, single-instance behavior, an update mode that keeps automatic updates off during selected installs, and a timeout watchdog that survives GUI termination. Requires Windows PowerShell 5.1+ and administrator rights. Use at your own risk; updates are security-critical.
+**English summary**: WinUpdateLock hard-locks Windows Update by default (services, scheduled tasks, policies and registry ACLs), survives reboots, and lets you explicitly unlock, pick updates, install them, and automatically re-lock. v0.6 adds keyboard shortcuts, self-update from GitHub tags, and an uninstaller that restores Windows Update and removes tasks, shortcuts, data, and program files. v0.6.1 makes self-updates user-directed and, when checking or installing an update fails, shows a notification with the GitHub address so the user can decide whether to update manually. v0.6.2 shows the target version's release notes (read from CHANGELOG.md at the release tag) in the update notification and prints them in the CLI. v0.6.3 adds a checkbox in the GUI update-selection dialog to reveal Windows feature updates (they remain hidden by default). v0.6.4 automatically closes the update-selection window when the timeout watchdog relocks Windows Update, then shows a timeout notice. v0.6.5 adds a security-only selection preset in the GUI, with [安全] markers based on update categories and MSRC severity; it only checks items and never installs without the user confirming. v0.6.6 adds an optional post-update automatic restart with a 60-second countdown (cancellable with shutdown /a); it is scheduled only after fully successful installs, a required reboot, and confirmed re-locking. v0.6.7 adds a lock self-check (F6, More menu, or -Action selfcheck) and an optional monthly update reminder (F7 or More menu) implemented as the WinUpdateLock-Reminder Windows scheduled task; the reminder shows the live self-check result and can open the main GUI, but never auto-installs updates or changes the lock. Earlier releases added a responsive WinForms GUI, background operations, tray quick lock/unlock, single-instance behavior, an update mode that keeps automatic updates off during selected installs, and a timeout watchdog that survives GUI termination. Requires Windows PowerShell 5.1+ and administrator rights. Use at your own risk; updates are security-critical.

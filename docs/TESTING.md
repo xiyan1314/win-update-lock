@@ -1,5 +1,21 @@
 # 测试记录
 
+## v0.6.7（2026-12-31）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T50 | 锁状态自检与异常检测 | 运行 UpdateLock.ps1 -Action selfcheck：输出“锁状态自检通过（当前状态: Locked）”。临时移除 C:\ProgramData\WinUpdateLock\backup.json 后再次运行：输出“锁状态自检发现问题（当前状态: Locked，1 项）”，并列出“备份文件 backup.json 不存在”；随后恢复备份，再次通过 |
+| T51 | 每月提醒计划任务、脚本与触发 | 通过 Enable-UpdateReminder 创建 WinUpdateLock-Reminder：每月触发器（1 日 10:00）、当前用户 Interactive/Highest、动作 powershell.exe 指向 UpdateLock.Reminder.ps1；手动运行该脚本与 Start-ScheduledTask 均弹出标题为“WinUpdateLock 每月提醒”的窗口，内容包含当前状态与“锁状态自检：通过”，点“否”关闭；任务 LastTaskResult=0、NextRunTime=2027-01-01 10:00:00；之后通过 Disable-UpdateReminder 删除任务并确认不存在 |
+| T52 | GUI 自检/提醒快捷键与完整 F7 流程 | 实际启动 GUI：按 F6 弹出“WinUpdateLock - 锁状态自检”窗口，内容为 Locked、自检通过。按 F7 开启提醒：确认框为“开启每月更新提醒？”，点“是”后出现“已开启每月更新提醒”成功框，WinUpdateLock-Reminder 任务存在。再次按 F7：确认框为“关闭每月更新提醒？”，点“是”后出现“已关闭每月更新提醒”成功框，任务被删除。按 F1 弹出帮助，显示 F6/F7 和“更多...”菜单中的新项。测试后无提醒任务 |
+| T53 | 最终状态 | 测试创建的 WinUpdateLock-Reminder 已删除；三个更新服务 Stopped+Disabled、13 个更新任务禁用、无更新模式标记、无 WinUpdateLock 计划任务、无 GUI/提醒窗口 |
+
+### 备注
+
+- T51 没有等待真实的每月 1 日调度，而是用 Start-ScheduledTask 强制触发了任务并验证动作。提醒任务仅在当前用户登录时运行。
+- F7 的“是”分支已通过完整 UI 流程验证；更多菜单项的实际点击未单独自动化（与 F6/F7 使用同一套处理函数）。T52 中用 WM_CLOSE 关闭成功提示框，而用户界面中可点击“确定”。
+- 自检中的服务在运行、更新任务未禁用等异常分支未逐一制造；已验证正常通过和备份缺失异常。
+- 自检只读，不会自动修复锁定。
+
 ## v0.6.6（2026-12-31）
 
 | 编号 | 测试 | 结果 |

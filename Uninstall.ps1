@@ -97,7 +97,7 @@ if (-not $SkipWindowsUpdateRestore) {
 }
 
 '正在删除 WinUpdateLock 计划任务...'
-foreach ($taskName in @($script:AutoRelockTaskName, $script:SystemTaskName)) {
+foreach ($taskName in @($script:AutoRelockTaskName, $script:SystemTaskName, $script:ReminderTaskName)) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($task) {
         try {

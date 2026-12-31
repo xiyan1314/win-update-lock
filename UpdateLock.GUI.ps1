@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.6.6)
+    WinUpdateLock GUI (v0.6.7)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -673,14 +673,70 @@ function Show-ShortcutHelp {
         '',
         'F1            显示此帮助',
         'F5            刷新状态',
+        'F6            锁状态自检',
+        'F7            开启/关闭每月更新提醒',
         'Ctrl+E        我要更新...',
         'Ctrl+L        锁定更新',
         'Ctrl+U        永久解锁',
         'Ctrl+Shift+U  检查软件更新',
         '',
-        '“更多...”菜单中还有：检查软件更新、卸载 WinUpdateLock。'
+        '“更多...”菜单中还有：锁状态自检、每月更新提醒、卸载 WinUpdateLock。'
     )
     Show-UiMessage ($lines -join [Environment]::NewLine) 'WinUpdateLock - 快捷键' 'Information'
+}
+
+function Invoke-LockSelfCheckFromUi {
+    if ($script:Busy -or $script:SelDialog) { return }
+    $r = $null
+    try {
+        $script:Form.UseWaitCursor = $true
+        $r = Get-LockSelfCheck
+    } catch {
+        Show-UiMessage ('锁状态自检失败: ' + $_.Exception.Message) 'WinUpdateLock - 锁状态自检' 'Error'
+        return
+    } finally {
+        $script:Form.UseWaitCursor = $false
+    }
+    if (-not $r) { return }
+    $lines = @()
+    $lines += ('当前状态: ' + $r.State)
+    if ($r.Healthy) {
+        $lines += '自检通过：服务、更新任务、策略、服务键 ACL 和备份均正常。'
+    } else {
+        $lines += ('发现 ' + [int]$r.IssueCount + ' 个问题：')
+        foreach ($issue in @($r.Issues)) { $lines += (' - ' + [string]$issue) }
+        $lines += ''
+        $lines += '如需恢复锁定，请点击主窗口的“锁定更新”。'
+    }
+    $icon = 'Information'
+    if (-not $r.Healthy) { $icon = 'Warning' }
+    Show-UiMessage ($lines -join [Environment]::NewLine) 'WinUpdateLock - 锁状态自检' $icon
+}
+
+function Invoke-ToggleReminderFromUi {
+    if ($script:Busy -or $script:SelDialog) { return }
+    $enabled = $false
+    try { $enabled = Test-UpdateReminderEnabled } catch { }
+    if ($enabled) {
+        $ans = [System.Windows.Forms.MessageBox]::Show('关闭每月更新提醒？' + [Environment]::NewLine + '将删除 WinUpdateLock-Reminder 计划任务。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        try {
+            Disable-UpdateReminder
+            Show-UiMessage '已关闭每月更新提醒。下一次提醒不会再出现。' 'WinUpdateLock - 每月更新提醒' 'Information'
+        } catch {
+            Show-UiMessage ('关闭每月更新提醒失败: ' + $_.Exception.Message) 'WinUpdateLock - 每月更新提醒' 'Error'
+        }
+    } else {
+        $ans = [System.Windows.Forms.MessageBox]::Show('开启每月更新提醒？' + [Environment]::NewLine + '将创建 WinUpdateLock-Reminder 计划任务，每月 1 日 10:00 提醒你检查 Windows 更新（需要登录 Windows 时才会显示）。' + [Environment]::NewLine + '提醒中也会显示锁状态自检结果。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        try {
+            Enable-UpdateReminder
+            Show-UiMessage '已开启每月更新提醒：每月 1 日 10:00（需要登录 Windows 时才会显示）。' 'WinUpdateLock - 每月更新提醒' 'Information'
+        } catch {
+            Show-UiMessage ('开启每月更新提醒失败: ' + $_.Exception.Message) 'WinUpdateLock - 每月更新提醒' 'Error'
+        }
+    }
+    Update-UiState
 }
 
 function Show-MoreMenu {
@@ -699,6 +755,17 @@ function Show-MoreMenu {
     $keysItem.ShortcutKeyDisplayString = 'F1'
     $keysItem.Add_Click({ Show-ShortcutHelp })
     [void]$script:MoreMenu.Items.Add($keysItem)
+    $selfCheckItem = New-Object System.Windows.Forms.ToolStripMenuItem
+    $selfCheckItem.Text = '锁状态自检'
+    $selfCheckItem.Add_Click({ Invoke-LockSelfCheckFromUi })
+    [void]$script:MoreMenu.Items.Add($selfCheckItem)
+    $reminderEnabled = $false
+    try { $reminderEnabled = Test-UpdateReminderEnabled } catch { }
+    $reminderItem = New-Object System.Windows.Forms.ToolStripMenuItem
+    if ($reminderEnabled) { $reminderItem.Text = '每月更新提醒：已开启（点击关闭）' }
+    else { $reminderItem.Text = '每月更新提醒：未开启（点击开启）' }
+    $reminderItem.Add_Click({ Invoke-ToggleReminderFromUi })
+    [void]$script:MoreMenu.Items.Add($reminderItem)
     [void]$script:MoreMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
     $uninstallItem = New-Object System.Windows.Forms.ToolStripMenuItem
     $uninstallItem.Text = '卸载 WinUpdateLock...'
@@ -1098,6 +1165,14 @@ $script:Form.Add_KeyDown({
     } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::F5) {
         $e.Handled = $true; $e.SuppressKeyPress = $true
         if (-not $script:Busy) { Update-UiState }
+        return
+    } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::F6) {
+        $e.Handled = $true; $e.SuppressKeyPress = $true
+        Invoke-LockSelfCheckFromUi
+        return
+    } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::F7) {
+        $e.Handled = $true; $e.SuppressKeyPress = $true
+        Invoke-ToggleReminderFromUi
         return
     } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::F1) {
         $e.Handled = $true; $e.SuppressKeyPress = $true

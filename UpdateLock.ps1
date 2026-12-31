@@ -2,13 +2,13 @@
 <#
     WinUpdateLock CLI entry.
     Usage:
-      UpdateLock.ps1 -Action menu|lock|unlock|update|status|help
+      UpdateLock.ps1 -Action menu|lock|unlock|update|status|selfcheck|help
       UpdateLock.ps1 -Action update -DryRun
 #>
 
 [CmdletBinding()]
 param(
-    [ValidateSet('menu', 'lock', 'unlock', 'update', 'status', 'help', 'autolock', 'checkupdate', 'updateapp')]
+    [ValidateSet('menu', 'lock', 'unlock', 'update', 'status', 'help', 'autolock', 'checkupdate', 'updateapp', 'selfcheck')]
     [string]$Action = 'menu',
 
     [switch]$DryRun,
@@ -60,6 +60,17 @@ switch ($Action) {
             Write-Host ('检查更新失败: ' + $_.Exception.Message)
             Write-Host ('手动下载地址: ' + $script:AppRepositoryUrl)
         }
+    }
+    'selfcheck' {
+        try {
+            $report = Get-LockSelfCheck
+            if ($report.Healthy) {
+                Write-Host ('锁状态自检通过（当前状态: ' + $report.State + '）')
+            } else {
+                Write-Host ('锁状态自检发现问题（当前状态: ' + $report.State + '，' + $report.IssueCount + ' 项）')
+                foreach ($issue in @($report.Issues)) { Write-Host ('  - ' + [string]$issue) }
+            }
+        } catch { Write-Host ('锁状态自检失败: ' + $_.Exception.Message) }
     }
     'updateapp' {
         try {

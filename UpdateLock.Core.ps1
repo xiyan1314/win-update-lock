@@ -10,7 +10,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.6.6'
+$script:Version = '0.6.7'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
@@ -23,6 +23,7 @@ $script:TaskRequest = Join-Path $script:DataDir 'task-request.json'
 $script:TaskResult = Join-Path $script:DataDir 'task-result.json'
 $script:SystemTaskName = 'WinUpdateLock-SystemTaskAction'
 $script:AutoRelockTaskName = 'WinUpdateLock-AutoRelock'
+$script:ReminderTaskName = 'WinUpdateLock-Reminder'
 $script:UpdateModeMarker = Join-Path $script:DataDir 'update-mode.json'
 $script:UpdateWatchdogMinutes = 30
 $script:UpdateInstallWatchdogMinutes = 120
@@ -341,6 +342,71 @@ function Get-OverallState {
     if ($disabled -eq 3 -and $aclLocked -eq 3 -and $policyOn) { return 'Locked' }
     if ($disabled -eq 0 -and $aclLocked -eq 0 -and -not $policyOn) { return 'Unlocked' }
     return 'Mixed'
+}
+
+function Get-LockSelfCheck {
+    $issues = New-Object System.Collections.Generic.List[string]
+    $state = Get-OverallState
+    if ($state -ne 'Locked') { $issues.Add('总体状态不是已锁定: ' + $state) }
+    foreach ($n in $script:ServiceNames) {
+        $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
+        if (-not $svc) { $issues.Add(($n + ': 服务不存在')); continue }
+        $regStart = Get-ServiceStartNumber -Name $n
+        if ($svc.StartType -ne 'Disabled' -or $regStart -ne 4) { $issues.Add(($n + ': 启动类型未完全禁用')) }
+        if ($svc.Status -ne 'Stopped') { $issues.Add(($n + ': 服务当前在运行')) }
+        if (-not (Test-ServiceKeyAclLocked -Name $n)) { $issues.Add(($n + ': 服务键 ACL 未锁定')) }
+    }
+    $tasks = Get-TaskSnapshot
+    $badTasks = @($tasks | Where-Object { $_.State -ne 'Disabled' }).Count
+    if ($badTasks -gt 0) { $issues.Add(('有 ' + $badTasks + ' 个 Windows 更新任务未禁用')) }
+    if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'DisableWindowsUpdateAccess') -ne 1) { $issues.Add('策略 DisableWindowsUpdateAccess 未启用') }
+    if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'SetDisableUXWUAccess') -ne 1) { $issues.Add('策略 SetDisableUXWUAccess 未启用') }
+    if ((Get-PropertyOrNull -Path $script:PolicyAu -Name 'NoAutoUpdate') -ne 1) { $issues.Add('策略 NoAutoUpdate 未启用') }
+    if (-not (Test-Path -LiteralPath $script:BackupFile)) { $issues.Add('备份文件 backup.json 不存在') }
+    if (Test-UpdateModeActive) { $issues.Add('当前处于更新模式（更新会话进行中）') }
+    if (Get-ScheduledTask -TaskName $script:AutoRelockTaskName -ErrorAction SilentlyContinue) { $issues.Add('更新超时守护任务仍在计划中') }
+    return [pscustomobject]@{
+        CheckedAt = (Get-Date).ToString('o')
+        State = $state
+        IssueCount = $issues.Count
+        Issues = @($issues)
+        Healthy = ($issues.Count -eq 0)
+    }
+}
+
+function Test-UpdateReminderEnabled {
+    return [bool](Get-ScheduledTask -TaskName $script:ReminderTaskName -ErrorAction SilentlyContinue)
+}
+
+function Enable-UpdateReminder {
+    $scriptFile = Join-Path $script:AppRoot 'UpdateLock.Reminder.ps1'
+    if (-not (Test-Path -LiteralPath $scriptFile)) { throw '找不到 UpdateLock.Reminder.ps1。' }
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $schArgs = @('/Create', '/TN', $script:ReminderTaskName, '/TR', 'cmd.exe /c exit', '/SC', 'MONTHLY', '/D', '1', '/ST', '10:00', '/RL', 'HIGHEST', '/RU', $user, '/IT', '/F')
+    $out = & schtasks.exe @schArgs 2>&1
+    if ($LASTEXITCODE -ne 0) { throw ('创建每月提醒计划任务失败: ' + ($out -join ' ')) }
+    try {
+        $argLine = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $scriptFile + '"'
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+        Set-ScheduledTask -TaskName $script:ReminderTaskName -Action $action -Settings $settings -ErrorAction Stop | Out-Null
+    } catch {
+        try { Unregister-ScheduledTask -TaskName $script:ReminderTaskName -Confirm:$false -ErrorAction SilentlyContinue } catch { }
+        throw ('设置每月提醒计划任务失败: ' + $_.Exception.Message)
+    }
+    Write-AppLog '已开启每月更新提醒（每月 1 日 10:00）。'
+}
+
+function Disable-UpdateReminder {
+    $task = Get-ScheduledTask -TaskName $script:ReminderTaskName -ErrorAction SilentlyContinue
+    if ($task) {
+        try {
+            Unregister-ScheduledTask -TaskName $script:ReminderTaskName -Confirm:$false -ErrorAction Stop
+            Write-AppLog '已关闭每月更新提醒。'
+        } catch {
+            throw ('关闭每月提醒计划任务失败: ' + $_.Exception.Message)
+        }
+    }
 }
 
 function Read-Backup {
@@ -954,6 +1020,7 @@ function Show-Help {
     Write-Host '  UpdateLock.ps1 -Action unlock  永久解锁，恢复系统的正常更新'
     Write-Host '  UpdateLock.ps1 -Action update  临时解锁 -> 选择更新 -> 安装 -> 自动上锁'
     Write-Host '  UpdateLock.ps1 -Action status  查看状态'
+    Write-Host '  UpdateLock.ps1 -Action selfcheck   自检 Windows 更新锁状态'
     Write-Host '  UpdateLock.ps1 -Action checkupdate  检查 WinUpdateLock 自身更新'
     Write-Host '  UpdateLock.ps1 -Action updateapp    下载并安装 WinUpdateLock 自身更新'
     Write-Host ''
@@ -966,7 +1033,7 @@ function Show-Help {
     Write-Host '更新模式期间自动更新任务/策略保持关闭，只下载/安装你明确选择的更新。'
     Write-Host 'GUI 快捷键: F5 刷新, F1 帮助, Ctrl+E 我要更新, Ctrl+L 锁定, Ctrl+U 永久解锁, Ctrl+Shift+U 检查软件更新。'
     Write-Host ''
-    Write-Host '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.cmd, Uninstall.ps1, Uninstall.cmd, assets\win-updatelock.ico'
+    Write-Host '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.Reminder.ps1, UpdateLock.cmd, Uninstall.ps1, Uninstall.cmd, assets\win-updatelock.ico'
     Write-Host ('备份和日志在: ' + $script:DataDir)
     Write-Host '注意: 长期不安装安全更新有安全风险；Windows 大版本升级后建议重新检查状态。'
 }

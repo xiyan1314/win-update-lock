@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.6.7 - 2026-12-31
+
+### 新增
+
+- Get-LockSelfCheck：检查总体状态、三个更新服务（启动类型/注册表 Start/是否停止/服务键 ACL）、更新任务、NoAutoUpdate 等策略、backup.json、更新模式标记和 AutoRelock 守护任务
+- CLI：-Action selfcheck，以文本输出自检结果
+- GUI：F6、更多...菜单中的“锁状态自检”，显示自检结果
+- 每月更新提醒：F7 或更多...菜单中的“每月更新提醒”开关；默认关闭
+- Enable-UpdateReminder / Disable-UpdateReminder / Test-UpdateReminderEnabled；创建、删除和查询 WinUpdateLock-Reminder Windows 计划任务
+- UpdateLock.Reminder.ps1：每月提醒窗口，显示当前锁状态自检结果，可选择打开 WinUpdateLock 主界面
+- 提醒计划：每月 1 日 10:00（本地时间），当前用户、最高权限、仅在该用户登录时运行
+- 卸载脚本加入 WinUpdateLock-Reminder 的任务清理
+- “更多...”菜单与 F1 快捷键帮助加入新功能入口
+- 更新完成后自动重启等既有行为保持不变
+
+### 验证
+
+- T50：CLI selfcheck 在正常锁定状态通过；临时移除 backup.json 后正确报告“备份文件 backup.json 不存在”；恢复后再次通过
+- T51：通过 Core 开启提醒后，任务为每月触发器、当前用户 Interactive/Highest、动作指向 UpdateLock.Reminder.ps1；手动运行脚本和 Start-ScheduledTask 都弹出提醒窗口，窗口包含“每月提醒”和“锁状态自检：通过”；点“否”关闭，任务 LastTaskResult=0，NextRunTime 为下月 1 日 10:00；随后成功关闭并删除该任务
+- T52：GUI 实际按 F6 弹出“锁状态自检”窗口（结果通过）；F7 完整流程：提醒未开启时按 F7 → 执行“是”创建任务 → 成功提示 → 任务存在；再按 F7 → 确认“关闭每月更新提醒？” → 执行“是” → 成功提示 → 任务被删除；F1 帮助中显示 F6/F7 和新的“更多”菜单项
+- 见 docs/TESTING.md v0.6.7
+
+### 已知限制
+
+- 每月提醒任务依赖当前用户登录 Windows 后运行；未登录时不会显示提醒
+- 提醒任务固定为每月 1 日 10:00，不能从 GUI 调整时间
+- 提醒任务指向仓库内的 UpdateLock.Reminder.ps1；移动仓库后需重新关闭再开启提醒
+- 自检只读，不会自动修复或重新上锁；如果用户主动永久解锁，自检会显示未锁定
+- “更多...”菜单项通过功能代码和 F6/F7 等效路径验证，未逐个自动化点击菜单项
+- 未等待真实的每月 1 日调度时间，而是用 Start-ScheduledTask 强制触发验证
+
 ## v0.6.6 - 2026-12-31
 
 ### 新增
