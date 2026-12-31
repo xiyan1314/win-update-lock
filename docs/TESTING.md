@@ -1,5 +1,23 @@
 # 测试记录
 
+## v0.3.0（2026-12-31）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T14 | 语法检查（Core / GUI / CLI / helper） | 全部通过 |
+| T15 | 自定义图标与托盘初始化 | GUI 正常启动并显示 v0.3.0，标题栏使用蓝色锁图标；NotifyIcon 初始化无异常；截图已更新为 docs/screenshot-gui.png |
+| T16 | 最小化到托盘 | 对主窗口发送最小化后，窗口隐藏（IsWindowVisible=False），进程继续运行；恢复路径为双击托盘图标（Show-MainWindow） |
+| T17 | 启动器 | 通过 cmd.exe 调用 UpdateLock.GUI.cmd 可正常打开 GUI；桌面快捷方式目标指向 UpdateLock.GUI.cmd，图标已改为 assets/win-updatelock.ico |
+| T18 | 最终状态 | 机器仍处于 Locked：三个服务 Stopped+Disabled，13 个更新任务禁用，策略=1；无残留 WinUpdateLock 临时计划任务 |
+
+### v0.3.0 测试未覆盖 / 已知问题
+
+- 托盘图标的**双击恢复**和**右键菜单**由标准 WinForms NotifyIcon 事件实现，但本次没有自动化点击托盘图标（只验证了窗口隐藏、进程存活和图标初始化）。
+- 托盘菜单没有实现“锁定/解锁”快捷操作，只提供状态显示、打开窗口和退出。
+- 关闭窗口(X)会退出程序；程序不常驻后台；最小化才会进入托盘。
+- 单实例尚未实现：如果启动第二个 GUI，会出现第二个托盘图标。
+- GUI 内实际下载/安装路径仍未测试（与 v0.2 相同）。
+
 ## v0.2.0（2026-12-31）
 
 环境同上（Windows 11 25H2 家庭中文版，Build 26200.10251，Windows PowerShell 5.1，管理员权限）。

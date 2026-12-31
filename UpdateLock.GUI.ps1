@@ -1,9 +1,9 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.2.0)
-    Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1 in the same folder.
-    Handles long operations (lock/unlock/update queries/install) in background jobs
-    and re-locks automatically after an update run.
+    WinUpdateLock GUI (v0.3.0)
+    Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
+    in the same folder. Handles long operations (lock/unlock/update queries/install)
+    in background jobs and re-locks automatically after an update run.
 #>
 
 [CmdletBinding()]
@@ -42,6 +42,18 @@ $script:Job = $null
 $script:JobKind = ''
 $script:SelItems = @()
 $script:SelResult = $null
+$script:IconPath = Join-Path $PSScriptRoot 'assets\win-updatelock.ico'
+$script:AppIcon = $null
+try {
+    if (Test-Path -LiteralPath $script:IconPath) { $script:AppIcon = New-Object System.Drawing.Icon($script:IconPath) }
+} catch { }
+if (-not $script:AppIcon) {
+    try { $script:AppIcon = [System.Drawing.SystemIcons]::Shield } catch { $script:AppIcon = [System.Drawing.SystemIcons]::Application }
+}
+$script:Tray = $null
+$script:TrayMenu = $null
+$script:TrayStatusItem = $null
+$script:HidingToTray = $false
 
 function Get-UiFont {
     param([single]$Size = 9.5, [switch]$Bold)
@@ -78,6 +90,17 @@ function Set-UiBusy {
     if ($script:Form) { $script:Form.Refresh() }
 }
 
+function Show-MainWindow {
+    if (-not $script:Form) { return }
+    $script:Form.ShowInTaskbar = $true
+    if ($script:Form.WindowState -eq [System.Windows.Forms.FormWindowState]::Minimized) {
+        $script:Form.WindowState = [System.Windows.Forms.FormWindowState]::Normal
+    }
+    if (-not $script:Form.Visible) { $script:Form.Show() }
+    $script:Form.Activate()
+    $script:Form.BringToFront()
+}
+
 function Update-UiState {
     $state = Get-OverallState
     $stateText = '混合状态'
@@ -95,6 +118,13 @@ function Update-UiState {
             $stateText = '混合状态（建议重新锁定）'
         }
     }
+    $shortState = '混合'
+    if ($state -eq 'Locked') { $shortState = '已锁定' }
+    elseif ($state -eq 'Unlocked') { $shortState = '未锁定' }
+    if ($script:Tray) {
+        try { $script:Tray.Text = 'WinUpdateLock - ' + $shortState } catch { }
+    }
+    if ($script:TrayStatusItem) { $script:TrayStatusItem.Text = '状态: ' + $shortState }
     if ($script:StatusLabel) {
         $script:StatusLabel.Text = $stateText
         $script:StatusLabel.ForeColor = $stateColor
@@ -266,6 +296,7 @@ function Show-UpdateSelection {
 }
 
 function Invoke-UpdateQueryResult {
+    Show-MainWindow
     if (-not (Test-Path -LiteralPath $script:QueryFile)) {
         Show-UiMessage '查询结果文件不存在。' 'WinUpdateLock' 'Error'
         return
@@ -429,7 +460,7 @@ $script:Form.FormBorderStyle = 'FixedSingle'
 $script:Form.MaximizeBox = $false
 $script:Form.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 252)
 $script:Form.Font = Get-UiFont 9.5
-try { $script:Form.Icon = [System.Drawing.SystemIcons]::Shield } catch { }
+$script:Form.Icon = $script:AppIcon
 
 $title = New-Object System.Windows.Forms.Label
 $title.Text = 'WinUpdateLock'
@@ -585,6 +616,52 @@ $script:UiTimer = New-Object System.Windows.Forms.Timer
 $script:UiTimer.Interval = 400
 $script:UiTimer.Add_Tick({ Check-UiJob })
 
+$script:Form.Add_Resize({
+    if ($script:Form.WindowState -eq [System.Windows.Forms.FormWindowState]::Minimized -and -not $script:HidingToTray) {
+        $script:HidingToTray = $true
+        try {
+            $script:Form.Hide()
+            $script:Form.ShowInTaskbar = $false
+            $script:Form.WindowState = [System.Windows.Forms.FormWindowState]::Normal
+            if ($script:Tray) {
+                $script:Tray.BalloonTipTitle = 'WinUpdateLock'
+                $script:Tray.BalloonTipText = '已最小化到托盘。双击托盘图标可以重新打开。'
+                $script:Tray.ShowBalloonTip(1500)
+            }
+        } finally { $script:HidingToTray = $false }
+    }
+})
+
+$script:Tray = New-Object System.Windows.Forms.NotifyIcon
+$script:Tray.Icon = $script:AppIcon
+$script:Tray.Text = 'WinUpdateLock'
+$script:Tray.Add_DoubleClick({ Show-MainWindow })
+$script:TrayMenu = New-Object System.Windows.Forms.ContextMenuStrip
+$script:TrayStatusItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$script:TrayStatusItem.Text = '状态: 读取中'
+$script:TrayStatusItem.Enabled = $false
+[void]$script:TrayMenu.Items.Add($script:TrayStatusItem)
+[void]$script:TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$openItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$openItem.Text = '打开 WinUpdateLock'
+$openItem.Add_Click({ Show-MainWindow })
+[void]$script:TrayMenu.Items.Add($openItem)
+[void]$script:TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$exitItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$exitItem.Text = '退出'
+$exitItem.Add_Click({ $script:Form.Close() })
+[void]$script:TrayMenu.Items.Add($exitItem)
+$script:TrayMenu.Add_Opening({
+    if ($script:TrayStatusItem) {
+        $st = Get-OverallState
+        if ($st -eq 'Locked') { $script:TrayStatusItem.Text = '状态: 已锁定' }
+        elseif ($st -eq 'Unlocked') { $script:TrayStatusItem.Text = '状态: 未锁定' }
+        else { $script:TrayStatusItem.Text = '状态: 混合' }
+    }
+})
+$script:Tray.ContextMenuStrip = $script:TrayMenu
+$script:Tray.Visible = $true
+
 $script:Form.Add_Shown({ Update-UiState })
 
 $script:Form.Add_FormClosing({
@@ -592,6 +669,15 @@ $script:Form.Add_FormClosing({
     if ($script:Busy) {
         $e.Cancel = $true
         Show-UiMessage '操作进行中，请等待完成后再关闭。' 'WinUpdateLock' 'Warning'
+        return
+    }
+    if ($script:Tray) {
+        try { $script:Tray.Visible = $false } catch { }
+        try { $script:Tray.Dispose() } catch { }
+        $script:Tray = $null
+    }
+    if ($script:UiTimer) {
+        try { $script:UiTimer.Stop(); $script:UiTimer.Dispose() } catch { }
     }
 })
 
