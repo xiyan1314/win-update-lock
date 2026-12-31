@@ -1,5 +1,20 @@
 # 测试记录
 
+## v0.7.0 补充覆盖（2026-12-31）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T62 | 公共桌面快捷方式启动 | 用 ShellExecute 路径打开公共桌面 Windows更新开关.lnk（等同双击）后主窗口出现，只有一个 GUI 进程（命令行指向 UpdateLock.GUI.ps1），点击退出后进程为 0。测试机 EnableLUA=0（UAC 关闭），因此本机没有 UAC 弹窗路径可测；快捷方式直接启动成功 |
+| T63 | 标题栏“设置...”链接与更多菜单“设置...”项 | 用真实鼠标输入点击标题栏“设置...”，设置窗口打开，点取消后关闭；用真实鼠标点击“更多...”，ContextMenuStrip 窗口出现，再点击其中“设置...”行，设置窗口打开并可取消关闭。自动化中菜单打开/响应有约 1-3 秒延迟，功能正常 |
+| T64 | 卸载脚本清理（隔离副本） | 在临时副本目录、临时 DataPath 下创建 WinUpdateLock-Startup、WinUpdateLock-Reminder 临时任务及公共桌面测试快捷方式（PowerShell 目标 + 参数指向临时副本）；运行副本 Uninstall.ps1 -SkipWindowsUpdateRestore -KeepData -KeepFiles -Force：退出 0；删除两个任务和测试快捷方式；真实公共桌面启动器保留（参数指向真实程序根目录）；真实 ProgramData 的 backup.json/settings.json 未变；自检仍为 Locked；临时目录已删除；最终计划任务为 0 |
+| T65 | UAC / ACL 安全检查 | 测试机 EnableLUA=0；icacls 显示 E:\deep seek\win-update-lock 允许 Authenticated Users 修改（M）、Users 读取执行（RX）、Administrators/SYSTEM 完全控制。未启用任何 WinUpdateLock 计划任务；未在本轮修改 ACL。该权限风险仍是限制，建议仅管理员可写该目录或不要开启登录启动/提醒 |
+
+### 备注
+
+- 产品代码在本轮覆盖验证后没有改动；临时诊断写入已全部移除。当前仓库中 WinUpdateLock 计划任务为 0，公共桌面启动器存在，锁状态仍为 Locked。
+- 本机 UAC 关闭，UAC 弹窗的完整路径不能在本机覆盖；T62 只能证明快捷方式启动成功。
+- T63 的菜单窗口本身没有可访问的 UIA 子项，测试使用屏幕坐标进行真实鼠标点击；菜单项被点击后设置窗口确实打开。
+
 ## v0.7.0（2026-12-31）
 
 | 编号 | 测试 | 结果 |
