@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.6.2)
+    WinUpdateLock GUI (v0.6.3)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -59,6 +59,8 @@ $script:JobKind = ''
 $script:SelItems = @()
 $script:SelResult = $null
 $script:SelDialog = $null
+$script:SelShownIndices = @()
+$script:SelFeatureCheck = $null
 $script:IconPath = Join-Path $PSScriptRoot 'assets\win-updatelock.ico'
 $script:AppIcon = $null
 try {
@@ -89,6 +91,7 @@ function Get-UiFont {
 function Format-UpdateItem {
     param($Item)
     $kind = '软件'
+    if ($Item.PSObject.Properties['IsFeature'] -and [bool]$Item.IsFeature) { $kind = '功能更新' }
     if ([int]$Item.Type -eq 2) {
         $kind = '驱动'
         if ($Item.DriverClass) { $kind = $kind + '/' + $Item.DriverClass }
@@ -215,10 +218,43 @@ function Show-UiMessage {
     [System.Windows.Forms.MessageBox]::Show($Text, $Title, [System.Windows.Forms.MessageBoxButtons]::OK, $iconValue) | Out-Null
 }
 
+function Update-UpdateSelectionList {
+    if (-not $script:SelList) { return }
+    $checkedOriginal = @{}
+    for ($i = 0; $i -lt $script:SelList.Items.Count; $i++) {
+        if ($script:SelList.GetItemChecked($i) -and ($i -lt $script:SelShownIndices.Count)) {
+            $orig = [int]$script:SelShownIndices[$i]
+            $checkedOriginal[$orig] = $true
+        }
+    }
+    $showFeatures = $false
+    if ($script:SelFeatureCheck) { $showFeatures = [bool]$script:SelFeatureCheck.Checked }
+    $script:SelList.BeginUpdate()
+    try {
+        $script:SelList.Items.Clear()
+        $script:SelShownIndices = @()
+        for ($i = 0; $i -lt $script:SelItems.Count; $i++) {
+            $it = $script:SelItems[$i]
+            $isFeature = $false
+            if ($it.PSObject.Properties['IsFeature']) { $isFeature = [bool]$it.IsFeature }
+            if ($isFeature -and -not $showFeatures) { continue }
+            [void]$script:SelList.Items.Add((Format-UpdateItem $it))
+            $script:SelShownIndices += $i
+            if ($checkedOriginal.ContainsKey($i)) {
+                $script:SelList.SetItemChecked($script:SelList.Items.Count - 1, $true)
+            }
+        }
+    } finally {
+        $script:SelList.EndUpdate()
+    }
+}
+
 function Show-UpdateSelection {
-    param($Items, [int]$HiddenFeatureCount)
+    param($Items, [int]$FeatureCount)
     $script:SelItems = @($Items)
     $script:SelResult = $null
+    $script:SelShownIndices = @()
+    $script:SelFeatureCheck = $null
     $script:SelDialog = New-Object System.Windows.Forms.Form
     $script:SelDialog.Text = '选择要安装的更新'
     $script:SelDialog.ClientSize = New-Object System.Drawing.Size(620, 430)
@@ -230,27 +266,41 @@ function Show-UpdateSelection {
     $script:SelDialog.Font = Get-UiFont 9.5
 
     $note = '请勾选要安装的更新。Windows 更新已临时开放，但自动更新任务保持关闭；取消会立即重新上锁。'
-    if ($HiddenFeatureCount -gt 0) {
-        $note += [Environment]::NewLine + ('已隐藏 ' + $HiddenFeatureCount + ' 个功能更新/大版本升级。')
+    if ($FeatureCount -gt 0) {
+        $note += [Environment]::NewLine + ('有 ' + $FeatureCount + ' 个功能更新/大版本升级，默认隐藏；勾选“显示功能更新”后可选择。')
     }
     $note += [Environment]::NewLine + ('如果 ' + $script:UpdateWatchdogMinutes + ' 分钟内不操作，将自动重新上锁。')
     $lbl = New-Object System.Windows.Forms.Label
     $lbl.Text = $note
     $lbl.Location = New-Object System.Drawing.Point(16, 14)
-    $lbl.Size = New-Object System.Drawing.Size(588, 72)
+    $noteHeight = 72
+    $listY = 88
+    $listHeight = 274
+    if ($FeatureCount -gt 0) {
+        $noteHeight = 110
+        $listY = 154
+        $listHeight = 208
+    }
+    $lbl.Size = New-Object System.Drawing.Size(588, $noteHeight)
     $lbl.ForeColor = [System.Drawing.Color]::FromArgb(75, 85, 99)
     $script:SelDialog.Controls.Add($lbl)
 
+    $script:SelFeatureCheck = New-Object System.Windows.Forms.CheckBox
+    $script:SelFeatureCheck.Text = '显示功能更新（大版本升级，可能耗时更长并需要重启）'
+    $script:SelFeatureCheck.Location = New-Object System.Drawing.Point(16, ($listY - 26))
+    $script:SelFeatureCheck.AutoSize = $true
+    $script:SelFeatureCheck.Visible = ($FeatureCount -gt 0)
+    $script:SelFeatureCheck.Add_CheckedChanged({ Update-UpdateSelectionList })
+    $script:SelDialog.Controls.Add($script:SelFeatureCheck)
+
     $script:SelList = New-Object System.Windows.Forms.CheckedListBox
-    $script:SelList.Location = New-Object System.Drawing.Point(16, 88)
-    $script:SelList.Size = New-Object System.Drawing.Size(588, 272)
+    $script:SelList.Location = New-Object System.Drawing.Point(16, $listY)
+    $script:SelList.Size = New-Object System.Drawing.Size(588, $listHeight)
     $script:SelList.CheckOnClick = $true
     $script:SelList.HorizontalScrollbar = $true
     $script:SelList.IntegralHeight = $false
-    foreach ($it in $script:SelItems) {
-        [void]$script:SelList.Items.Add((Format-UpdateItem $it))
-    }
     $script:SelDialog.Controls.Add($script:SelList)
+    Update-UpdateSelectionList
 
     $btnAll = New-Object System.Windows.Forms.Button
     $btnAll.Text = '全选'
@@ -280,7 +330,7 @@ function Show-UpdateSelection {
     $btnInstall.Add_Click({
         $sel = @()
         for ($i = 0; $i -lt $script:SelList.Items.Count; $i++) {
-            if ($script:SelList.GetItemChecked($i)) { $sel += $i }
+            if ($script:SelList.GetItemChecked($i)) { $sel += [int]$script:SelShownIndices[$i] }
         }
         if ($sel.Count -eq 0) {
             Show-UiMessage '请至少选择一个更新。' 'WinUpdateLock' 'Warning'
@@ -317,6 +367,7 @@ function Show-UpdateSelection {
     $result = $script:SelResult
     $script:SelDialog.Dispose()
     $script:SelDialog = $null
+    $script:SelFeatureCheck = $null
     return $result
 }
 
@@ -338,9 +389,8 @@ function Invoke-UpdateQueryResult {
         Show-UiMessage '当前没有可用的 Windows 更新。' 'WinUpdateLock' 'Information'
         return
     }
-    $hidden = 0
-    if ($data.HiddenFeatureCount) { $hidden = [int]$data.HiddenFeatureCount }
-    $indices = Show-UpdateSelection -Items $items -HiddenFeatureCount $hidden
+    $featureCount = @($items | Where-Object { $_.PSObject.Properties['IsFeature'] -and [bool]$_.IsFeature }).Count
+    $indices = Show-UpdateSelection -Items $items -FeatureCount $featureCount
     if ($null -eq $indices) { $indices = @() }
     $indices = @($indices)
     if ($indices.Count -eq 0) {
@@ -466,7 +516,7 @@ function Start-UpdateQuery {
             Enter-UpdateMode
             Clear-PauseSettings
             try { Start-Service -Name 'wuauserv' -ErrorAction Stop } catch { }
-            $info = Get-PendingUpdateInfo
+            $info = Get-PendingUpdateInfo -IncludeFeatureUpdates
             $info | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $queryFile -Encoding UTF8
             if (@($info.Items).Count -eq 0) {
                 if ((Get-OverallState) -ne 'Locked') { Invoke-Lock }
