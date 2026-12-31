@@ -10,7 +10,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.3.0'
+$script:Version = '0.4.0'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
@@ -19,6 +19,16 @@ $script:HelperCopy = Join-Path $script:DataDir 'SystemTaskAction.ps1'
 $script:TaskRequest = Join-Path $script:DataDir 'task-request.json'
 $script:TaskResult = Join-Path $script:DataDir 'task-result.json'
 $script:SystemTaskName = 'WinUpdateLock-SystemTaskAction'
+$script:AutoRelockTaskName = 'WinUpdateLock-AutoRelock'
+$script:UpdateWatchdogMinutes = 30
+$script:UpdateInstallWatchdogMinutes = 120
+if ($env:WINUPDATELOCK_UPDATE_TIMEOUT_MINUTES) {
+    $watchdogOverride = 0
+    if ([int]::TryParse([string]$env:WINUPDATELOCK_UPDATE_TIMEOUT_MINUTES, [ref]$watchdogOverride) -and $watchdogOverride -ge 1) {
+        $script:UpdateWatchdogMinutes = $watchdogOverride
+        $script:UpdateInstallWatchdogMinutes = $watchdogOverride
+    }
+}
 $script:ServiceNames = @('wuauserv', 'UsoSvc', 'WaaSMedicSvc')
 $script:PolicyRoot = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
 $script:PolicyAu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
@@ -375,11 +385,37 @@ function Write-Get-Status {
     Write-Host ("  日志: " + $script:LogFile)
 }
 
+function Register-UpdateWatchdog {
+    param([int]$Minutes = $script:UpdateWatchdogMinutes)
+    if ($Minutes -lt 1) { $Minutes = 1 }
+    $cli = Join-Path $PSScriptRoot 'UpdateLock.ps1'
+    $argLine = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $cli + '" -Action autolock -NoPause'
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine -WorkingDirectory $PSScriptRoot
+    $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes($Minutes))
+    $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+    Register-ScheduledTask -TaskName $script:AutoRelockTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    Write-AppLog ('更新超时守护已设置: ' + $Minutes + ' 分钟后自动上锁。')
+}
+
+function Remove-UpdateWatchdog {
+    $task = Get-ScheduledTask -TaskName $script:AutoRelockTaskName -ErrorAction SilentlyContinue
+    if ($task) {
+        try {
+            Unregister-ScheduledTask -TaskName $script:AutoRelockTaskName -Confirm:$false -ErrorAction Stop
+            Write-AppLog '已取消更新超时守护。'
+        } catch {
+            Write-AppLog ('取消更新超时守护失败: ' + $_.Exception.Message) 'WARN'
+        }
+    }
+}
+
 function Invoke-Lock {
     Initialize-AppData
     $state = Get-OverallState
     if ($state -eq 'Locked') {
         Write-AppLog 'Windows 更新已经处于锁定状态。'
+        Remove-UpdateWatchdog
         Write-Get-Status
         return
     }
@@ -431,10 +467,12 @@ function Invoke-Lock {
         try { Stop-Service -Name $n -Force -ErrorAction SilentlyContinue } catch { }
     }
     Write-AppLog '锁定完成。' 'OK'
+    Remove-UpdateWatchdog
     Write-Get-Status
 }
 
 function Invoke-Unlock {
+    param([switch]$KeepWatchdog)
     Initialize-AppData
     Write-AppLog '开始解锁 Windows 更新...'
     $backup = Read-Backup
@@ -495,6 +533,7 @@ function Invoke-Unlock {
             catch { Write-AppLog ("启动服务 " + $n + " 失败: " + $_.Exception.Message) 'WARN' }
         }
     }
+    if (-not $KeepWatchdog) { Remove-UpdateWatchdog }
     Write-AppLog '解锁完成，Windows 更新已恢复正常。' 'OK'
     Write-Get-Status
 }
@@ -517,8 +556,9 @@ function Invoke-UpdateFlow {
     Write-AppLog '进入“我要更新”流程...'
     $startState = Get-OverallState
     try {
+        Register-UpdateWatchdog -Minutes $script:UpdateWatchdogMinutes
         if ($startState -ne 'Unlocked') {
-            Invoke-Unlock
+            Invoke-Unlock -KeepWatchdog
         } else {
             Write-AppLog '当前未锁定，更新完成后会自动上锁。'
         }
@@ -603,6 +643,11 @@ function Invoke-UpdateFlow {
             }
             Write-Host '输入无效，请重试。'
         }
+        if ((Get-OverallState) -ne 'Unlocked') {
+            Write-AppLog '更新会话已超时并重新上锁，请重新运行更新流程。' 'WARN'
+            return
+        }
+        Register-UpdateWatchdog -Minutes $script:UpdateInstallWatchdogMinutes
         $collection = New-Object -ComObject Microsoft.Update.UpdateColl
         foreach ($idx in $indices) {
             $u = $items[$idx].Update
@@ -637,6 +682,7 @@ function Invoke-UpdateFlow {
             Write-AppLog '更新流程结束，正在重新上锁...'
             Invoke-Lock
         }
+        Remove-UpdateWatchdog
     }
 }
 
@@ -657,7 +703,9 @@ function Show-Help {
     Write-Host '  -IncludeFeatureUpdates  显示 Windows 大版本升级（默认隐藏）'
     Write-Host '  -NoPause                执行完不按回车等待'
     Write-Host ''
-    Write-Host '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.cmd'
+    Write-Host '更新超时保护: 选择阶段 30 分钟 / 安装阶段 120 分钟，到期自动重新上锁。'
+    Write-Host ''
+    Write-Host '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.cmd, assets\win-updatelock.ico'
     Write-Host ('备份和日志在: ' + $script:DataDir)
     Write-Host '注意: 长期不安装安全更新有安全风险；Windows 大版本升级后建议重新检查状态。'
 }

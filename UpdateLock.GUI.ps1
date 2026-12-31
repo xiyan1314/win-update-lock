@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.3.0)
+    WinUpdateLock GUI (v0.4.0)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -32,6 +32,22 @@ if (-not (Test-IsAdministrator)) {
 
 try { [System.Windows.Forms.Application]::EnableVisualStyles() } catch { }
 
+# Single-instance guard. A second launch signals the running instance to show its window.
+try {
+    $script:ShowEvent = [System.Threading.EventWaitHandle]::new($false, [System.Threading.EventResetMode]::AutoReset, 'WinUpdateLock-GUI-Show')
+    $createdNew = $false
+    $script:InstanceMutex = [System.Threading.Mutex]::new($true, 'WinUpdateLock-GUI', [ref]$createdNew)
+    if (-not $createdNew) {
+        try { [void]$script:ShowEvent.Set() } catch { }
+        try { $script:ShowEvent.Dispose() } catch { }
+        try { $script:InstanceMutex.Dispose() } catch { }
+        exit
+    }
+} catch {
+    $script:ShowEvent = $null
+    $script:InstanceMutex = $null
+}
+
 $script:CorePath = Join-Path $PSScriptRoot 'UpdateLock.Core.ps1'
 $script:JobStatusFile = Join-Path $script:DataDir 'gui-job-status.json'
 $script:QueryFile = Join-Path $script:DataDir 'gui-query.json'
@@ -42,6 +58,7 @@ $script:Job = $null
 $script:JobKind = ''
 $script:SelItems = @()
 $script:SelResult = $null
+$script:SelDialog = $null
 $script:IconPath = Join-Path $PSScriptRoot 'assets\win-updatelock.ico'
 $script:AppIcon = $null
 try {
@@ -53,6 +70,8 @@ if (-not $script:AppIcon) {
 $script:Tray = $null
 $script:TrayMenu = $null
 $script:TrayStatusItem = $null
+$script:TrayLockItem = $null
+$script:TrayUnlockItem = $null
 $script:HidingToTray = $false
 
 function Get-UiFont {
@@ -209,16 +228,17 @@ function Show-UpdateSelection {
     if ($HiddenFeatureCount -gt 0) {
         $note += [Environment]::NewLine + ('已隐藏 ' + $HiddenFeatureCount + ' 个功能更新/大版本升级。')
     }
+    $note += [Environment]::NewLine + ('如果 ' + $script:UpdateWatchdogMinutes + ' 分钟内不操作，将自动重新上锁。')
     $lbl = New-Object System.Windows.Forms.Label
     $lbl.Text = $note
     $lbl.Location = New-Object System.Drawing.Point(16, 14)
-    $lbl.Size = New-Object System.Drawing.Size(588, 54)
+    $lbl.Size = New-Object System.Drawing.Size(588, 72)
     $lbl.ForeColor = [System.Drawing.Color]::FromArgb(75, 85, 99)
     $script:SelDialog.Controls.Add($lbl)
 
     $script:SelList = New-Object System.Windows.Forms.CheckedListBox
-    $script:SelList.Location = New-Object System.Drawing.Point(16, 74)
-    $script:SelList.Size = New-Object System.Drawing.Size(588, 286)
+    $script:SelList.Location = New-Object System.Drawing.Point(16, 88)
+    $script:SelList.Size = New-Object System.Drawing.Size(588, 272)
     $script:SelList.CheckOnClick = $true
     $script:SelList.HorizontalScrollbar = $true
     $script:SelList.IntegralHeight = $false
@@ -342,6 +362,10 @@ function Invoke-UpdateQueryResult {
         $ok = $false
         try {
             . $corePath
+            Register-UpdateWatchdog -Minutes $script:UpdateInstallWatchdogMinutes
+            if ((Get-OverallState) -ne 'Unlocked') { Invoke-Unlock -KeepWatchdog }
+            Clear-PauseSettings
+            try { Start-Service -Name 'wuauserv' -ErrorAction Stop } catch { }
             $sel = @(Get-Content -LiteralPath $selectionFile -Raw -Encoding UTF8 | ConvertFrom-Json)
             $res = Install-UpdatesByTitles -Selected $sel
             $res | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $installFile -Encoding UTF8
@@ -349,6 +373,7 @@ function Invoke-UpdateQueryResult {
         } catch { $err = [string]$_.Exception.Message }
         finally {
             try { if ((Get-OverallState) -ne 'Locked') { Invoke-Lock } } catch { }
+            try { Remove-UpdateWatchdog } catch { }
         }
         [ordered]@{ Ok = $ok; Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
     }
@@ -391,7 +416,6 @@ function Check-UiJob {
         $jobErrors = @()
         try { Receive-Job -Job $job -ErrorAction SilentlyContinue -ErrorVariable jobErrors | Out-Null } catch { }
         Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
-        if ($script:UiTimer) { $script:UiTimer.Stop() }
         $status = $null
         if (Test-Path -LiteralPath $script:JobStatusFile) {
             try { $status = Get-Content -LiteralPath $script:JobStatusFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
@@ -408,7 +432,17 @@ function Check-UiJob {
         switch ($kind) {
             'query' { Invoke-UpdateQueryResult }
             'install' { Show-InstallResult }
-            default { }
+            default {
+                if (-not $script:Form.Visible -and $script:Tray) {
+                    $st = Get-OverallState
+                    $tip = '操作完成。'
+                    if ($st -eq 'Locked') { $tip = 'Windows 更新已锁定。' }
+                    elseif ($st -eq 'Unlocked') { $tip = 'Windows 更新已解锁（永久）。' }
+                    $script:Tray.BalloonTipTitle = 'WinUpdateLock'
+                    $script:Tray.BalloonTipText = $tip
+                    $script:Tray.ShowBalloonTip(1500)
+                }
+            }
         }
     }
 }
@@ -421,7 +455,8 @@ function Start-UpdateQuery {
         $err = ''
         try {
             . $corePath
-            if ((Get-OverallState) -ne 'Unlocked') { Invoke-Unlock }
+            Register-UpdateWatchdog -Minutes $script:UpdateWatchdogMinutes
+            if ((Get-OverallState) -ne 'Unlocked') { Invoke-Unlock -KeepWatchdog }
             Clear-PauseSettings
             try { Start-Service -Name 'wuauserv' -ErrorAction Stop } catch { }
             $info = Get-PendingUpdateInfo
@@ -447,6 +482,30 @@ function Start-RelockJob {
             . $corePath
             if ((Get-OverallState) -ne 'Locked') { Invoke-Lock }
         } catch { $err = [string]$_.Exception.Message }
+        [ordered]@{ Ok = ($err -eq ''); Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
+    }
+}
+
+function Invoke-LockFromUi {
+    if ($script:Busy -or $script:SelDialog) { return }
+    $ans = [System.Windows.Forms.MessageBox]::Show('锁定 Windows 更新？' + [Environment]::NewLine + '会备份当前状态并立即停止更新功能。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    Start-UiJob -Kind 'lock' -BusyText '正在锁定 Windows 更新...' -Arguments @($script:CorePath, $script:JobStatusFile, 'lock') -JobScript {
+        param($corePath, $statusFile, $action)
+        $err = ''
+        try { . $corePath; Invoke-Lock } catch { $err = [string]$_.Exception.Message }
+        [ordered]@{ Ok = ($err -eq ''); Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
+    }
+}
+
+function Invoke-UnlockFromUi {
+    if ($script:Busy -or $script:SelDialog) { return }
+    $ans = [System.Windows.Forms.MessageBox]::Show('永久解锁？' + [Environment]::NewLine + '系统会恢复自动更新；以后需要手动再点“锁定更新”。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    Start-UiJob -Kind 'unlock' -BusyText '正在解锁 Windows 更新...' -Arguments @($script:CorePath, $script:JobStatusFile, 'unlock') -JobScript {
+        param($corePath, $statusFile, $action)
+        $err = ''
+        try { . $corePath; Invoke-Unlock } catch { $err = [string]$_.Exception.Message }
         [ordered]@{ Ok = ($err -eq ''); Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
     }
 }
@@ -529,16 +588,7 @@ $script:LockButton.Text = '锁定更新'
 $script:LockButton.Location = New-Object System.Drawing.Point(228, 292)
 $script:LockButton.Size = New-Object System.Drawing.Size(130, 46)
 $script:LockButton.FlatStyle = 'Flat'
-$script:LockButton.Add_Click({
-    $ans = [System.Windows.Forms.MessageBox]::Show('锁定 Windows 更新？' + [Environment]::NewLine + '会备份当前状态并立即停止更新功能。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-    Start-UiJob -Kind 'lock' -BusyText '正在锁定 Windows 更新...' -Arguments @($script:CorePath, $script:JobStatusFile, 'lock') -JobScript {
-        param($corePath, $statusFile, $action)
-        $err = ''
-        try { . $corePath; Invoke-Lock } catch { $err = [string]$_.Exception.Message }
-        [ordered]@{ Ok = ($err -eq ''); Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
-    }
-})
+$script:LockButton.Add_Click({ Invoke-LockFromUi })
 $script:Form.Controls.Add($script:LockButton)
 
 $script:UnlockButton = New-Object System.Windows.Forms.Button
@@ -546,16 +596,7 @@ $script:UnlockButton.Text = '永久解锁'
 $script:UnlockButton.Location = New-Object System.Drawing.Point(368, 292)
 $script:UnlockButton.Size = New-Object System.Drawing.Size(130, 46)
 $script:UnlockButton.FlatStyle = 'Flat'
-$script:UnlockButton.Add_Click({
-    $ans = [System.Windows.Forms.MessageBox]::Show('永久解锁？' + [Environment]::NewLine + '系统会恢复自动更新；以后需要手动再点“锁定更新”。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
-    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-    Start-UiJob -Kind 'unlock' -BusyText '正在解锁 Windows 更新...' -Arguments @($script:CorePath, $script:JobStatusFile, 'unlock') -JobScript {
-        param($corePath, $statusFile, $action)
-        $err = ''
-        try { . $corePath; Invoke-Unlock } catch { $err = [string]$_.Exception.Message }
-        [ordered]@{ Ok = ($err -eq ''); Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
-    }
-})
+$script:UnlockButton.Add_Click({ Invoke-UnlockFromUi })
 $script:Form.Controls.Add($script:UnlockButton)
 
 $script:RefreshButton = New-Object System.Windows.Forms.Button
@@ -614,7 +655,12 @@ $script:Form.Controls.Add($script:ExitButton)
 
 $script:UiTimer = New-Object System.Windows.Forms.Timer
 $script:UiTimer.Interval = 400
-$script:UiTimer.Add_Tick({ Check-UiJob })
+$script:UiTimer.Add_Tick({
+    if ($script:ShowEvent) {
+        try { if ($script:ShowEvent.WaitOne(0)) { Show-MainWindow } } catch { }
+    }
+    Check-UiJob
+})
 
 $script:Form.Add_Resize({
     if ($script:Form.WindowState -eq [System.Windows.Forms.FormWindowState]::Minimized -and -not $script:HidingToTray) {
@@ -646,6 +692,14 @@ $openItem = New-Object System.Windows.Forms.ToolStripMenuItem
 $openItem.Text = '打开 WinUpdateLock'
 $openItem.Add_Click({ Show-MainWindow })
 [void]$script:TrayMenu.Items.Add($openItem)
+$script:TrayLockItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$script:TrayLockItem.Text = '锁定更新'
+$script:TrayLockItem.Add_Click({ Invoke-LockFromUi })
+[void]$script:TrayMenu.Items.Add($script:TrayLockItem)
+$script:TrayUnlockItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$script:TrayUnlockItem.Text = '永久解锁'
+$script:TrayUnlockItem.Add_Click({ Invoke-UnlockFromUi })
+[void]$script:TrayMenu.Items.Add($script:TrayUnlockItem)
 [void]$script:TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $exitItem = New-Object System.Windows.Forms.ToolStripMenuItem
 $exitItem.Text = '退出'
@@ -657,12 +711,14 @@ $script:TrayMenu.Add_Opening({
         if ($st -eq 'Locked') { $script:TrayStatusItem.Text = '状态: 已锁定' }
         elseif ($st -eq 'Unlocked') { $script:TrayStatusItem.Text = '状态: 未锁定' }
         else { $script:TrayStatusItem.Text = '状态: 混合' }
+        if ($script:TrayLockItem) { $script:TrayLockItem.Enabled = ((-not $script:Busy) -and (-not $script:SelDialog) -and ($st -ne 'Locked')) }
+        if ($script:TrayUnlockItem) { $script:TrayUnlockItem.Enabled = ((-not $script:Busy) -and (-not $script:SelDialog) -and ($st -ne 'Unlocked')) }
     }
 })
 $script:Tray.ContextMenuStrip = $script:TrayMenu
 $script:Tray.Visible = $true
 
-$script:Form.Add_Shown({ Update-UiState })
+$script:Form.Add_Shown({ Update-UiState; if ($script:UiTimer) { $script:UiTimer.Start() } })
 
 $script:Form.Add_FormClosing({
     param($sender, $e)
@@ -678,6 +734,15 @@ $script:Form.Add_FormClosing({
     }
     if ($script:UiTimer) {
         try { $script:UiTimer.Stop(); $script:UiTimer.Dispose() } catch { }
+    }
+    if ($script:InstanceMutex) {
+        try { $script:InstanceMutex.ReleaseMutex() } catch { }
+        try { $script:InstanceMutex.Dispose() } catch { }
+        $script:InstanceMutex = $null
+    }
+    if ($script:ShowEvent) {
+        try { $script:ShowEvent.Dispose() } catch { }
+        $script:ShowEvent = $null
     }
 })
 

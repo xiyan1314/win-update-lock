@@ -8,7 +8,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet('menu', 'lock', 'unlock', 'update', 'status', 'help')]
+    [ValidateSet('menu', 'lock', 'unlock', 'update', 'status', 'help', 'autolock')]
     [string]$Action = 'menu',
 
     [switch]$DryRun,
@@ -39,6 +39,7 @@ switch ($Action) {
     'update' { Invoke-UpdateFlow -DryRunMode:$DryRun -IncludeFeature:$IncludeFeatureUpdates }
     'status' { Write-Get-Status }
     'help' { Show-Help }
+    'autolock' { Remove-UpdateWatchdog; Invoke-Lock }
     default { Show-Menu }
 }
 

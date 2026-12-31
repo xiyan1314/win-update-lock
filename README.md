@@ -10,7 +10,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.3.0**（图形界面 + 托盘图标 + 命令行）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
+当前版本：**v0.4.0**（图形界面 + 托盘图标 + 单实例 + 更新超时自动上锁 + 命令行）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
 
 ![WinUpdateLock 图形界面](docs/screenshot-gui.png)
 
@@ -21,7 +21,9 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **动态备份与恢复**：上锁前自动记录服务启动类型、更新任务状态、策略值和三个服务键的 DACL，解锁时按备份还原
 - **我要更新**：临时解锁 → 查询 Windows 更新 → 选择更新（功能升级默认隐藏）→ 下载、安装 → 自动重新上锁
 - **GUI**：状态卡片、锁定、永久解锁、更新选择、最近操作日志；耗时操作在后台任务中执行，界面不会卡住
-- **托盘图标**：最小化到系统托盘，双击恢复窗口；右键托盘菜单显示当前状态，并可打开窗口或退出
+- **托盘图标**：最小化到系统托盘，双击恢复窗口；右键托盘菜单显示当前状态，并可快速锁定/永久解锁、打开窗口或退出
+- **单实例**：再次启动只会唤醒已运行窗口，不会出现第二个托盘图标
+- **更新超时保护**：选择更新或安装阶段若长时间未完成，会由 SYSTEM 计划任务自动重新上锁（即使 GUI 被强制结束）
 - **可回滚**：全部通过 Windows 自带机制（服务、计划任务、策略、注册表权限）实现，没有内核驱动
 
 ## 快速开始
@@ -36,7 +38,8 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
    - **永久解锁**：恢复 Windows 默认更新（会恢复自动更新）
    - **锁定更新**：重新上锁（首次上锁前会备份原状态）
    - **刷新状态**：重新读取服务、任务、策略、备份和日志
-   - **最小化/托盘**：点最小化后窗口隐藏到系统托盘；双击托盘图标恢复窗口；右键托盘菜单可查看状态、打开窗口或退出。点关闭按钮(X)会直接退出程序
+   - **最小化/托盘**：点最小化后窗口隐藏到系统托盘；双击托盘图标恢复窗口；右键托盘菜单可查看状态、快捷锁定/解锁、打开窗口或退出。点关闭按钮(X)会直接退出程序
+   - **单实例**：重复启动会通知已运行的窗口显示并退出（程序需要管理员权限，重复启动时仍可能先出现 UAC）
 3. 也可以双击 **UpdateLock.cmd** 使用命令行菜单（v0.1 风格）：
    - 1 = 锁定 Windows 更新（默认）
    - 2 = 我要更新…（解锁 → 选择更新 → 安装 → 自动再锁）
@@ -70,6 +73,14 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 5. 安装完成后会显示结果；如果需要重启，会提示重启（上锁已完成，重启后已暂存的更新会继续完成）
 
 **命令行**：v0.1 的交互式列表流程仍然保留。
+
+### 更新超时自动上锁
+
+- 选择更新阶段默认 **30 分钟**，安装阶段默认 **120 分钟**；超时后由系统计划任务 `WinUpdateLock-AutoRelock` 自动重新上锁
+- 守护任务以 SYSTEM 身份运行；即使 GUI 被强制结束、退出托盘，到期仍会锁上
+- 正常完成更新、取消选择或点击锁定/解锁后，守护任务会被删除
+- 可用环境变量 `WINUPDATELOCK_UPDATE_TIMEOUT_MINUTES` 设置分钟数（同时覆盖两个阶段，主要用于测试）
+- 守护任务会调用仓库中的 UpdateLock.ps1；守护任务存在期间不要移动或删除仓库目录
 
 ## “上锁”做了什么
 
@@ -116,10 +127,11 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **长期不安装安全补丁有真实安全风险。** 这个工具的前提是你知道自己在做什么；请按需更新。
 - 这是非微软支持的系统配置方式；Windows 大版本升级、修复安装或某些系统修复可能重置锁定，升级后请重新检查状态并按需再锁。
 - 某些 OEM 驱动/固件安装器会临时修改 Windows 更新服务，锁定状态下它们可能记录错误或部分失败；装 OEM 驱动前建议先解锁。
-- **更新模式窗口期**：点击“我要更新…”后会临时解锁 Windows 更新；如果 GUI 在选择更新时被强制结束，Windows 更新可能会保持解锁，直到你再次点击“锁定更新”或运行命令行 -Action lock。后续版本会加入自动超时上锁。
+- **更新模式窗口期**：点击“我要更新…”后会临时解锁 Windows 更新。正常情况下完成/取消会自动上锁；若 GUI 被强制结束或托盘退出，系统计划任务会在超时后自动上锁（默认选择阶段 30 分钟、安装阶段 120 分钟）。守护任务依赖仓库脚本路径，移动仓库可能导致守护任务无法执行。
+- 重复启动 GUI 仍可能先请求 UAC（因为程序需要管理员权限），确认后才会唤醒已有窗口；不会产生第二个实例或托盘图标。
 - 界面目前不提供显示功能更新（Windows 大版本升级）；需要时请用命令行 -Action update -IncludeFeatureUpdates。
 - 界面里实际的“下载 + 安装”路径在当前版本的自动化测试中尚未走完（只验证到查询、选择窗口和取消/上锁；见 docs/TESTING.md）。
-- 不同 Windows 版本的更新服务/任务名称可能变化；v0.3 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
+- 不同 Windows 版本的更新服务/任务名称可能变化；v0.4 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
 ## 路线图
@@ -127,10 +139,13 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - [x] GUI
 - [x] 后台执行耗时操作（锁/解锁/查询/安装），界面保持响应
 - [x] 托盘图标（最小化到托盘、双击恢复、右键菜单）
-- [ ] 单实例运行（避免重复启动产生多个托盘图标）
+- [x] 单实例运行（再次启动唤醒已有窗口）
+- [x] 托盘快捷锁定/永久解锁
+- [x] 更新超时自动上锁（SYSTEM 计划任务守护，GUI 被强制结束后仍生效）
 - [ ] 更新窗口期间保持“自动更新关闭”，只安装用户勾选的更新
 - [ ] 只装安全更新预设 / 更新完成后自动重启选项
-- [ ] GUI 中显示功能更新、自动超时上锁、强制关闭后的恢复
+- [ ] GUI 中显示功能更新
+- [ ] 超时后自动关闭仍然打开的选择窗口
 - [ ] 计划提醒与锁状态自检
 - [ ] 代码签名发布、多语言（English）
 
@@ -140,4 +155,4 @@ MIT。见 LICENSE。
 
 ---
 
-**English summary**: WinUpdateLock hard-locks Windows Update by default (services, scheduled tasks, policies and registry ACLs), survives reboots, and lets you explicitly unlock, pick updates, install them, and automatically re-lock. v0.2 adds a responsive WinForms GUI with background operations. Requires Windows PowerShell 5.1+ and administrator rights. Use at your own risk; updates are security-critical.
+**English summary**: WinUpdateLock hard-locks Windows Update by default (services, scheduled tasks, policies and registry ACLs), survives reboots, and lets you explicitly unlock, pick updates, install them, and automatically re-lock. v0.4 adds a responsive WinForms GUI with background operations, a system-tray icon with quick lock/unlock, single-instance behavior, and a scheduled watchdog that re-locks the machine after an update timeout even if the GUI was closed. Requires Windows PowerShell 5.1+ and administrator rights. Use at your own risk; updates are security-critical.
