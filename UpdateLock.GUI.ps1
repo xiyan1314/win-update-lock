@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.6.4)
+    WinUpdateLock GUI (v0.6.5)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -98,9 +98,11 @@ function Format-UpdateItem {
         $kind = '驱动'
         if ($Item.DriverClass) { $kind = $kind + '/' + $Item.DriverClass }
     }
+    $securityText = ''
+    if ($Item.PSObject.Properties['IsSecurity'] -and [bool]$Item.IsSecurity) { $securityText = '[安全] ' }
     $kbText = ''
     if ($Item.KB) { $kbText = ' KB=' + [string]$Item.KB }
-    return '[' + $kind + '] ' + [string]$Item.Title + $kbText + ' (' + [string]$Item.SizeMB + ' MB)'
+    return $securityText + '[' + $kind + '] ' + [string]$Item.Title + $kbText + ' (' + [string]$Item.SizeMB + ' MB)'
 }
 
 function Set-UiBusy {
@@ -323,6 +325,34 @@ function Show-UpdateSelection {
         for ($i = 0; $i -lt $script:SelList.Items.Count; $i++) { $script:SelList.SetItemChecked($i, $false) }
     })
     $script:SelDialog.Controls.Add($btnNone)
+
+    $btnSecurity = New-Object System.Windows.Forms.Button
+    $btnSecurity.Text = '只选安全更新'
+    $btnSecurity.Location = New-Object System.Drawing.Point(188, 374)
+    $btnSecurity.Size = New-Object System.Drawing.Size(120, 34)
+    $btnSecurity.Add_Click({
+        $visibleSecurity = 0
+        for ($i = 0; $i -lt $script:SelList.Items.Count; $i++) {
+            $orig = [int]$script:SelShownIndices[$i]
+            $it = $script:SelItems[$orig]
+            if ($it.PSObject.Properties['IsSecurity'] -and [bool]$it.IsSecurity) { $visibleSecurity++ }
+        }
+        if ($visibleSecurity -eq 0) {
+            Show-UiMessage '当前显示的项目中没有安全更新。' 'WinUpdateLock' 'Information'
+            return
+        }
+        $script:SelList.BeginUpdate()
+        try {
+            for ($i = 0; $i -lt $script:SelList.Items.Count; $i++) {
+                $orig = [int]$script:SelShownIndices[$i]
+                $it = $script:SelItems[$orig]
+                $isSec = $false
+                if ($it.PSObject.Properties['IsSecurity']) { $isSec = [bool]$it.IsSecurity }
+                $script:SelList.SetItemChecked($i, $isSec)
+            }
+        } finally { $script:SelList.EndUpdate() }
+    })
+    $script:SelDialog.Controls.Add($btnSecurity)
 
     $btnInstall = New-Object System.Windows.Forms.Button
     $btnInstall.Text = '安装选中项'

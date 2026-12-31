@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.6.5 - 2026-12-31
+
+### 新增
+
+- 安全更新预设（GUI）
+  - Get-PendingUpdateInfo 增加 Categories、MsrcSeverity、IsSecurity 字段
+  - 新增 Test-UpdateIsSecurity：类别包含 Security / Critical / Definition / 安全 / 关键 / 定义，或 MSRC 严重性非空则视为安全；功能更新不算
+  - 更新列表中的安全更新带 [安全] 标记
+  - 更新选择窗口新增“只选安全更新”按钮：勾选当前显示的安全项并取消其他项；没有安全项时提示
+  - 该按钮只改变勾选，不会自动安装，仍需点击“安装选中项”
+  - README 更新选择窗口截图加入安全标记和按钮
+
+### 验证
+
+- T46：Test-UpdateIsSecurity 单元测试（安全类别、定义类别、驱动类别、严重性、功能更新、None 严重性）
+- T47：本机实际更新查询：Defender 安全智能更新为 IsSecurity=True（类别 Definition Updates; Microsoft Defender Antivirus），Realtek/Lenovo 驱动为 False，Windows 11 26H2 为 False；点击“只选安全更新”后仅勾选安全项；取消后约 36 秒重新上锁，最终状态 Locked，无更新安装
+- 见 docs/TESTING.md v0.6.5
+
+### 已知限制
+
+- 安全更新识别是启发式规则，依赖 Windows Update 的类别名称/MSRC 严重性；不同语言或第三方更新可能识别不准，用户应自行核对勾选
+- 预设按钮仅在 GUI 中提供；命令行仍需手动输入编号
+- 本轮没有安装任何更新
+
 ## v0.6.4 - 2026-12-31
 
 ### 新增

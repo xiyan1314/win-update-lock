@@ -10,7 +10,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.6.4'
+$script:Version = '0.6.5'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
@@ -1000,6 +1000,17 @@ function Show-Menu {
 }
 
 
+function Test-UpdateIsSecurity {
+    param([string[]]$Categories, [string]$MsrcSeverity, [bool]$IsFeature)
+    if ($IsFeature) { return $false }
+    $sev = ([string]$MsrcSeverity).Trim()
+    if ($sev -and ($sev -notmatch '^(None|Unspecified|Unknown|无|未知)$')) { return $true }
+    foreach ($c in @($Categories)) {
+        if ([string]$c -match 'Security|Critical|Definition|安全|关键|定义') { return $true }
+    }
+    return $false
+}
+
 function Get-PendingUpdateInfo {
     param([switch]$IncludeFeatureUpdates)
     $session = New-Object -ComObject Microsoft.Update.Session
@@ -1019,6 +1030,11 @@ function Get-PendingUpdateInfo {
         try { $kb = ($u.KBArticleIDs -join ',') } catch { }
         $size = 0
         try { $size = [math]::Round($u.MaxDownloadSize / 1MB, 1) } catch { }
+        $categories = @()
+        try { foreach ($c in $u.Categories) { if ($c -and $c.Name) { $categories += [string]$c.Name } } } catch { }
+        $severity = ''
+        try { $severity = [string]$u.MsrcSeverity } catch { }
+        $isSecurity = Test-UpdateIsSecurity -Categories $categories -MsrcSeverity $severity -IsFeature $isFeature
         $items += [pscustomobject]@{
             Title = $title
             Type = $type
@@ -1026,6 +1042,9 @@ function Get-PendingUpdateInfo {
             KB = $kb
             SizeMB = $size
             IsFeature = [bool]$isFeature
+            Categories = ($categories -join '; ')
+            MsrcSeverity = $severity
+            IsSecurity = [bool]$isSecurity
         }
     }
     return [pscustomobject]@{ HiddenFeatureCount = $hidden; Items = @($items) }

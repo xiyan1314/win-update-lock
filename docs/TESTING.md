@@ -1,5 +1,18 @@
 # 测试记录
 
+## v0.6.5（2026-12-31）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T46 | 安全更新分类 | 单元测试 Test-UpdateIsSecurity：Security Updates=True、Definition Updates=True、Drivers=False、MSRC 严重性 Important=True、功能更新即使带安全类别=False、严重性 None=False |
+| T47 | GUI 安全更新预设 | 实际查询返回 4 项：Defender 安全智能更新 IsSecurity=True（Definition Updates; Microsoft Defender Antivirus）、Realtek Extension=False、Lenovo Firmware=False、Windows 11 26H2=False。勾选“显示功能更新”后点击“只选安全更新”，截图确认只勾选了 Defender 安全项（其他项未勾选）；随后点击“取消并上锁”，约 36 秒完成重新上锁。最终三个服务 Stopped+Disabled、13 个更新任务禁用、无更新模式标记、无 WinUpdateLock 计划任务；未安装或下载任何更新 |
+
+### 备注
+
+- T47 的“只选安全更新”按钮只改变勾选状态，没有点击“安装选中项”。
+- 安全更新判定规则见 README；Defender 定义更新会被纳入，驱动/功能更新不会被纳入。
+- 自动化通过 Win32 窗口消息操作按钮并读取查询 JSON 校验 IsSecurity；最终列表勾选状态通过截图确认。
+
 ## v0.6.4（2026-12-31）
 
 | 编号 | 测试 | 结果 |
