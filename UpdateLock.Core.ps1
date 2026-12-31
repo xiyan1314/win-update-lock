@@ -10,7 +10,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.6.1'
+$script:Version = '0.6.2'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
@@ -415,6 +415,36 @@ function Remove-UpdateWatchdog {
     }
 }
 
+function Get-AppReleaseNotes {
+    param([string]$Tag)
+    $version = $Tag -replace '^v', ''
+    $url = 'https://raw.githubusercontent.com/' + $script:AppRepositorySlug + '/' + $Tag + '/CHANGELOG.md'
+    try {
+        $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
+        $raw = [string]$response.Content
+    } catch {
+        throw ('无法读取 CHANGELOG.md: ' + $_.Exception.Message)
+    }
+    $lines = $raw -split "\r?\n"
+    $start = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match ('^##\s+v?' + [regex]::Escape($version) + '(\s|$)')) { $start = $i; break }
+    }
+    if ($start -lt 0) { throw ('CHANGELOG.md 中没有 v' + $version + ' 的更新内容。') }
+    $out = New-Object System.Collections.Generic.List[string]
+    for ($i = $start + 1; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($line -match '^##\s+') { break }
+        if ($line -match '^###\s+(.+)$') { $out.Add('【' + $Matches[1].Trim() + '】'); continue }
+        if ($line -match '^####\s+(.+)$') { $out.Add('【' + $Matches[1].Trim() + '】'); continue }
+        if ($line -match '^(\s*)-\s+(.+)$') { $out.Add($Matches[1] + '• ' + $Matches[2]); continue }
+        $out.Add($line)
+    }
+    $result = ($out -join [Environment]::NewLine).Trim()
+    if (-not $result) { throw ('CHANGELOG.md 中的 v' + $version + ' 更新内容为空。') }
+    return $result
+}
+
 function Get-AppUpdateInfo {
     $tagsUrl = 'https://api.github.com/repos/' + $script:AppRepositorySlug + '/tags?per_page=100'
     $headers = @{ 'User-Agent' = ('WinUpdateLock/' + $script:Version) }
@@ -439,6 +469,11 @@ function Get-AppUpdateInfo {
     }
     if (-not $best) { throw '无法从 GitHub 标签中确定最新版本。' }
     $current = [version]$script:Version
+    $notes = ''
+    $notesError = ''
+    if ($best.Version -gt $current) {
+        try { $notes = Get-AppReleaseNotes -Tag $best.Tag } catch { $notesError = [string]$_.Exception.Message }
+    }
     return [pscustomobject]@{
         CurrentVersion = $script:Version
         LatestVersion = $best.VersionString
@@ -446,6 +481,8 @@ function Get-AppUpdateInfo {
         UpdateAvailable = ($best.Version -gt $current)
         Repository = $script:AppRepositorySlug
         RepositoryUrl = $script:AppRepositoryUrl
+        Notes = $notes
+        NotesError = $notesError
     }
 }
 

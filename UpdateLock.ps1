@@ -46,6 +46,13 @@ switch ($Action) {
             if ($info.UpdateAvailable) {
                 Write-Host ('发现新版本 ' + $info.LatestVersion + '（当前 ' + $info.CurrentVersion + '）')
                 Write-Host ('手动下载地址: ' + $script:AppRepositoryUrl)
+                if ($info.Notes) {
+                    Write-Host ''
+                    Write-Host ('更新内容 v' + $info.LatestVersion + ':')
+                    Write-Host $info.Notes
+                } elseif ($info.NotesError) {
+                    Write-Host ('无法读取更新说明: ' + $info.NotesError)
+                }
             } else {
                 Write-Host ('当前已是最新版本 ' + $info.CurrentVersion)
             }
@@ -56,6 +63,19 @@ switch ($Action) {
     }
     'updateapp' {
         try {
+            $pre = Get-AppUpdateInfo
+            if ($pre.UpdateAvailable) {
+                Write-Host ('发现新版本 ' + $pre.LatestVersion + '（当前 ' + $pre.CurrentVersion + '）')
+                Write-Host ('手动下载地址: ' + $script:AppRepositoryUrl)
+                if ($pre.Notes) {
+                    Write-Host ''
+                    Write-Host ('更新内容 v' + $pre.LatestVersion + ':')
+                    Write-Host $pre.Notes
+                } elseif ($pre.NotesError) {
+                    Write-Host ('无法读取更新说明: ' + $pre.NotesError)
+                }
+                Write-Host ''
+            }
             $res = Invoke-AppUpdate
             if ($res.Installed) {
                 Write-Host ('软件更新已安装: ' + $res.NewVersion + '；请重新打开程序。旧文件备份在: ' + $res.BackupDir)

@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.6.1)
+    WinUpdateLock GUI (v0.6.2)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -573,13 +573,13 @@ function Show-AppUpdateNotice {
         [string]$TitleText,
         [string]$MessageText,
         [string]$Url,
-        [switch]$OfferUpdate
+        [switch]$OfferUpdate,
+        [string]$Notes = ''
     )
     Show-MainWindow
     $script:UpdateNoticeDialog = New-Object System.Windows.Forms.Form
     $dlg = $script:UpdateNoticeDialog
     $dlg.Text = $TitleText
-    $dlg.ClientSize = New-Object System.Drawing.Size(580, 330)
     $dlg.StartPosition = 'CenterParent'
     $dlg.FormBorderStyle = 'FixedDialog'
     $dlg.MaximizeBox = $false
@@ -589,36 +589,72 @@ function Show-AppUpdateNotice {
     $dlg.Font = Get-UiFont 9.5
     $script:UpdateNoticeUrl = $Url
     $script:UpdateNoticeResult = 'close'
+    $hasNotes = -not [string]::IsNullOrWhiteSpace($Notes)
+    $clientHeight = 330
+    $messageHeight = 145
+    $notesCaptionY = 130
+    $notesBoxY = 152
+    $notesBoxHeight = 180
+    $urlCaptionY = 170
+    $urlBoxY = 192
+    $buttonY = 274
+    if ($hasNotes) {
+        $clientHeight = 476
+        $messageHeight = 108
+        $urlCaptionY = 342
+        $urlBoxY = 364
+        $buttonY = 422
+    }
+    $dlg.ClientSize = New-Object System.Drawing.Size(580, $clientHeight)
     $messageLabel = New-Object System.Windows.Forms.Label
     $messageLabel.Text = $MessageText
     $messageLabel.Location = New-Object System.Drawing.Point(18, 16)
-    $messageLabel.Size = New-Object System.Drawing.Size(544, 145)
+    $messageLabel.Size = New-Object System.Drawing.Size(544, $messageHeight)
     $messageLabel.AutoSize = $false
     $messageLabel.ForeColor = [System.Drawing.Color]::FromArgb(31, 41, 55)
     $dlg.Controls.Add($messageLabel)
+    if ($hasNotes) {
+        $notesCaption = New-Object System.Windows.Forms.Label
+        $notesCaption.Text = '新版本更新内容：'
+        $notesCaption.Location = New-Object System.Drawing.Point(18, $notesCaptionY)
+        $notesCaption.AutoSize = $true
+        $notesCaption.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+        $dlg.Controls.Add($notesCaption)
+        $notesBox = New-Object System.Windows.Forms.TextBox
+        $notesBox.Multiline = $true
+        $notesBox.ReadOnly = $true
+        $notesBox.ScrollBars = 'Vertical'
+        $notesBox.WordWrap = $true
+        $notesBox.BackColor = [System.Drawing.Color]::White
+        $notesBox.Font = Get-UiFont 9
+        $notesBox.Text = $Notes
+        $notesBox.Location = New-Object System.Drawing.Point(18, $notesBoxY)
+        $notesBox.Size = New-Object System.Drawing.Size(544, $notesBoxHeight)
+        $dlg.Controls.Add($notesBox)
+    }
     $urlCaption = New-Object System.Windows.Forms.Label
     $urlCaption.Text = '手动更新地址（可以复制，也可点“打开下载地址”）：'
-    $urlCaption.Location = New-Object System.Drawing.Point(18, 170)
+    $urlCaption.Location = New-Object System.Drawing.Point(18, $urlCaptionY)
     $urlCaption.AutoSize = $true
     $urlCaption.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
     $dlg.Controls.Add($urlCaption)
     $urlBox = New-Object System.Windows.Forms.TextBox
     $urlBox.Text = $Url
     $urlBox.ReadOnly = $true
-    $urlBox.Location = New-Object System.Drawing.Point(18, 192)
+    $urlBox.Location = New-Object System.Drawing.Point(18, $urlBoxY)
     $urlBox.Size = New-Object System.Drawing.Size(544, 26)
     $urlBox.Font = Get-UiFont 9.5
     $dlg.Controls.Add($urlBox)
     $openButton = New-Object System.Windows.Forms.Button
     $openButton.Text = '打开下载地址'
-    $openButton.Location = New-Object System.Drawing.Point(18, 274)
+    $openButton.Location = New-Object System.Drawing.Point(18, $buttonY)
     $openButton.Size = New-Object System.Drawing.Size(120, 34)
     $openButton.FlatStyle = 'Flat'
     $openButton.Add_Click({ try { Start-Process $script:UpdateNoticeUrl } catch { } })
     $dlg.Controls.Add($openButton)
     $copyButton = New-Object System.Windows.Forms.Button
     $copyButton.Text = '复制地址'
-    $copyButton.Location = New-Object System.Drawing.Point(146, 274)
+    $copyButton.Location = New-Object System.Drawing.Point(146, $buttonY)
     $copyButton.Size = New-Object System.Drawing.Size(100, 34)
     $copyButton.FlatStyle = 'Flat'
     $copyButton.Add_Click({ try { [System.Windows.Forms.Clipboard]::SetText($script:UpdateNoticeUrl) } catch { } })
@@ -626,7 +662,7 @@ function Show-AppUpdateNotice {
     if ($OfferUpdate) {
         $updateButton = New-Object System.Windows.Forms.Button
         $updateButton.Text = '自动更新'
-        $updateButton.Location = New-Object System.Drawing.Point(330, 274)
+        $updateButton.Location = New-Object System.Drawing.Point(330, $buttonY)
         $updateButton.Size = New-Object System.Drawing.Size(110, 34)
         $updateButton.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
         $updateButton.ForeColor = [System.Drawing.Color]::White
@@ -636,7 +672,7 @@ function Show-AppUpdateNotice {
         $dlg.Controls.Add($updateButton)
         $cancelButton = New-Object System.Windows.Forms.Button
         $cancelButton.Text = '暂不更新'
-        $cancelButton.Location = New-Object System.Drawing.Point(446, 274)
+        $cancelButton.Location = New-Object System.Drawing.Point(446, $buttonY)
         $cancelButton.Size = New-Object System.Drawing.Size(116, 34)
         $cancelButton.FlatStyle = 'Flat'
         $cancelButton.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
@@ -644,10 +680,11 @@ function Show-AppUpdateNotice {
         $dlg.Controls.Add($cancelButton)
         $dlg.AcceptButton = $updateButton
         $dlg.CancelButton = $cancelButton
+        $dlg.ActiveControl = $updateButton
     } else {
         $closeButton = New-Object System.Windows.Forms.Button
         $closeButton.Text = '关闭'
-        $closeButton.Location = New-Object System.Drawing.Point(462, 274)
+        $closeButton.Location = New-Object System.Drawing.Point(462, $buttonY)
         $closeButton.Size = New-Object System.Drawing.Size(100, 34)
         $closeButton.FlatStyle = 'Flat'
         $closeButton.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
@@ -689,7 +726,13 @@ function Invoke-CheckAppUpdateFromUi {
     Set-UiBusy -Busy $false
     Update-UiState
     $msg = '发现 WinUpdateLock 新版本 v' + $info.LatestVersion + '（当前 v' + $info.CurrentVersion + '）。' + [Environment]::NewLine + [Environment]::NewLine + '你可以点“自动更新”下载并安装，也可以打开下面的 GitHub 地址手动下载；是否更新由你决定。' + [Environment]::NewLine + '自动更新会备份旧程序文件，Windows 更新锁定状态不受影响。'
-    $choice = Show-AppUpdateNotice -TitleText ('WinUpdateLock 新版本 v' + $info.LatestVersion) -MessageText $msg -Url $info.RepositoryUrl -OfferUpdate
+    $notesText = [string]$info.Notes
+    if ([string]::IsNullOrWhiteSpace($notesText)) {
+        $notesText = '未能读取该版本的更新说明。'
+        if (-not [string]::IsNullOrWhiteSpace([string]$info.NotesError)) { $notesText += ' ' + [string]$info.NotesError }
+        $notesText += [Environment]::NewLine + '可以打开下面的下载地址查看完整更新说明。'
+    }
+    $choice = Show-AppUpdateNotice -TitleText ('WinUpdateLock 新版本 v' + $info.LatestVersion) -MessageText $msg -Url $info.RepositoryUrl -OfferUpdate -Notes $notesText
     if ($choice -ne 'update') { return }
     Set-UiBusy -Busy $true -Text '正在下载并安装 WinUpdateLock 软件更新...'
     [System.Windows.Forms.Application]::DoEvents()

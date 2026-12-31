@@ -10,8 +10,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.6.1**（图形界面 + 命令行的 Windows 更新控制；快捷键、自身软件更新与失败通知、卸载程序、托盘、单实例、更新模式、超时守护）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
+当前版本：**v0.6.2**（图形界面 + 命令行的 Windows 更新控制；快捷键、自身软件更新与失败通知、更新说明、卸载程序、托盘、单实例、更新模式、超时守护）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
 
+> v0.6.2：软件更新通知窗口会显示目标版本的更新内容（从 GitHub 标签里的 CHANGELOG.md 读取），说明新增/修复/已知限制；命令行检查与更新也会打印更新说明。
+>
 > v0.6.1：软件更新发现新版本时由用户决定是否更新；检查或自动更新失败时弹出通知窗口并给出 GitHub 地址（可打开/复制），同时发出托盘气泡通知。
 
 ![WinUpdateLock 图形界面](docs/screenshot-gui.png)
@@ -27,7 +29,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **托盘图标**：最小化到系统托盘，双击恢复窗口；右键托盘菜单显示当前状态，并可快速锁定/永久解锁、检查软件更新、卸载 WinUpdateLock、打开窗口或退出
 - **单实例**：再次启动只会唤醒已运行窗口，不会出现第二个托盘图标
 - **快捷键**：F1 帮助、F5 刷新、Ctrl+E 我要更新、Ctrl+L 锁定、Ctrl+U 永久解锁、Ctrl+Shift+U 检查软件更新
-- **软件更新（自身）**：从 GitHub 标签检查并下载 WinUpdateLock 新版本，自动备份旧文件，重启后生效；是否更新由用户决定，失败时通知并给出 GitHub 地址
+- **软件更新（自身）**：从 GitHub 标签检查并下载 WinUpdateLock 新版本，通知窗口显示目标版本的更新说明，自动备份旧文件，重启后生效；是否更新由用户决定，失败时通知并给出 GitHub 地址
 - **卸载程序**：一键永久恢复 Windows 更新，并删除计划任务、快捷方式、数据与程序文件
 - **更新超时保护**：选择更新或安装阶段若长时间未完成，会由 SYSTEM 计划任务自动重新上锁（即使 GUI 被强制结束）
 - **可回滚**：全部通过 Windows 自带机制（服务、计划任务、策略、注册表权限）实现，没有内核驱动
@@ -130,11 +132,12 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 
 - **GUI**：点“更多...” → “检查软件更新”，或按 Ctrl+Shift+U
-  - 发现新版本时弹出通知窗口，可选择“自动更新”、“打开下载地址”、“复制地址”或“暂不更新”；是否更新由用户决定
+  - 发现新版本时弹出通知窗口，显示该版本的更新内容（从 GitHub 对应标签里的 CHANGELOG.md 读取：新增/修复/已知限制等），可选择“自动更新”、“打开下载地址”、“复制地址”或“暂不更新”；是否更新由用户决定
   - 检查失败或自动更新失败时弹出通知窗口，显示错误信息和手动下载地址，并发出带下载地址的托盘气泡通知；可打开/复制地址，由用户决定是否手动更新
+  - 更新说明读取失败时会在通知窗口中提示，但仍可打开地址手动更新
   - 手动下载地址：https://github.com/xiyan1314/win-update-lock
-- **命令行**：-Action checkupdate 只检查；-Action updateapp 下载并安装；失败时会打印手动下载地址
-- 更新来源是仓库的版本标签（tags，例如 v0.6.1），下载该标签的源码压缩包
+- **命令行**：-Action checkupdate 只检查；-Action updateapp 下载并安装；发现新版本时会打印更新说明，失败时会打印手动下载地址
+- 更新来源是仓库的版本标签（tags，例如 v0.6.2），下载该标签的源码压缩包
 - 安装前会校验版本号和 PowerShell 语法，并把当前程序文件备份到 C:\ProgramData\WinUpdateLock\app-backups\<时间>-<旧版本>
 - 更新完成后需要关闭并重新打开程序；Windows 更新的锁定状态不受影响
 - Windows 更新会话进行中不能安装软件更新
@@ -182,7 +185,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - 界面目前不提供显示功能更新（Windows 大版本升级）；需要时请用命令行 -Action update -IncludeFeatureUpdates。
 - 软件更新会从 GitHub 下载并覆盖本地程序文件；“软件更新”使用仓库标签而不是签名安装包，在受限网络/代理环境中可能失败。
 - 卸载程序会永久取消本工具的 Windows 更新锁定并删除程序和备份；仅在确认恢复 Windows 更新后再删除。
-- 不同 Windows 版本的更新服务/任务名称可能变化；v0.6.1 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
+- 不同 Windows 版本的更新服务/任务名称可能变化；v0.6.2 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
 ## 路线图
@@ -209,4 +212,4 @@ MIT。见 LICENSE。
 
 ---
 
-**English summary**: WinUpdateLock hard-locks Windows Update by default (services, scheduled tasks, policies and registry ACLs), survives reboots, and lets you explicitly unlock, pick updates, install them, and automatically re-lock. v0.6 adds keyboard shortcuts, self-update from GitHub tags, and an uninstaller that restores Windows Update and removes tasks, shortcuts, data, and program files. v0.6.1 makes self-updates user-directed and, when checking or installing an update fails, shows a notification with the GitHub address so the user can decide whether to update manually. Earlier releases added a responsive WinForms GUI, background operations, tray quick lock/unlock, single-instance behavior, an update mode that keeps automatic updates off during selected installs, and a timeout watchdog that survives GUI termination. Requires Windows PowerShell 5.1+ and administrator rights. Use at your own risk; updates are security-critical.
+**English summary**: WinUpdateLock hard-locks Windows Update by default (services, scheduled tasks, policies and registry ACLs), survives reboots, and lets you explicitly unlock, pick updates, install them, and automatically re-lock. v0.6 adds keyboard shortcuts, self-update from GitHub tags, and an uninstaller that restores Windows Update and removes tasks, shortcuts, data, and program files. v0.6.1 makes self-updates user-directed and, when checking or installing an update fails, shows a notification with the GitHub address so the user can decide whether to update manually. v0.6.2 shows the target version's release notes (read from CHANGELOG.md at the release tag) in the update notification and prints them in the CLI. Earlier releases added a responsive WinForms GUI, background operations, tray quick lock/unlock, single-instance behavior, an update mode that keeps automatic updates off during selected installs, and a timeout watchdog that survives GUI termination. Requires Windows PowerShell 5.1+ and administrator rights. Use at your own risk; updates are security-critical.
