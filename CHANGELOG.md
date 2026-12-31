@@ -13,7 +13,7 @@
 
 ### 验证
 
-- T45：隔离副本通过 WINUPDATELOCK_UPDATE_TIMEOUT_MINUTES=1 将超时设为 1 分钟；点击“我要更新”打开选择窗口后不进行任何操作；窗口在约 63 秒后自动关闭，弹出等待超时提示；最终服务 Stopped+Disabled、13 个任务禁用、无更新模式标记、无 WinUpdateLock 任务
+- T45：在本机实际 Windows 更新查询中通过 WINUPDATELOCK_UPDATE_TIMEOUT_MINUTES=1 将超时设为 1 分钟；点击“我要更新”打开选择窗口后不进行任何操作；窗口在约 63 秒后自动关闭，弹出等待超时提示；最终服务 Stopped+Disabled、13 个任务禁用、无更新模式标记、无 WinUpdateLock 任务
 - 见 docs/TESTING.md v0.6.4
 
 ### 已知限制
