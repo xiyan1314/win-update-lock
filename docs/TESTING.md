@@ -1,5 +1,26 @@
 # 测试记录
 
+## v0.7.0（2026-12-31）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T54 | 设置存储 | 临时设置文件：默认 CloseToTray=False、日=1、时间=10:00；保存 CloseToTray=True、日=15、时间=9:05 后读回时间 09:05；写入非法 JSON 后读取回退默认值，原文件备份为 .bad |
+| T55 | 提醒/启动任务（Core） | Enable-UpdateReminder -DayOfMonth 15 -Time 9:05 创建成功；任务 XML 为 ScheduleByMonth，Day=15，StartBoundary 09:05；启动任务为登录触发器，动作参数含 -Hidden；两者测试后删除 |
+| T56 | 设置窗口打开/取消 | 实际启动 GUI 并按 F8：窗口标题“WinUpdateLock 设置”，显示启动与后台、桌面启动器、每月更新提醒三组；桌面启动器默认选中当前系统实际状态（当时为公共桌面）；点击取消后窗口关闭；主窗口标题栏显示“设置...” |
+| T57 | 设置保存与桌面启动器 | 设置窗口中选中“公共桌面（所有用户）”、登录启动、关闭到托盘并保存：窗口关闭；settings.json 的 CloseToTray=True；WinUpdateLock-Startup 存在；Public 桌面 Windows更新开关.lnk 存在，目标为 powershell.exe，参数启动 UpdateLock.GUI.ps1 并带 -WindowStyle Hidden，图标为 assets\win-updatelock.ico；原当前用户桌面快捷方式已移除；关闭到托盘开启时点击“退出”后 GUI 进程退出 |
+| T58 | 设置窗口提醒开关 | 设置窗口中启用每月提醒并保存，WinUpdateLock-Reminder 已创建；再次打开取消勾选并保存，任务被删除；settings.json 保持有效 |
+| T59 | 设置窗口与 F7 使用自定义提醒时间 | 将 settings.json 预置为日 15/时间 09:05；设置窗口显示日期编辑框 15，启用提醒后任务 XML 仍为 Day=15、StartBoundary 09:05；F7 确认框显示“每月 15 日 09:05”，创建任务后关闭删除成功。测试后 settings.json 恢复日 1/10:00 |
+| T60 | 登录启动隐藏模式 / 关闭到托盘 | 强制触发 WinUpdateLock-Startup：出现隐藏 GUI 进程、无可见主窗口；再启动普通实例后该进程显示主窗口，且只保留一个 GUI 进程。CloseToTray=True 时 Alt+F4 关闭主窗口：进程保持运行、窗口不可见；再次启动普通实例可重新显示；点击“退出”后进程结束 |
+| T61 | 最终状态 | settings.json 为 CloseToTray=False、日 1、时间 10:00；无 WinUpdateLock 计划任务、无 GUI 窗口；锁状态自检通过（Locked）；公共桌面启动器存在、当前用户桌面快捷方式不存在 |
+
+### 备注
+
+- T59 的 F7 测试用 settings.json 种子值验证了确认框的时间显示和任务 XML；没有人工在设置窗口输入自定义时间。设置窗口读取了种子值并传给任务创建。
+- T60 的关闭到托盘用 Alt+F4（FormClosing 的 UserClosing）触发；没有人工点击标题栏 X。关闭到托盘开启时“退出”按钮会完全退出。
+- 公共桌面快捷方式的目标、参数、图标由 WScript.Shell 读取验证；通过双击快捷方式启动会走 UAC 提权，未自动执行双击验证。
+- 更多...菜单中的“设置...”和标题栏“设置...”链接未单独点击；F8 调用的是同一设置窗口。卸载脚本新增清理逻辑未完整运行。
+- 当程序以 CloseToTray=True 且主窗口隐藏时，自动关闭（非 UserClosing）与用户关闭行为不同；本测试只覆盖用户关闭和退出按钮。
+
 ## v0.6.7（2026-12-31）
 
 | 编号 | 测试 | 结果 |

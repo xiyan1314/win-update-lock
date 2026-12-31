@@ -10,7 +10,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.6.7'
+$script:Version = '0.7.0'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
@@ -24,6 +24,8 @@ $script:TaskResult = Join-Path $script:DataDir 'task-result.json'
 $script:SystemTaskName = 'WinUpdateLock-SystemTaskAction'
 $script:AutoRelockTaskName = 'WinUpdateLock-AutoRelock'
 $script:ReminderTaskName = 'WinUpdateLock-Reminder'
+$script:StartupTaskName = 'WinUpdateLock-Startup'
+$script:SettingsFile = Join-Path $script:DataDir 'settings.json'
 $script:UpdateModeMarker = Join-Path $script:DataDir 'update-mode.json'
 $script:UpdateWatchdogMinutes = 30
 $script:UpdateInstallWatchdogMinutes = 120
@@ -374,15 +376,187 @@ function Get-LockSelfCheck {
     }
 }
 
+function ConvertTo-UpdateReminderTime {
+    param([string]$Time)
+    if ($Time -notmatch '^\s*(\d{1,2}):(\d{2})\s*$') { throw '提醒时间格式应为 HH:mm。' }
+    $hour = [int]$Matches[1]
+    $minute = [int]$Matches[2]
+    if ($hour -lt 0 -or $hour -gt 23 -or $minute -lt 0 -or $minute -gt 59) { throw '提醒时间格式应为 HH:mm（00:00-23:59）。' }
+    return ('{0:00}:{1:00}' -f $hour, $minute)
+}
+
+function Get-DefaultAppSettings {
+    return [pscustomobject]@{
+        Version = 1
+        CloseToTray = $false
+        ReminderDay = 1
+        ReminderTime = '10:00'
+    }
+}
+
+function Read-AppSettings {
+    $settings = Get-DefaultAppSettings
+    if (-not (Test-Path -LiteralPath $script:SettingsFile)) { return $settings }
+    $raw = $null
+    try {
+        $raw = Get-Content -LiteralPath $script:SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        $bad = $script:SettingsFile + '.bad'
+        try { Copy-Item -LiteralPath $script:SettingsFile -Destination $bad -Force } catch { }
+        Write-AppLog ('读取设置失败，使用默认值；原文件备份到 ' + $bad + ': ' + $_.Exception.Message) 'WARN'
+        return $settings
+    }
+    if ($raw) {
+        if ($raw.PSObject.Properties['CloseToTray'] -and $raw.CloseToTray -is [bool]) { $settings.CloseToTray = [bool]$raw.CloseToTray }
+        if ($raw.PSObject.Properties['ReminderDay']) {
+            $day = 0
+            if ([int]::TryParse([string]$raw.ReminderDay, [ref]$day) -and $day -ge 1 -and $day -le 28) { $settings.ReminderDay = $day }
+        }
+        if ($raw.PSObject.Properties['ReminderTime'] -and $raw.ReminderTime) {
+            try { $settings.ReminderTime = ConvertTo-UpdateReminderTime -Time ([string]$raw.ReminderTime) } catch { }
+        }
+    }
+    return $settings
+}
+
+function Save-AppSettings {
+    param($Settings)
+    $normalized = Get-DefaultAppSettings
+    if ($Settings) {
+        if ($Settings.PSObject.Properties['CloseToTray']) { $normalized.CloseToTray = [bool]$Settings.CloseToTray }
+        if ($Settings.PSObject.Properties['ReminderDay']) {
+            $day = 0
+            if (-not [int]::TryParse([string]$Settings.ReminderDay, [ref]$day) -or $day -lt 1 -or $day -gt 28) { throw '每月提醒日期必须在 1-28 之间。' }
+            $normalized.ReminderDay = $day
+        }
+        if ($Settings.PSObject.Properties['ReminderTime']) { $normalized.ReminderTime = ConvertTo-UpdateReminderTime -Time ([string]$Settings.ReminderTime) }
+    }
+    Initialize-AppData
+    $json = $normalized | ConvertTo-Json -Depth 5
+    $temp = $script:SettingsFile + '.tmp'
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [IO.File]::WriteAllText($temp, $json, $utf8)
+    if (Test-Path -LiteralPath $script:SettingsFile) {
+        try { [IO.File]::Replace($temp, $script:SettingsFile, $null) }
+        catch { Copy-Item -LiteralPath $temp -Destination $script:SettingsFile -Force; Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    } else {
+        [IO.File]::Move($temp, $script:SettingsFile)
+    }
+    return $normalized
+}
+
+function Get-UpdateDesktopLauncherPath {
+    param([ValidateSet('currentUser', 'public')][string]$Location)
+    if ($Location -eq 'public') {
+        $folder = [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonDesktopDirectory)
+    } else {
+        $folder = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
+    }
+    if (-not $folder) { throw ('无法确定桌面文件夹: ' + $Location) }
+    return (Join-Path $folder 'Windows更新开关.lnk')
+}
+
+function Test-UpdateDesktopLauncherOwned {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    try {
+        $wsh = New-Object -ComObject WScript.Shell
+        $shortcut = $wsh.CreateShortcut($Path)
+        $target = [string]$shortcut.TargetPath
+        $arguments = [string]$shortcut.Arguments
+        $guiCmd = Join-Path $script:AppRoot 'UpdateLock.GUI.cmd'
+        $guiPs1 = Join-Path $script:AppRoot 'UpdateLock.GUI.ps1'
+        if ($target -and ($target.Equals($guiCmd, [System.StringComparison]::OrdinalIgnoreCase) -or $target.Equals($guiPs1, [System.StringComparison]::OrdinalIgnoreCase))) { return $true }
+        if ($arguments -and $arguments.IndexOf($guiPs1, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+        if ($arguments -and $arguments.IndexOf($guiCmd, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+        return $false
+    } catch { return $false }
+}
+
+function Get-UpdateDesktopLauncherLocation {
+    $current = Get-UpdateDesktopLauncherPath -Location 'currentUser'
+    $public = Get-UpdateDesktopLauncherPath -Location 'public'
+    if (Test-UpdateDesktopLauncherOwned -Path $current) { return 'currentUser' }
+    if (Test-UpdateDesktopLauncherOwned -Path $public) { return 'public' }
+    return 'none'
+}
+
+function Set-UpdateDesktopLauncher {
+    param([ValidateSet('none', 'currentUser', 'public')][string]$Location)
+    $current = Get-UpdateDesktopLauncherPath -Location 'currentUser'
+    $public = Get-UpdateDesktopLauncherPath -Location 'public'
+    $paths = @($current, $public)
+    $targetPath = $current
+    if ($Location -eq 'public') { $targetPath = $public }
+    foreach ($p in $paths) {
+        if (Test-Path -LiteralPath $p) {
+            if (Test-UpdateDesktopLauncherOwned -Path $p) {
+                Remove-Item -LiteralPath $p -Force -ErrorAction Stop
+            } elseif ($Location -ne 'none' -and $p.Equals($targetPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw ('目标位置存在不是本程序创建的快捷方式: ' + $p)
+            }
+        }
+    }
+    if ($Location -eq 'none') {
+        Write-AppLog '已移除桌面启动器。'
+        return
+    }
+    $folder = Split-Path -Parent $targetPath
+    if (-not (Test-Path -LiteralPath $folder)) { throw ('桌面目录不存在: ' + $folder) }
+    $wsh = New-Object -ComObject WScript.Shell
+    $shortcut = $wsh.CreateShortcut($targetPath)
+    $shortcut.TargetPath = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+    $shortcut.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $script:AppRoot 'UpdateLock.GUI.ps1') + '"'
+    $shortcut.WorkingDirectory = $script:AppRoot
+    $icon = Join-Path $script:AppRoot 'assets\win-updatelock.ico'
+    if (Test-Path -LiteralPath $icon) { $shortcut.IconLocation = ($icon + ',0') }
+    $shortcut.Description = 'WinUpdateLock - 默认锁定 Windows 更新，想更新时点一下（图形界面）'
+    $shortcut.Save()
+    if (-not (Test-Path -LiteralPath $targetPath)) { throw '创建桌面启动器后未找到快捷方式文件。' }
+    Write-AppLog ('已创建桌面启动器: ' + $targetPath)
+}
+
+function Test-UpdateStartupEnabled {
+    return [bool](Get-ScheduledTask -TaskName $script:StartupTaskName -ErrorAction SilentlyContinue)
+}
+
+function Enable-UpdateStartup {
+    $scriptFile = Join-Path $script:AppRoot 'UpdateLock.GUI.ps1'
+    if (-not (Test-Path -LiteralPath $scriptFile)) { throw '找不到 UpdateLock.GUI.ps1。' }
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $argLine = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $scriptFile + '" -Hidden'
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    Register-ScheduledTask -TaskName $script:StartupTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    Write-AppLog '已开启登录 Windows 时启动到托盘。'
+}
+
+function Disable-UpdateStartup {
+    $task = Get-ScheduledTask -TaskName $script:StartupTaskName -ErrorAction SilentlyContinue
+    if ($task) {
+        try {
+            Unregister-ScheduledTask -TaskName $script:StartupTaskName -Confirm:$false -ErrorAction Stop
+            Write-AppLog '已关闭登录 Windows 时启动。'
+        } catch {
+            throw ('关闭登录启动任务失败: ' + $_.Exception.Message)
+        }
+    }
+}
+
 function Test-UpdateReminderEnabled {
     return [bool](Get-ScheduledTask -TaskName $script:ReminderTaskName -ErrorAction SilentlyContinue)
 }
 
 function Enable-UpdateReminder {
+    param([int]$DayOfMonth = 1, [string]$Time = '10:00')
     $scriptFile = Join-Path $script:AppRoot 'UpdateLock.Reminder.ps1'
     if (-not (Test-Path -LiteralPath $scriptFile)) { throw '找不到 UpdateLock.Reminder.ps1。' }
+    if ($DayOfMonth -lt 1 -or $DayOfMonth -gt 28) { throw '每月提醒日期必须在 1-28 之间。' }
+    $normalizedTime = ConvertTo-UpdateReminderTime -Time $Time
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $schArgs = @('/Create', '/TN', $script:ReminderTaskName, '/TR', 'cmd.exe /c exit', '/SC', 'MONTHLY', '/D', '1', '/ST', '10:00', '/RL', 'HIGHEST', '/RU', $user, '/IT', '/F')
+    $schArgs = @('/Create', '/TN', $script:ReminderTaskName, '/TR', 'cmd.exe /c exit', '/SC', 'MONTHLY', '/D', [string]$DayOfMonth, '/ST', $normalizedTime, '/RL', 'HIGHEST', '/RU', $user, '/IT', '/F')
     $out = & schtasks.exe @schArgs 2>&1
     if ($LASTEXITCODE -ne 0) { throw ('创建每月提醒计划任务失败: ' + ($out -join ' ')) }
     try {
@@ -394,7 +568,7 @@ function Enable-UpdateReminder {
         try { Unregister-ScheduledTask -TaskName $script:ReminderTaskName -Confirm:$false -ErrorAction SilentlyContinue } catch { }
         throw ('设置每月提醒计划任务失败: ' + $_.Exception.Message)
     }
-    Write-AppLog '已开启每月更新提醒（每月 1 日 10:00）。'
+    Write-AppLog ('已开启每月更新提醒（每月 ' + $DayOfMonth + ' 日 ' + $normalizedTime + '）。')
 }
 
 function Disable-UpdateReminder {

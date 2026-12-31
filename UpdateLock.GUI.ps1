@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.6.7)
+    WinUpdateLock GUI (v0.7.0)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -8,7 +8,8 @@
 
 [CmdletBinding()]
 param(
-    [switch]$SmokeTest
+    [switch]$SmokeTest,
+    [switch]$Hidden
 )
 
 $ErrorActionPreference = 'Continue'
@@ -22,6 +23,7 @@ try {
 if (-not (Test-IsAdministrator)) {
     $argList = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'))
     if ($SmokeTest) { $argList += '-SmokeTest' }
+    if ($Hidden) { $argList += '-Hidden' }
     try {
         Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs | Out-Null
     } catch {
@@ -38,7 +40,7 @@ try {
     $createdNew = $false
     $script:InstanceMutex = [System.Threading.Mutex]::new($true, 'WinUpdateLock-GUI', [ref]$createdNew)
     if (-not $createdNew) {
-        try { [void]$script:ShowEvent.Set() } catch { }
+        if (-not $Hidden) { try { [void]$script:ShowEvent.Set() } catch { } }
         try { $script:ShowEvent.Dispose() } catch { }
         try { $script:InstanceMutex.Dispose() } catch { }
         exit
@@ -48,6 +50,11 @@ try {
     $script:InstanceMutex = $null
 }
 
+$script:Settings = Get-DefaultAppSettings
+try { $script:Settings = Read-AppSettings } catch { }
+$script:SettingsDialog = $null
+$script:ExitRequested = $false
+$script:HiddenContext = $null
 $script:CorePath = Join-Path $PSScriptRoot 'UpdateLock.Core.ps1'
 $script:JobStatusFile = Join-Path $script:DataDir 'gui-job-status.json'
 $script:QueryFile = Join-Path $script:DataDir 'gui-query.json'
@@ -675,14 +682,319 @@ function Show-ShortcutHelp {
         'F5            刷新状态',
         'F6            锁状态自检',
         'F7            开启/关闭每月更新提醒',
+        'F8            设置...',
         'Ctrl+E        我要更新...',
         'Ctrl+L        锁定更新',
         'Ctrl+U        永久解锁',
         'Ctrl+Shift+U  检查软件更新',
         '',
-        '“更多...”菜单中还有：锁状态自检、每月更新提醒、卸载 WinUpdateLock。'
+        '“更多...”菜单中还有：设置、锁状态自检、每月更新提醒、卸载 WinUpdateLock。'
     )
     Show-UiMessage ($lines -join [Environment]::NewLine) 'WinUpdateLock - 快捷键' 'Information'
+}
+
+function Open-SettingsDialog {
+    if ($script:Busy -or $script:SelDialog -or $script:SettingsDialog) { return }
+    Show-SettingsDialog
+}
+
+function Update-SettingsLauncherHint {
+    $c = $script:SettingsUiControls
+    if (-not $c) { return }
+    if ($c.LauncherNone.Checked) {
+        $c.LauncherPathLabel.Text = '保存后不会在桌面创建启动器；本程序创建的桌面启动器会被移除。'
+        return
+    }
+    $location = 'currentUser'
+    if ($c.LauncherPublic.Checked) { $location = 'public' }
+    try {
+        $path = Get-UpdateDesktopLauncherPath -Location $location
+        $c.LauncherPathLabel.Text = '保存后创建/更新: ' + $path
+    } catch {
+        $c.LauncherPathLabel.Text = ('无法确定桌面路径: ' + $_.Exception.Message)
+    }
+}
+
+function Show-SettingsDialog {
+    $settings = $script:Settings
+    if (-not $settings) { try { $settings = Read-AppSettings } catch { $settings = Get-DefaultAppSettings } }
+    $script:SettingsDialog = New-Object System.Windows.Forms.Form
+    $dlg = $script:SettingsDialog
+    $dlg.Text = 'WinUpdateLock 设置'
+    $dlg.ClientSize = New-Object System.Drawing.Size(640, 620)
+    $dlg.StartPosition = 'CenterParent'
+    $dlg.FormBorderStyle = 'FixedDialog'
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.ShowInTaskbar = $false
+    $dlg.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 252)
+    $dlg.Font = Get-UiFont 9.5
+    $dlg.Icon = $script:AppIcon
+    $controls = @{}
+    $script:SettingsUiControls = $controls
+
+    $info = New-Object System.Windows.Forms.Label
+    $info.Text = '设置保存在 ' + $script:SettingsFile + '。保存后立即生效。'
+    $info.Location = New-Object System.Drawing.Point(20, 14)
+    $info.AutoSize = $true
+    $info.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $dlg.Controls.Add($info)
+
+    $startupGroup = New-Object System.Windows.Forms.GroupBox
+    $startupGroup.Text = '启动与后台'
+    $startupGroup.Location = New-Object System.Drawing.Point(16, 42)
+    $startupGroup.Size = New-Object System.Drawing.Size(608, 156)
+    $startupGroup.BackColor = [System.Drawing.Color]::White
+    $dlg.Controls.Add($startupGroup)
+
+    $startupCheck = New-Object System.Windows.Forms.CheckBox
+    $startupCheck.Name = 'StartupCheck'
+    $startupCheck.Text = '登录 Windows 时启动到托盘'
+    $startupCheck.Location = New-Object System.Drawing.Point(16, 26)
+    $startupCheck.AutoSize = $true
+    try { $startupCheck.Checked = [bool](Test-UpdateStartupEnabled) } catch { }
+    $startupGroup.Controls.Add($startupCheck)
+    $controls.StartupCheck = $startupCheck
+
+    $startupDesc = New-Object System.Windows.Forms.Label
+    $startupDesc.Text = '创建登录计划任务 WinUpdateLock-Startup，以管理员权限在托盘中启动（不弹出主窗口）。下次登录生效。'
+    $startupDesc.Location = New-Object System.Drawing.Point(34, 50)
+    $startupDesc.AutoSize = $true
+    $startupDesc.MaximumSize = New-Object System.Drawing.Size(550, 0)
+    $startupDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $startupGroup.Controls.Add($startupDesc)
+
+    $closeTrayCheck = New-Object System.Windows.Forms.CheckBox
+    $closeTrayCheck.Name = 'CloseTrayCheck'
+    $closeTrayCheck.Text = '关闭主窗口时最小化到托盘（而不是退出）'
+    $closeTrayCheck.Location = New-Object System.Drawing.Point(16, 84)
+    $closeTrayCheck.AutoSize = $true
+    try { $closeTrayCheck.Checked = [bool]$settings.CloseToTray } catch { }
+    $startupGroup.Controls.Add($closeTrayCheck)
+    $controls.CloseTrayCheck = $closeTrayCheck
+
+    $closeTrayDesc = New-Object System.Windows.Forms.Label
+    $closeTrayDesc.Text = '托盘菜单中的“退出”仍会完全退出程序；更新锁定状态在后台保持不变。'
+    $closeTrayDesc.Location = New-Object System.Drawing.Point(34, 108)
+    $closeTrayDesc.AutoSize = $true
+    $closeTrayDesc.MaximumSize = New-Object System.Drawing.Size(550, 0)
+    $closeTrayDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $startupGroup.Controls.Add($closeTrayDesc)
+
+    $launcherGroup = New-Object System.Windows.Forms.GroupBox
+    $launcherGroup.Text = '桌面启动器'
+    $launcherGroup.Location = New-Object System.Drawing.Point(16, 208)
+    $launcherGroup.Size = New-Object System.Drawing.Size(608, 190)
+    $launcherGroup.BackColor = [System.Drawing.Color]::White
+    $dlg.Controls.Add($launcherGroup)
+
+    $launcherDesc = New-Object System.Windows.Forms.Label
+    $launcherDesc.Text = '桌面启动器指向本程序的图形界面并使用程序图标。切换位置时，会删除另一位置由本程序创建的启动器。'
+    $launcherDesc.Location = New-Object System.Drawing.Point(16, 22)
+    $launcherDesc.AutoSize = $true
+    $launcherDesc.MaximumSize = New-Object System.Drawing.Size(560, 0)
+    $launcherDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $launcherGroup.Controls.Add($launcherDesc)
+
+    $launcherNone = New-Object System.Windows.Forms.RadioButton
+    $launcherNone.Name = 'LauncherNone'
+    $launcherNone.Text = '不创建'
+    $launcherNone.Location = New-Object System.Drawing.Point(16, 56)
+    $launcherNone.AutoSize = $true
+    $launcherGroup.Controls.Add($launcherNone)
+    $controls.LauncherNone = $launcherNone
+
+    $launcherCurrent = New-Object System.Windows.Forms.RadioButton
+    $launcherCurrent.Name = 'LauncherCurrent'
+    $launcherCurrent.Text = '当前用户桌面'
+    $launcherCurrent.Location = New-Object System.Drawing.Point(16, 84)
+    $launcherCurrent.AutoSize = $true
+    $launcherGroup.Controls.Add($launcherCurrent)
+    $controls.LauncherCurrent = $launcherCurrent
+
+    $launcherPublic = New-Object System.Windows.Forms.RadioButton
+    $launcherPublic.Name = 'LauncherPublic'
+    $launcherPublic.Text = '公共桌面（所有用户）'
+    $launcherPublic.Location = New-Object System.Drawing.Point(16, 112)
+    $launcherPublic.AutoSize = $true
+    $launcherGroup.Controls.Add($launcherPublic)
+    $controls.LauncherPublic = $launcherPublic
+
+    $launcherPathLabel = New-Object System.Windows.Forms.Label
+    $launcherPathLabel.Name = 'LauncherPathLabel'
+    $launcherPathLabel.Text = ''
+    $launcherPathLabel.Location = New-Object System.Drawing.Point(34, 142)
+    $launcherPathLabel.AutoSize = $true
+    $launcherPathLabel.MaximumSize = New-Object System.Drawing.Size(550, 0)
+    $launcherPathLabel.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $launcherGroup.Controls.Add($launcherPathLabel)
+    $controls.LauncherPathLabel = $launcherPathLabel
+
+    $launcherLocation = 'none'
+    try { $launcherLocation = Get-UpdateDesktopLauncherLocation } catch { }
+    if ($launcherLocation -eq 'currentUser') { $launcherCurrent.Checked = $true }
+    elseif ($launcherLocation -eq 'public') { $launcherPublic.Checked = $true }
+    else { $launcherNone.Checked = $true }
+    $launcherNone.Add_CheckedChanged({ Update-SettingsLauncherHint })
+    $launcherCurrent.Add_CheckedChanged({ Update-SettingsLauncherHint })
+    $launcherPublic.Add_CheckedChanged({ Update-SettingsLauncherHint })
+
+    $reminderGroup = New-Object System.Windows.Forms.GroupBox
+    $reminderGroup.Text = '每月更新提醒'
+    $reminderGroup.Location = New-Object System.Drawing.Point(16, 408)
+    $reminderGroup.Size = New-Object System.Drawing.Size(608, 152)
+    $reminderGroup.BackColor = [System.Drawing.Color]::White
+    $dlg.Controls.Add($reminderGroup)
+
+    $reminderCheck = New-Object System.Windows.Forms.CheckBox
+    $reminderCheck.Name = 'ReminderCheck'
+    $reminderCheck.Text = '启用每月更新提醒'
+    $reminderCheck.Location = New-Object System.Drawing.Point(16, 26)
+    $reminderCheck.AutoSize = $true
+    try { $reminderCheck.Checked = [bool](Test-UpdateReminderEnabled) } catch { }
+    $reminderGroup.Controls.Add($reminderCheck)
+    $controls.ReminderCheck = $reminderCheck
+
+    $dayLabel = New-Object System.Windows.Forms.Label
+    $dayLabel.Text = '每月'
+    $dayLabel.Location = New-Object System.Drawing.Point(34, 64)
+    $dayLabel.AutoSize = $true
+    $reminderGroup.Controls.Add($dayLabel)
+
+    $reminderDay = New-Object System.Windows.Forms.NumericUpDown
+    $reminderDay.Name = 'ReminderDay'
+    $reminderDay.Minimum = 1
+    $reminderDay.Maximum = 28
+    $reminderDay.Value = [decimal][int]$settings.ReminderDay
+    $reminderDay.Location = New-Object System.Drawing.Point(74, 60)
+    $reminderDay.Size = New-Object System.Drawing.Size(60, 25)
+    $reminderGroup.Controls.Add($reminderDay)
+    $controls.ReminderDay = $reminderDay
+
+    $daySuffix = New-Object System.Windows.Forms.Label
+    $daySuffix.Text = '日'
+    $daySuffix.Location = New-Object System.Drawing.Point(140, 64)
+    $daySuffix.AutoSize = $true
+    $reminderGroup.Controls.Add($daySuffix)
+
+    $timeLabel = New-Object System.Windows.Forms.Label
+    $timeLabel.Text = '时间'
+    $timeLabel.Location = New-Object System.Drawing.Point(182, 64)
+    $timeLabel.AutoSize = $true
+    $reminderGroup.Controls.Add($timeLabel)
+
+    $reminderTime = New-Object System.Windows.Forms.DateTimePicker
+    $reminderTime.Name = 'ReminderTime'
+    $reminderTime.Format = [System.Windows.Forms.DateTimePickerFormat]::Custom
+    $reminderTime.CustomFormat = 'HH:mm'
+    $reminderTime.ShowUpDown = $true
+    $reminderTime.Location = New-Object System.Drawing.Point(222, 58)
+    $reminderTime.Size = New-Object System.Drawing.Size(90, 25)
+    $timeValue = '10:00'
+    try { $timeValue = ConvertTo-UpdateReminderTime -Time ([string]$settings.ReminderTime) } catch { }
+    $timeParts = $timeValue.Split(':')
+    $reminderTime.Value = (Get-Date).Date.AddHours([int]$timeParts[0]).AddMinutes([int]$timeParts[1])
+    $reminderGroup.Controls.Add($reminderTime)
+    $controls.ReminderTime = $reminderTime
+
+    $reminderDesc = New-Object System.Windows.Forms.Label
+    $reminderDesc.Text = '提醒由计划任务 WinUpdateLock-Reminder 运行；窗口会显示锁状态自检结果，不会自动安装更新或改变锁定状态。'
+    $reminderDesc.Location = New-Object System.Drawing.Point(34, 100)
+    $reminderDesc.AutoSize = $true
+    $reminderDesc.MaximumSize = New-Object System.Drawing.Size(550, 0)
+    $reminderDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $reminderGroup.Controls.Add($reminderDesc)
+
+    $reminderCheck.Add_CheckedChanged({
+        $c = $script:SettingsUiControls
+        if (-not $c) { return }
+        $c.ReminderDay.Enabled = $c.ReminderCheck.Checked
+        $c.ReminderTime.Enabled = $c.ReminderCheck.Checked
+    })
+    $reminderDay.Enabled = $reminderCheck.Checked
+    $reminderTime.Enabled = $reminderCheck.Checked
+
+    $saveBtn = New-Object System.Windows.Forms.Button
+    $saveBtn.Name = 'SettingsSave'
+    $saveBtn.Text = '保存'
+    $saveBtn.Location = New-Object System.Drawing.Point(446, 570)
+    $saveBtn.Size = New-Object System.Drawing.Size(84, 32)
+    $saveBtn.FlatStyle = 'Flat'
+
+    $cancelBtn = New-Object System.Windows.Forms.Button
+    $cancelBtn.Name = 'SettingsCancel'
+    $cancelBtn.Text = '取消'
+    $cancelBtn.Location = New-Object System.Drawing.Point(538, 570)
+    $cancelBtn.Size = New-Object System.Drawing.Size(84, 32)
+    $cancelBtn.FlatStyle = 'Flat'
+    $cancelBtn.Add_Click({
+        if ($script:SettingsDialog) {
+            $script:SettingsDialog.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+            $script:SettingsDialog.Close()
+        }
+    })
+    $dlg.Controls.Add($cancelBtn)
+
+    $saveBtn.Add_Click({
+        $c = $script:SettingsUiControls
+        if (-not $c) { return }
+        $errors = New-Object System.Collections.Generic.List[string]
+        $timeText = '10:00'
+        try { $timeText = $c.ReminderTime.Value.ToString('HH:mm') } catch { $errors.Add('读取提醒时间失败: ' + $_.Exception.Message) }
+        $dayNumber = [int]$c.ReminderDay.Value
+        $desired = [pscustomobject]@{
+            CloseToTray = [bool]$c.CloseTrayCheck.Checked
+            ReminderDay = $dayNumber
+            ReminderTime = $timeText
+        }
+        $saved = $null
+        $savedOk = $false
+        try {
+            $saved = Save-AppSettings -Settings $desired
+            $savedOk = $true
+        } catch { $errors.Add('保存设置文件失败: ' + $_.Exception.Message) }
+        if ($savedOk) {
+            $location = 'none'
+            if ($c.LauncherCurrent.Checked) { $location = 'currentUser' }
+            elseif ($c.LauncherPublic.Checked) { $location = 'public' }
+            try { Set-UpdateDesktopLauncher -Location $location }
+            catch { $errors.Add('桌面启动器: ' + $_.Exception.Message) }
+
+            $startupDesired = [bool]$c.StartupCheck.Checked
+            try {
+                $startupCurrent = [bool](Test-UpdateStartupEnabled)
+                if ($startupDesired -and -not $startupCurrent) { Enable-UpdateStartup }
+                elseif (-not $startupDesired -and $startupCurrent) { Disable-UpdateStartup }
+            } catch { $errors.Add('登录启动: ' + $_.Exception.Message) }
+
+            $reminderDesired = [bool]$c.ReminderCheck.Checked
+            try {
+                if ($reminderDesired) { Enable-UpdateReminder -DayOfMonth $dayNumber -Time $timeText }
+                else { Disable-UpdateReminder }
+            } catch { $errors.Add('每月提醒: ' + $_.Exception.Message) }
+        }
+        if ($saved) { $script:Settings = $saved } else { try { $script:Settings = Read-AppSettings } catch { } }
+        if ($errors.Count -gt 0) {
+            $message = $errors -join [Environment]::NewLine
+            Show-UiMessage $message 'WinUpdateLock - 设置' 'Error'
+            return
+        }
+        Write-AppLog '设置已保存。'
+        try { Update-UiState } catch { }
+        if ($script:SettingsDialog) {
+            $script:SettingsDialog.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $script:SettingsDialog.Close()
+        }
+    })
+    $dlg.Controls.Add($saveBtn)
+    $dlg.AcceptButton = $saveBtn
+    $dlg.CancelButton = $cancelBtn
+
+    Update-SettingsLauncherHint
+    [void]$dlg.ShowDialog($script:Form)
+    try { $dlg.Dispose() } catch { }
+    $script:SettingsDialog = $null
+    $script:SettingsUiControls = $null
 }
 
 function Invoke-LockSelfCheckFromUi {
@@ -727,11 +1039,14 @@ function Invoke-ToggleReminderFromUi {
             Show-UiMessage ('关闭每月更新提醒失败: ' + $_.Exception.Message) 'WinUpdateLock - 每月更新提醒' 'Error'
         }
     } else {
-        $ans = [System.Windows.Forms.MessageBox]::Show('开启每月更新提醒？' + [Environment]::NewLine + '将创建 WinUpdateLock-Reminder 计划任务，每月 1 日 10:00 提醒你检查 Windows 更新（需要登录 Windows 时才会显示）。' + [Environment]::NewLine + '提醒中也会显示锁状态自检结果。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        $reminderDay = 1
+        $reminderTime = '10:00'
+        if ($script:Settings) { $reminderDay = [int]$script:Settings.ReminderDay; $reminderTime = [string]$script:Settings.ReminderTime }
+        $ans = [System.Windows.Forms.MessageBox]::Show('开启每月更新提醒？' + [Environment]::NewLine + '将创建 WinUpdateLock-Reminder 计划任务，每月 ' + $reminderDay + ' 日 ' + $reminderTime + ' 提醒你检查 Windows 更新（需要登录 Windows 时才会显示）。' + [Environment]::NewLine + '提醒中也会显示锁状态自检结果；时间可在“设置...”中修改。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         try {
-            Enable-UpdateReminder
-            Show-UiMessage '已开启每月更新提醒：每月 1 日 10:00（需要登录 Windows 时才会显示）。' 'WinUpdateLock - 每月更新提醒' 'Information'
+            Enable-UpdateReminder -DayOfMonth $reminderDay -Time $reminderTime
+            Show-UiMessage ('已开启每月更新提醒：每月 ' + $reminderDay + ' 日 ' + $reminderTime + '（需要登录 Windows 时才会显示）。') 'WinUpdateLock - 每月更新提醒' 'Information'
         } catch {
             Show-UiMessage ('开启每月更新提醒失败: ' + $_.Exception.Message) 'WinUpdateLock - 每月更新提醒' 'Error'
         }
@@ -755,6 +1070,11 @@ function Show-MoreMenu {
     $keysItem.ShortcutKeyDisplayString = 'F1'
     $keysItem.Add_Click({ Show-ShortcutHelp })
     [void]$script:MoreMenu.Items.Add($keysItem)
+    $settingsItem = New-Object System.Windows.Forms.ToolStripMenuItem
+    $settingsItem.Text = '设置...'
+    $settingsItem.ShortcutKeyDisplayString = 'F8'
+    $settingsItem.Add_Click({ Open-SettingsDialog })
+    [void]$script:MoreMenu.Items.Add($settingsItem)
     $selfCheckItem = New-Object System.Windows.Forms.ToolStripMenuItem
     $selfCheckItem.Text = '锁状态自检'
     $selfCheckItem.Add_Click({ Invoke-LockSelfCheckFromUi })
@@ -989,6 +1309,7 @@ function Invoke-UninstallFromUi {
         Show-UiMessage ('启动卸载程序失败: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
         return
     }
+    $script:ExitRequested = $true
     $script:Form.Close()
 }
 
@@ -1018,6 +1339,14 @@ $subtitle.Location = New-Object System.Drawing.Point(31, 62)
 $subtitle.AutoSize = $true
 $subtitle.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
 $script:Form.Controls.Add($subtitle)
+
+$settingsLink = New-Object System.Windows.Forms.LinkLabel
+$settingsLink.Text = '设置...'
+$settingsLink.Location = New-Object System.Drawing.Point(424, 28)
+$settingsLink.AutoSize = $true
+$settingsLink.LinkColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$settingsLink.Add_LinkClicked({ Open-SettingsDialog })
+$script:Form.Controls.Add($settingsLink)
 
 $script:MoreLink = New-Object System.Windows.Forms.LinkLabel
 $script:MoreLink.Text = '更多...'
@@ -1141,7 +1470,7 @@ $script:ExitButton.Text = '退出'
 $script:ExitButton.Location = New-Object System.Drawing.Point(540, 556)
 $script:ExitButton.Size = New-Object System.Drawing.Size(72, 32)
 $script:ExitButton.FlatStyle = 'Flat'
-$script:ExitButton.Add_Click({ $script:Form.Close() })
+$script:ExitButton.Add_Click({ $script:ExitRequested = $true; $script:Form.Close() })
 $script:Form.Controls.Add($script:ExitButton)
 
 $script:Form.Add_KeyDown({
@@ -1173,6 +1502,10 @@ $script:Form.Add_KeyDown({
     } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::F7) {
         $e.Handled = $true; $e.SuppressKeyPress = $true
         Invoke-ToggleReminderFromUi
+        return
+    } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::F8) {
+        $e.Handled = $true; $e.SuppressKeyPress = $true
+        Open-SettingsDialog
         return
     } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::F1) {
         $e.Handled = $true; $e.SuppressKeyPress = $true
@@ -1240,7 +1573,7 @@ $trayUninstallItem.Add_Click({ Invoke-UninstallFromUi })
 [void]$script:TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $exitItem = New-Object System.Windows.Forms.ToolStripMenuItem
 $exitItem.Text = '退出'
-$exitItem.Add_Click({ $script:Form.Close() })
+$exitItem.Add_Click({ $script:ExitRequested = $true; $script:Form.Close() })
 [void]$script:TrayMenu.Items.Add($exitItem)
 $script:TrayMenu.Add_Opening({
     if ($script:TrayStatusItem) {
@@ -1262,6 +1595,17 @@ $script:Form.Add_FormClosing({
     if ($script:Busy) {
         $e.Cancel = $true
         Show-UiMessage '操作进行中，请等待完成后再关闭。' 'WinUpdateLock' 'Warning'
+        return
+    }
+    if ($script:Settings -and $script:Settings.CloseToTray -and (-not $script:ExitRequested) -and ($e.CloseReason -eq [System.Windows.Forms.CloseReason]::UserClosing)) {
+        $e.Cancel = $true
+        $script:Form.Hide()
+        $script:Form.ShowInTaskbar = $false
+        if ($script:Tray) {
+            $script:Tray.BalloonTipTitle = 'WinUpdateLock'
+            $script:Tray.BalloonTipText = '程序仍在托盘运行。双击托盘图标可以重新打开，右键菜单可退出。'
+            $script:Tray.ShowBalloonTip(1500)
+        }
         return
     }
     if ($script:Tray) {
@@ -1288,9 +1632,22 @@ if ($SmokeTest) {
     $smokeTimer.Interval = 800
     $smokeTimer.Add_Tick({
         $smokeTimer.Stop()
+        $script:ExitRequested = $true
         $script:Form.Close()
     })
     $script:Form.Add_Shown({ $smokeTimer.Start() })
 }
 
-[System.Windows.Forms.Application]::Run($script:Form)
+if ($Hidden -and -not $SmokeTest) {
+    $script:Form.ShowInTaskbar = $false
+    if ($script:UiTimer) { $script:UiTimer.Start() }
+    $script:HiddenContext = New-Object System.Windows.Forms.ApplicationContext
+    $script:Form.Add_Closed({
+        if ($script:HiddenContext) {
+            try { $script:HiddenContext.ExitThread() } catch { }
+        }
+    })
+    [System.Windows.Forms.Application]::Run($script:HiddenContext)
+} else {
+    [System.Windows.Forms.Application]::Run($script:Form)
+}

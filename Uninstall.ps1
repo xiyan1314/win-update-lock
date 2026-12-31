@@ -97,7 +97,7 @@ if (-not $SkipWindowsUpdateRestore) {
 }
 
 '正在删除 WinUpdateLock 计划任务...'
-foreach ($taskName in @($script:AutoRelockTaskName, $script:SystemTaskName, $script:ReminderTaskName)) {
+foreach ($taskName in @($script:AutoRelockTaskName, $script:SystemTaskName, $script:ReminderTaskName, $script:StartupTaskName)) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($task) {
         try {
@@ -115,6 +115,8 @@ $appRootPrefix = $script:AppRoot.TrimEnd('\') + '\'
 $shortcutFolders = @()
 $desktopPath = [Environment]::GetFolderPath('Desktop')
 if ($desktopPath) { $shortcutFolders += $desktopPath }
+$publicDesktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonDesktopDirectory)
+if ($publicDesktop) { $shortcutFolders += $publicDesktop }
 $startMenu = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs'
 if ($startMenu -and (Test-Path -LiteralPath $startMenu)) { $shortcutFolders += $startMenu }
 foreach ($folder in $shortcutFolders) {
@@ -123,7 +125,10 @@ foreach ($folder in $shortcutFolders) {
         try {
             $sc = $wsh.CreateShortcut($lnk.FullName)
             $target = [string]$sc.TargetPath
-            if ($target -and ($target.StartsWith($appRootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or $target.Equals($script:AppRoot, [System.StringComparison]::OrdinalIgnoreCase))) {
+            $shortcutArgs = [string]$sc.Arguments
+            $targetsApp = ($target -and ($target.StartsWith($appRootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or $target.Equals($script:AppRoot, [System.StringComparison]::OrdinalIgnoreCase)))
+            $argsApp = ($shortcutArgs -and ($shortcutArgs.IndexOf($appRootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -ge 0))
+            if ($targetsApp -or $argsApp) {
                 Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction SilentlyContinue
                 Write-Host ('  已删除快捷方式: ' + $lnk.FullName)
             }
