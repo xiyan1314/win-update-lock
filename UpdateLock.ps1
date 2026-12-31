@@ -45,10 +45,14 @@ switch ($Action) {
             $info = Get-AppUpdateInfo
             if ($info.UpdateAvailable) {
                 Write-Host ('发现新版本 ' + $info.LatestVersion + '（当前 ' + $info.CurrentVersion + '）')
+                Write-Host ('手动下载地址: ' + $script:AppRepositoryUrl)
             } else {
                 Write-Host ('当前已是最新版本 ' + $info.CurrentVersion)
             }
-        } catch { Write-Host ('检查更新失败: ' + $_.Exception.Message) }
+        } catch {
+            Write-Host ('检查更新失败: ' + $_.Exception.Message)
+            Write-Host ('手动下载地址: ' + $script:AppRepositoryUrl)
+        }
     }
     'updateapp' {
         try {
@@ -58,7 +62,10 @@ switch ($Action) {
             } else {
                 Write-Host $res.Message
             }
-        } catch { Write-Host ('软件更新失败: ' + $_.Exception.Message) }
+        } catch {
+            Write-Host ('软件更新失败: ' + $_.Exception.Message)
+            Write-Host ('手动下载地址: ' + $script:AppRepositoryUrl)
+        }
     }
     default { Show-Menu }
 }

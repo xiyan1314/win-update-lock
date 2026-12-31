@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.6.0)
+    WinUpdateLock GUI (v0.6.1)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -74,6 +74,9 @@ $script:TrayLockItem = $null
 $script:TrayUnlockItem = $null
 $script:MoreLink = $null
 $script:MoreMenu = $null
+$script:UpdateNoticeDialog = $null
+$script:UpdateNoticeResult = 'close'
+$script:UpdateNoticeUrl = ''
 $script:HidingToTray = $false
 
 function Get-UiFont {
@@ -554,6 +557,111 @@ function Show-MoreMenu {
     [void]$script:MoreMenu.Show($script:MoreLink, (New-Object System.Drawing.Point(0, $script:MoreLink.Height)))
 }
 
+function Send-UpdateBalloon {
+    param([string]$Text)
+    if ($script:Tray) {
+        try {
+            $script:Tray.BalloonTipTitle = 'WinUpdateLock - 软件更新'
+            $script:Tray.BalloonTipText = $Text
+            $script:Tray.ShowBalloonTip(4000)
+        } catch { }
+    }
+}
+
+function Show-AppUpdateNotice {
+    param(
+        [string]$TitleText,
+        [string]$MessageText,
+        [string]$Url,
+        [switch]$OfferUpdate
+    )
+    Show-MainWindow
+    $script:UpdateNoticeDialog = New-Object System.Windows.Forms.Form
+    $dlg = $script:UpdateNoticeDialog
+    $dlg.Text = $TitleText
+    $dlg.ClientSize = New-Object System.Drawing.Size(580, 330)
+    $dlg.StartPosition = 'CenterParent'
+    $dlg.FormBorderStyle = 'FixedDialog'
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.ShowInTaskbar = $false
+    $dlg.BackColor = [System.Drawing.Color]::FromArgb(247, 249, 252)
+    $dlg.Font = Get-UiFont 9.5
+    $script:UpdateNoticeUrl = $Url
+    $script:UpdateNoticeResult = 'close'
+    $messageLabel = New-Object System.Windows.Forms.Label
+    $messageLabel.Text = $MessageText
+    $messageLabel.Location = New-Object System.Drawing.Point(18, 16)
+    $messageLabel.Size = New-Object System.Drawing.Size(544, 145)
+    $messageLabel.AutoSize = $false
+    $messageLabel.ForeColor = [System.Drawing.Color]::FromArgb(31, 41, 55)
+    $dlg.Controls.Add($messageLabel)
+    $urlCaption = New-Object System.Windows.Forms.Label
+    $urlCaption.Text = '手动更新地址（可以复制，也可点“打开下载地址”）：'
+    $urlCaption.Location = New-Object System.Drawing.Point(18, 170)
+    $urlCaption.AutoSize = $true
+    $urlCaption.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $dlg.Controls.Add($urlCaption)
+    $urlBox = New-Object System.Windows.Forms.TextBox
+    $urlBox.Text = $Url
+    $urlBox.ReadOnly = $true
+    $urlBox.Location = New-Object System.Drawing.Point(18, 192)
+    $urlBox.Size = New-Object System.Drawing.Size(544, 26)
+    $urlBox.Font = Get-UiFont 9.5
+    $dlg.Controls.Add($urlBox)
+    $openButton = New-Object System.Windows.Forms.Button
+    $openButton.Text = '打开下载地址'
+    $openButton.Location = New-Object System.Drawing.Point(18, 274)
+    $openButton.Size = New-Object System.Drawing.Size(120, 34)
+    $openButton.FlatStyle = 'Flat'
+    $openButton.Add_Click({ try { Start-Process $script:UpdateNoticeUrl } catch { } })
+    $dlg.Controls.Add($openButton)
+    $copyButton = New-Object System.Windows.Forms.Button
+    $copyButton.Text = '复制地址'
+    $copyButton.Location = New-Object System.Drawing.Point(146, 274)
+    $copyButton.Size = New-Object System.Drawing.Size(100, 34)
+    $copyButton.FlatStyle = 'Flat'
+    $copyButton.Add_Click({ try { [System.Windows.Forms.Clipboard]::SetText($script:UpdateNoticeUrl) } catch { } })
+    $dlg.Controls.Add($copyButton)
+    if ($OfferUpdate) {
+        $updateButton = New-Object System.Windows.Forms.Button
+        $updateButton.Text = '自动更新'
+        $updateButton.Location = New-Object System.Drawing.Point(330, 274)
+        $updateButton.Size = New-Object System.Drawing.Size(110, 34)
+        $updateButton.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+        $updateButton.ForeColor = [System.Drawing.Color]::White
+        $updateButton.FlatStyle = 'Flat'
+        $updateButton.DialogResult = [System.Windows.Forms.DialogResult]::OK
+        $updateButton.Add_Click({ $script:UpdateNoticeResult = 'update'; $script:UpdateNoticeDialog.Close() })
+        $dlg.Controls.Add($updateButton)
+        $cancelButton = New-Object System.Windows.Forms.Button
+        $cancelButton.Text = '暂不更新'
+        $cancelButton.Location = New-Object System.Drawing.Point(446, 274)
+        $cancelButton.Size = New-Object System.Drawing.Size(116, 34)
+        $cancelButton.FlatStyle = 'Flat'
+        $cancelButton.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+        $cancelButton.Add_Click({ $script:UpdateNoticeResult = 'close'; $script:UpdateNoticeDialog.Close() })
+        $dlg.Controls.Add($cancelButton)
+        $dlg.AcceptButton = $updateButton
+        $dlg.CancelButton = $cancelButton
+    } else {
+        $closeButton = New-Object System.Windows.Forms.Button
+        $closeButton.Text = '关闭'
+        $closeButton.Location = New-Object System.Drawing.Point(462, 274)
+        $closeButton.Size = New-Object System.Drawing.Size(100, 34)
+        $closeButton.FlatStyle = 'Flat'
+        $closeButton.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+        $closeButton.Add_Click({ $script:UpdateNoticeResult = 'close'; $script:UpdateNoticeDialog.Close() })
+        $dlg.Controls.Add($closeButton)
+        $dlg.CancelButton = $closeButton
+    }
+    [void]$dlg.ShowDialog($script:Form)
+    $result = $script:UpdateNoticeResult
+    try { $dlg.Dispose() } catch { }
+    $script:UpdateNoticeDialog = $null
+    return $result
+}
+
 function Invoke-CheckAppUpdateFromUi {
     if ($script:Busy -or $script:SelDialog) { return }
     if (Test-UpdateModeActive) {
@@ -565,9 +673,11 @@ function Invoke-CheckAppUpdateFromUi {
     try {
         $info = Get-AppUpdateInfo
     } catch {
+        $errText = [string]$_.Exception.Message
         Set-UiBusy -Busy $false
         Update-UiState
-        Show-UiMessage ('检查更新失败: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
+        Send-UpdateBalloon ('自动检查软件更新失败。手动下载地址: ' + $script:AppRepositoryUrl)
+        [void](Show-AppUpdateNotice -TitleText 'WinUpdateLock 无法检查软件更新' -MessageText ('自动检查软件更新失败：' + $errText + [Environment]::NewLine + [Environment]::NewLine + '你可以打开下面的 GitHub 地址查看并手动下载新版本；是否更新由你决定。') -Url $script:AppRepositoryUrl)
         return
     }
     if (-not $info.UpdateAvailable) {
@@ -576,20 +686,21 @@ function Invoke-CheckAppUpdateFromUi {
         Show-UiMessage ('当前已是最新版本 v' + $info.CurrentVersion + '。') 'WinUpdateLock' 'Information'
         return
     }
-    $ans = [System.Windows.Forms.MessageBox]::Show('发现 WinUpdateLock 新版本 v' + $info.LatestVersion + '（当前 v' + $info.CurrentVersion + '）。' + [Environment]::NewLine + '是否下载并安装软件更新？更新会备份旧程序文件，Windows 更新锁定状态不受影响。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) {
-        Set-UiBusy -Busy $false
-        Update-UiState
-        return
-    }
+    Set-UiBusy -Busy $false
+    Update-UiState
+    $msg = '发现 WinUpdateLock 新版本 v' + $info.LatestVersion + '（当前 v' + $info.CurrentVersion + '）。' + [Environment]::NewLine + [Environment]::NewLine + '你可以点“自动更新”下载并安装，也可以打开下面的 GitHub 地址手动下载；是否更新由你决定。' + [Environment]::NewLine + '自动更新会备份旧程序文件，Windows 更新锁定状态不受影响。'
+    $choice = Show-AppUpdateNotice -TitleText ('WinUpdateLock 新版本 v' + $info.LatestVersion) -MessageText $msg -Url $info.RepositoryUrl -OfferUpdate
+    if ($choice -ne 'update') { return }
     Set-UiBusy -Busy $true -Text '正在下载并安装 WinUpdateLock 软件更新...'
     [System.Windows.Forms.Application]::DoEvents()
     try {
         $res = Invoke-AppUpdate
     } catch {
+        $errText = [string]$_.Exception.Message
         Set-UiBusy -Busy $false
         Update-UiState
-        Show-UiMessage ('软件更新失败: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
+        Send-UpdateBalloon ('自动更新失败。手动下载地址: ' + $info.RepositoryUrl)
+        [void](Show-AppUpdateNotice -TitleText 'WinUpdateLock 自动更新失败' -MessageText ('自动更新失败：' + $errText + [Environment]::NewLine + [Environment]::NewLine + '当前版本 v' + $info.CurrentVersion + '，目标版本 v' + $info.LatestVersion + '。' + [Environment]::NewLine + '你可以打开下面的地址手动更新；是否更新由你决定。') -Url $info.RepositoryUrl)
         return
     }
     Set-UiBusy -Busy $false

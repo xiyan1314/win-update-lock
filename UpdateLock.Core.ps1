@@ -10,11 +10,13 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.6.0'
+$script:Version = '0.6.1'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
 $script:AppRoot = $PSScriptRoot
+$script:AppRepositorySlug = 'xiyan1314/win-update-lock'
+$script:AppRepositoryUrl = 'https://github.com/xiyan1314/win-update-lock'
 $script:HelperSource = Join-Path $PSScriptRoot 'SystemTaskAction.ps1'
 $script:HelperCopy = Join-Path $script:DataDir 'SystemTaskAction.ps1'
 $script:TaskRequest = Join-Path $script:DataDir 'task-request.json'
@@ -414,7 +416,7 @@ function Remove-UpdateWatchdog {
 }
 
 function Get-AppUpdateInfo {
-    $tagsUrl = 'https://api.github.com/repos/xiyan1314/win-update-lock/tags?per_page=100'
+    $tagsUrl = 'https://api.github.com/repos/' + $script:AppRepositorySlug + '/tags?per_page=100'
     $headers = @{ 'User-Agent' = ('WinUpdateLock/' + $script:Version) }
     try {
         $response = Invoke-WebRequest -Uri $tagsUrl -Headers $headers -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
@@ -442,7 +444,8 @@ function Get-AppUpdateInfo {
         LatestVersion = $best.VersionString
         LatestTag = $best.Tag
         UpdateAvailable = ($best.Version -gt $current)
-        Repository = 'xiyan1314/win-update-lock'
+        Repository = $script:AppRepositorySlug
+        RepositoryUrl = $script:AppRepositoryUrl
     }
 }
 
