@@ -1,5 +1,27 @@
 # 测试记录
 
+## v0.4.1（2026-12-31）
+
+验证“GUI 实际安装更新”时发现并修复了一个阻止安装的 bug。
+
+### 问题（v0.4.0）
+
+- GUI 选择更新时，如果**只勾选第一项**（索引 0），旧判断 if (-not $indices -or @($indices).Count -eq 0) 会把 @(0) 当成 false，错误进入“取消并上锁”分支，不启动安装任务
+- 第一次验证 Defender 定义更新安装时，日志显示已选中更新但随即开始锁定，未安装任何更新；机器被正确锁回，无损坏
+
+### 修复（v0.4.1）
+
+- 改为：
+  - 先处理 null：if ($null -eq $indices) { $indices = @() }
+  - 再包成数组并进行 Count 判断：$indices = @($indices); if ($indices.Count -eq 0) { ... }
+- 重新验证后安装成功，见 T25
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T25 | GUI 实际下载并安装 Defender 定义更新 KB2267602（版本 1.469.52.0） | 使用临时自检开关在 GUI 中自动选择第 1 项更新（跳过人工勾选窗口）；GUI 后台任务实际调用 Windows Update COM；下载=成功，安装=成功，RebootRequired=False；安装后自动重新上锁，守护任务移除；Windows Defender 签名版本更新为 1.469.52.0；最终 WU 状态 Locked，无残留任务或 GUI 进程 |
+
+验证方法说明：临时自检开关 WINUPDATELOCK_SELFTEST_DEFENDER 只用于本次测试，让 GUI 自动选中 Defender 更新，不修改 Windows Update 的安装逻辑；测试后已从发布代码移除。真实鼠标勾选更新操作本身未人工点过。
+
 ## v0.4.0（2026-12-31）
 
 | 编号 | 测试 | 结果 |

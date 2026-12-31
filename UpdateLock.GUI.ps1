@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.4.0)
+    WinUpdateLock GUI (v0.4.1)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -336,7 +336,9 @@ function Invoke-UpdateQueryResult {
     $hidden = 0
     if ($data.HiddenFeatureCount) { $hidden = [int]$data.HiddenFeatureCount }
     $indices = Show-UpdateSelection -Items $items -HiddenFeatureCount $hidden
-    if (-not $indices -or @($indices).Count -eq 0) {
+    if ($null -eq $indices) { $indices = @() }
+    $indices = @($indices)
+    if ($indices.Count -eq 0) {
         Start-UiJob -Kind 'relock' -BusyText '正在重新上锁...' -Arguments @($script:CorePath, $script:JobStatusFile, 'relock') -JobScript {
             param($corePath, $statusFile, $action)
             $err = ''

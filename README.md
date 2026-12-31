@@ -10,7 +10,9 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.4.0**（图形界面 + 托盘图标 + 单实例 + 更新超时自动上锁 + 命令行）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
+当前版本：**v0.4.1**（图形界面 + 托盘图标 + 单实例 + 更新超时自动上锁 + 命令行）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
+
+> v0.4.1 修复：在更新列表中只勾选第一项时，会被误判为“取消并上锁”，导致无法安装。
 
 ![WinUpdateLock 图形界面](docs/screenshot-gui.png)
 
@@ -131,7 +133,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 重复启动 GUI 仍可能先请求 UAC（因为程序需要管理员权限），确认后才会唤醒已有窗口；不会产生第二个实例或托盘图标。
 - 界面目前不提供显示功能更新（Windows 大版本升级）；需要时请用命令行 -Action update -IncludeFeatureUpdates。
 - 界面里实际的“下载 + 安装”路径在当前版本的自动化测试中尚未走完（只验证到查询、选择窗口和取消/上锁；见 docs/TESTING.md）。
-- 不同 Windows 版本的更新服务/任务名称可能变化；v0.4 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
+- 不同 Windows 版本的更新服务/任务名称可能变化；v0.4.1 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
 ## 路线图
