@@ -1,0 +1,608 @@
+﻿#Requires -Version 5.1
+<#
+    WinUpdateLock GUI (v0.2.0)
+    Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1 in the same folder.
+    Handles long operations (lock/unlock/update queries/install) in background jobs
+    and re-locks automatically after an update run.
+#>
+
+[CmdletBinding()]
+param(
+    [switch]$SmokeTest
+)
+
+$ErrorActionPreference = 'Continue'
+try {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+} catch { }
+
+. (Join-Path $PSScriptRoot 'UpdateLock.Core.ps1')
+
+if (-not (Test-IsAdministrator)) {
+    $argList = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'))
+    if ($SmokeTest) { $argList += '-SmokeTest' }
+    try {
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs | Out-Null
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show('需要管理员权限。', 'WinUpdateLock') | Out-Null
+    }
+    exit
+}
+
+try { [System.Windows.Forms.Application]::EnableVisualStyles() } catch { }
+
+$script:CorePath = Join-Path $PSScriptRoot 'UpdateLock.Core.ps1'
+$script:JobStatusFile = Join-Path $script:DataDir 'gui-job-status.json'
+$script:QueryFile = Join-Path $script:DataDir 'gui-query.json'
+$script:InstallFile = Join-Path $script:DataDir 'gui-install.json'
+$script:SelectionFile = Join-Path $script:DataDir 'gui-selection.json'
+$script:Busy = $false
+$script:Job = $null
+$script:JobKind = ''
+$script:SelItems = @()
+$script:SelResult = $null
+
+function Get-UiFont {
+    param([single]$Size = 9.5, [switch]$Bold)
+    $style = [System.Drawing.FontStyle]::Regular
+    if ($Bold) { $style = [System.Drawing.FontStyle]::Bold }
+    return New-Object System.Drawing.Font('Microsoft YaHei UI', $Size, $style)
+}
+
+function Format-UpdateItem {
+    param($Item)
+    $kind = '软件'
+    if ([int]$Item.Type -eq 2) {
+        $kind = '驱动'
+        if ($Item.DriverClass) { $kind = $kind + '/' + $Item.DriverClass }
+    }
+    $kbText = ''
+    if ($Item.KB) { $kbText = ' KB=' + [string]$Item.KB }
+    return '[' + $kind + '] ' + [string]$Item.Title + $kbText + ' (' + [string]$Item.SizeMB + ' MB)'
+}
+
+function Set-UiBusy {
+    param([bool]$Busy, [string]$Text = '')
+    $script:Busy = $Busy
+    foreach ($b in @($script:UpdateButton, $script:LockButton, $script:UnlockButton, $script:RefreshButton, $script:ExitButton)) {
+        if ($b) { $b.Enabled = -not $Busy }
+    }
+    if ($script:BusyLabel) {
+        $script:BusyLabel.Text = $Text
+        $script:BusyLabel.Visible = [bool]$Text
+    }
+    if ($script:ProgressBar) {
+        $script:ProgressBar.Visible = $Busy
+    }
+    if ($script:Form) { $script:Form.Refresh() }
+}
+
+function Update-UiState {
+    $state = Get-OverallState
+    $stateText = '混合状态'
+    $stateColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
+    switch ($state) {
+        'Locked' {
+            $stateText = '已锁定（Windows 更新已停用）'
+            $stateColor = [System.Drawing.Color]::FromArgb(21, 128, 61)
+        }
+        'Unlocked' {
+            $stateText = '未锁定（Windows 更新正常运转）'
+            $stateColor = [System.Drawing.Color]::FromArgb(180, 83, 9)
+        }
+        default {
+            $stateText = '混合状态（建议重新锁定）'
+        }
+    }
+    if ($script:StatusLabel) {
+        $script:StatusLabel.Text = $stateText
+        $script:StatusLabel.ForeColor = $stateColor
+    }
+    $detail = @()
+    foreach ($n in $script:ServiceNames) {
+        $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
+        $reg = Get-ServiceStartNumber -Name $n
+        $detail += ($n + ': ' + $svc.Status + ' / ' + $svc.StartType + ' (Start=' + $reg + ')')
+    }
+    $tasks = Get-TaskSnapshot
+    $enabled = @($tasks | Where-Object { $_.State -ne 'Disabled' }).Count
+    $disabled = @($tasks | Where-Object { $_.State -eq 'Disabled' }).Count
+    $detail += ('更新任务: 可用/就绪=' + $enabled + '，禁用=' + $disabled)
+    $backupText = '不存在'
+    if (Test-Path -LiteralPath $script:BackupFile) {
+        $b = Read-Backup
+        if ($b) { $backupText = '存在（' + [string]$b.CreatedAt + '）' }
+        else { $backupText = '存在但读取失败' }
+    }
+    $detail += ('备份: ' + $backupText)
+    if ($script:DetailLabel) {
+        $script:DetailLabel.Text = ($detail -join [Environment]::NewLine)
+    }
+    if ($script:LockButton) { $script:LockButton.Visible = ($state -ne 'Locked') }
+    if ($script:UnlockButton) { $script:UnlockButton.Visible = ($state -ne 'Unlocked') }
+    if (-not $script:Busy) {
+        foreach ($b in @($script:UpdateButton, $script:LockButton, $script:UnlockButton, $script:RefreshButton, $script:ExitButton)) {
+            if ($b) { $b.Enabled = $true }
+        }
+    }
+    if ($script:LogBox) {
+        try {
+            $lines = @(Get-Content -LiteralPath $script:LogFile -Tail 25 -ErrorAction SilentlyContinue)
+            if ($lines.Count -gt 0) { $script:LogBox.Text = ($lines -join [Environment]::NewLine) }
+            else { $script:LogBox.Text = '（暂无日志）' }
+            $script:LogBox.SelectionStart = $script:LogBox.Text.Length
+            $script:LogBox.ScrollToCaret()
+        } catch { }
+    }
+}
+
+function Start-UiJob {
+    param(
+        [string]$Kind,
+        [scriptblock]$JobScript,
+        [object[]]$Arguments,
+        [string]$BusyText
+    )
+    if ($script:Busy) { return }
+    Initialize-AppData
+    Remove-Item -LiteralPath $script:JobStatusFile -Force -ErrorAction SilentlyContinue
+    Set-UiBusy -Busy $true -Text $BusyText
+    $script:JobKind = $Kind
+    $script:Job = Start-Job -ScriptBlock $JobScript -ArgumentList $Arguments
+    if ($script:UiTimer) { $script:UiTimer.Start() }
+}
+
+function Show-UiMessage {
+    param([string]$Text, [string]$Title = 'WinUpdateLock', [string]$Icon = 'Information')
+    $iconValue = [System.Windows.Forms.MessageBoxIcon]::Information
+    if ($Icon -eq 'Error') { $iconValue = [System.Windows.Forms.MessageBoxIcon]::Error }
+    if ($Icon -eq 'Warning') { $iconValue = [System.Windows.Forms.MessageBoxIcon]::Warning }
+    [System.Windows.Forms.MessageBox]::Show($Text, $Title, [System.Windows.Forms.MessageBoxButtons]::OK, $iconValue) | Out-Null
+}
+
+function Show-UpdateSelection {
+    param($Items, [int]$HiddenFeatureCount)
+    $script:SelItems = @($Items)
+    $script:SelResult = $null
+    $script:SelDialog = New-Object System.Windows.Forms.Form
+    $script:SelDialog.Text = '选择要安装的更新'
+    $script:SelDialog.ClientSize = New-Object System.Drawing.Size(620, 430)
+    $script:SelDialog.StartPosition = 'CenterParent'
+    $script:SelDialog.FormBorderStyle = 'FixedDialog'
+    $script:SelDialog.MaximizeBox = $false
+    $script:SelDialog.MinimizeBox = $false
+    $script:SelDialog.BackColor = [System.Drawing.Color]::FromArgb(247, 249, 252)
+    $script:SelDialog.Font = Get-UiFont 9.5
+
+    $note = '请勾选要安装的更新。Windows 更新当前处于临时解锁状态；取消会立即重新上锁。'
+    if ($HiddenFeatureCount -gt 0) {
+        $note += [Environment]::NewLine + ('已隐藏 ' + $HiddenFeatureCount + ' 个功能更新/大版本升级。')
+    }
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Text = $note
+    $lbl.Location = New-Object System.Drawing.Point(16, 14)
+    $lbl.Size = New-Object System.Drawing.Size(588, 54)
+    $lbl.ForeColor = [System.Drawing.Color]::FromArgb(75, 85, 99)
+    $script:SelDialog.Controls.Add($lbl)
+
+    $script:SelList = New-Object System.Windows.Forms.CheckedListBox
+    $script:SelList.Location = New-Object System.Drawing.Point(16, 74)
+    $script:SelList.Size = New-Object System.Drawing.Size(588, 286)
+    $script:SelList.CheckOnClick = $true
+    $script:SelList.HorizontalScrollbar = $true
+    $script:SelList.IntegralHeight = $false
+    foreach ($it in $script:SelItems) {
+        [void]$script:SelList.Items.Add((Format-UpdateItem $it))
+    }
+    $script:SelDialog.Controls.Add($script:SelList)
+
+    $btnAll = New-Object System.Windows.Forms.Button
+    $btnAll.Text = '全选'
+    $btnAll.Location = New-Object System.Drawing.Point(16, 374)
+    $btnAll.Size = New-Object System.Drawing.Size(76, 34)
+    $btnAll.Add_Click({
+        for ($i = 0; $i -lt $script:SelList.Items.Count; $i++) { $script:SelList.SetItemChecked($i, $true) }
+    })
+    $script:SelDialog.Controls.Add($btnAll)
+
+    $btnNone = New-Object System.Windows.Forms.Button
+    $btnNone.Text = '清空'
+    $btnNone.Location = New-Object System.Drawing.Point(100, 374)
+    $btnNone.Size = New-Object System.Drawing.Size(76, 34)
+    $btnNone.Add_Click({
+        for ($i = 0; $i -lt $script:SelList.Items.Count; $i++) { $script:SelList.SetItemChecked($i, $false) }
+    })
+    $script:SelDialog.Controls.Add($btnNone)
+
+    $btnInstall = New-Object System.Windows.Forms.Button
+    $btnInstall.Text = '安装选中项'
+    $btnInstall.Location = New-Object System.Drawing.Point(400, 374)
+    $btnInstall.Size = New-Object System.Drawing.Size(120, 34)
+    $btnInstall.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+    $btnInstall.ForeColor = [System.Drawing.Color]::White
+    $btnInstall.FlatStyle = 'Flat'
+    $btnInstall.Add_Click({
+        $sel = @()
+        for ($i = 0; $i -lt $script:SelList.Items.Count; $i++) {
+            if ($script:SelList.GetItemChecked($i)) { $sel += $i }
+        }
+        if ($sel.Count -eq 0) {
+            Show-UiMessage '请至少选择一个更新。' 'WinUpdateLock' 'Warning'
+            return
+        }
+        $script:SelResult = @($sel)
+        $script:SelDialog.DialogResult = [System.Windows.Forms.DialogResult]::OK
+        $script:SelDialog.Close()
+    })
+    $script:SelDialog.Controls.Add($btnInstall)
+    $script:SelDialog.AcceptButton = $btnInstall
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = '取消并上锁'
+    $btnCancel.Location = New-Object System.Drawing.Point(528, 374)
+    $btnCancel.Size = New-Object System.Drawing.Size(76, 34)
+    $btnCancel.Add_Click({
+        $script:SelResult = $null
+        $script:SelDialog.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+        $script:SelDialog.Close()
+    })
+    $script:SelDialog.Controls.Add($btnCancel)
+    $script:SelDialog.CancelButton = $btnCancel
+
+    $script:SelDialog.Add_FormClosing({
+        param($sender, $e)
+        if ($script:SelDialog.DialogResult -eq [System.Windows.Forms.DialogResult]::None) {
+            $script:SelResult = $null
+            $script:SelDialog.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+        }
+    })
+
+    [void]$script:SelDialog.ShowDialog($script:Form)
+    $result = $script:SelResult
+    $script:SelDialog.Dispose()
+    $script:SelDialog = $null
+    return $result
+}
+
+function Invoke-UpdateQueryResult {
+    if (-not (Test-Path -LiteralPath $script:QueryFile)) {
+        Show-UiMessage '查询结果文件不存在。' 'WinUpdateLock' 'Error'
+        return
+    }
+    $data = $null
+    try {
+        $data = Get-Content -LiteralPath $script:QueryFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Show-UiMessage ('读取查询结果失败: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
+        return
+    }
+    $items = @($data.Items)
+    if ($items.Count -eq 0) {
+        Show-UiMessage '当前没有可用的 Windows 更新。' 'WinUpdateLock' 'Information'
+        return
+    }
+    $hidden = 0
+    if ($data.HiddenFeatureCount) { $hidden = [int]$data.HiddenFeatureCount }
+    $indices = Show-UpdateSelection -Items $items -HiddenFeatureCount $hidden
+    if (-not $indices -or @($indices).Count -eq 0) {
+        Start-UiJob -Kind 'relock' -BusyText '正在重新上锁...' -Arguments @($script:CorePath, $script:JobStatusFile, 'relock') -JobScript {
+            param($corePath, $statusFile, $action)
+            $err = ''
+            try {
+                . $corePath
+                if ((Get-OverallState) -ne 'Locked') { Invoke-Lock }
+            } catch { $err = [string]$_.Exception.Message }
+            [ordered]@{ Ok = ($err -eq ''); Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
+        }
+        return
+    }
+    $selected = @()
+    foreach ($idx in @($indices)) {
+        $it = $script:SelItems[$idx]
+        $selected += [ordered]@{ Title = [string]$it.Title; KB = [string]$it.KB; Type = [int]$it.Type }
+    }
+    Initialize-AppData
+    $selected | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:SelectionFile -Encoding UTF8
+    Remove-Item -LiteralPath $script:InstallFile -Force -ErrorAction SilentlyContinue
+    Start-UiJob -Kind 'install' -BusyText '正在下载并安装更新，完成后会自动重新上锁...' -Arguments @($script:CorePath, $script:JobStatusFile, $script:SelectionFile, $script:InstallFile) -JobScript {
+        param($corePath, $statusFile, $selectionFile, $installFile)
+        $err = ''
+        $ok = $false
+        try {
+            . $corePath
+            $sel = @(Get-Content -LiteralPath $selectionFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+            $res = Install-UpdatesByTitles -Selected $sel
+            $res | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $installFile -Encoding UTF8
+            $ok = $true
+        } catch { $err = [string]$_.Exception.Message }
+        finally {
+            try { if ((Get-OverallState) -ne 'Locked') { Invoke-Lock } } catch { }
+        }
+        [ordered]@{ Ok = $ok; Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
+    }
+}
+
+function Show-InstallResult {
+    if (-not (Test-Path -LiteralPath $script:InstallFile)) {
+        Show-UiMessage '安装结果文件不存在。' 'WinUpdateLock' 'Error'
+        return
+    }
+    try {
+        $r = Get-Content -LiteralPath $script:InstallFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Show-UiMessage ('读取安装结果失败: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
+        return
+    }
+    $lines = @()
+    if ($r.Error) { $lines += ('错误: ' + [string]$r.Error) }
+    $lines += ('下载: ' + [string]$r.DownloadText + '；安装: ' + [string]$r.InstallText)
+    if ($r.RebootRequired) { $lines += '系统需要重启才能完成安装（本工具已经重新上锁）。' }
+    else { $lines += '不需要重启。' }
+    if ($r.Missing) {
+        $missing = @($r.Missing)
+        if ($missing.Count -gt 0) { $lines += ('未找到的更新: ' + ($missing -join '; ')) }
+    }
+    foreach ($d in @($r.Details)) {
+        if ($d) { $lines += ([string]$d.Title + ' -> ' + [string]$d.Text) }
+    }
+    Show-UiMessage ($lines -join [Environment]::NewLine) '更新结果'
+}
+
+function Check-UiJob {
+    if (-not $script:Job) { return }
+    $state = $script:Job.State
+    if ($state -eq 'Completed' -or $state -eq 'Failed') {
+        $job = $script:Job
+        $kind = $script:JobKind
+        $script:Job = $null
+        $script:JobKind = ''
+        $jobErrors = @()
+        try { Receive-Job -Job $job -ErrorAction SilentlyContinue -ErrorVariable jobErrors | Out-Null } catch { }
+        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+        if ($script:UiTimer) { $script:UiTimer.Stop() }
+        $status = $null
+        if (Test-Path -LiteralPath $script:JobStatusFile) {
+            try { $status = Get-Content -LiteralPath $script:JobStatusFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+        }
+        Set-UiBusy -Busy $false
+        Update-UiState
+        if (-not $status -or -not $status.Ok) {
+            $msg = '后台任务失败。'
+            if ($status -and $status.Error) { $msg = [string]$status.Error }
+            elseif ($jobErrors.Count -gt 0) { $msg = [string]$jobErrors[0] }
+            Show-UiMessage $msg 'WinUpdateLock' 'Error'
+            return
+        }
+        switch ($kind) {
+            'query' { Invoke-UpdateQueryResult }
+            'install' { Show-InstallResult }
+            default { }
+        }
+    }
+}
+
+function Start-UpdateQuery {
+    Remove-Item -LiteralPath $script:QueryFile -Force -ErrorAction SilentlyContinue
+    Start-UiJob -Kind 'query' -BusyText '正在解锁并查询 Windows 更新，请稍候...' -Arguments @($script:CorePath, $script:JobStatusFile, $script:QueryFile) -JobScript {
+        param($corePath, $statusFile, $queryFile)
+        $ok = $false
+        $err = ''
+        try {
+            . $corePath
+            if ((Get-OverallState) -ne 'Unlocked') { Invoke-Unlock }
+            Clear-PauseSettings
+            try { Start-Service -Name 'wuauserv' -ErrorAction Stop } catch { }
+            $info = Get-PendingUpdateInfo
+            $info | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $queryFile -Encoding UTF8
+            if (@($info.Items).Count -eq 0) {
+                if ((Get-OverallState) -ne 'Locked') { Invoke-Lock }
+            }
+            $ok = $true
+        } catch {
+            $err = [string]$_.Exception.Message
+            try { if ((Get-OverallState) -ne 'Locked') { Invoke-Lock } } catch { }
+        }
+        [ordered]@{ Ok = $ok; Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
+    }
+}
+
+function Start-RelockJob {
+    if ($script:Busy) { return }
+    Start-UiJob -Kind 'relock' -BusyText '正在重新上锁...' -Arguments @($script:CorePath, $script:JobStatusFile) -JobScript {
+        param($corePath, $statusFile)
+        $err = ''
+        try {
+            . $corePath
+            if ((Get-OverallState) -ne 'Locked') { Invoke-Lock }
+        } catch { $err = [string]$_.Exception.Message }
+        [ordered]@{ Ok = ($err -eq ''); Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
+    }
+}
+
+# ---------------- main window ----------------
+$script:Form = New-Object System.Windows.Forms.Form
+$script:Form.Text = 'WinUpdateLock'
+$script:Form.ClientSize = New-Object System.Drawing.Size(640, 620)
+$script:Form.StartPosition = 'CenterScreen'
+$script:Form.FormBorderStyle = 'FixedSingle'
+$script:Form.MaximizeBox = $false
+$script:Form.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 252)
+$script:Form.Font = Get-UiFont 9.5
+try { $script:Form.Icon = [System.Drawing.SystemIcons]::Shield } catch { }
+
+$title = New-Object System.Windows.Forms.Label
+$title.Text = 'WinUpdateLock'
+$title.Location = New-Object System.Drawing.Point(28, 20)
+$title.AutoSize = $true
+$title.Font = Get-UiFont 20 -Bold
+$title.ForeColor = [System.Drawing.Color]::FromArgb(31, 41, 55)
+$script:Form.Controls.Add($title)
+
+$subtitle = New-Object System.Windows.Forms.Label
+$subtitle.Text = 'Windows 更新只在你点击的时候发生'
+$subtitle.Location = New-Object System.Drawing.Point(31, 62)
+$subtitle.AutoSize = $true
+$subtitle.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+$script:Form.Controls.Add($subtitle)
+
+$github = New-Object System.Windows.Forms.LinkLabel
+$github.Text = 'GitHub'
+$github.Location = New-Object System.Drawing.Point(550, 28)
+$github.AutoSize = $true
+$github.LinkColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$github.Add_LinkClicked({ try { Start-Process 'https://github.com/xiyan1314/win-update-lock' } catch { } })
+$script:Form.Controls.Add($github)
+
+$statusPanel = New-Object System.Windows.Forms.Panel
+$statusPanel.Location = New-Object System.Drawing.Point(28, 96)
+$statusPanel.Size = New-Object System.Drawing.Size(584, 180)
+$statusPanel.BackColor = [System.Drawing.Color]::White
+$statusPanel.BorderStyle = 'FixedSingle'
+$script:Form.Controls.Add($statusPanel)
+
+$stateCaption = New-Object System.Windows.Forms.Label
+$stateCaption.Text = '当前状态'
+$stateCaption.Location = New-Object System.Drawing.Point(16, 12)
+$stateCaption.AutoSize = $true
+$stateCaption.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+$statusPanel.Controls.Add($stateCaption)
+
+$script:StatusLabel = New-Object System.Windows.Forms.Label
+$script:StatusLabel.Text = '正在读取...'
+$script:StatusLabel.Location = New-Object System.Drawing.Point(16, 32)
+$script:StatusLabel.AutoSize = $true
+$script:StatusLabel.Font = Get-UiFont 15 -Bold
+$statusPanel.Controls.Add($script:StatusLabel)
+
+$script:DetailLabel = New-Object System.Windows.Forms.Label
+$script:DetailLabel.Location = New-Object System.Drawing.Point(16, 68)
+$script:DetailLabel.Size = New-Object System.Drawing.Size(552, 100)
+$script:DetailLabel.ForeColor = [System.Drawing.Color]::FromArgb(75, 85, 99)
+$script:DetailLabel.Text = ''
+$statusPanel.Controls.Add($script:DetailLabel)
+
+$script:UpdateButton = New-Object System.Windows.Forms.Button
+$script:UpdateButton.Text = '我要更新...'
+$script:UpdateButton.Location = New-Object System.Drawing.Point(28, 292)
+$script:UpdateButton.Size = New-Object System.Drawing.Size(190, 46)
+$script:UpdateButton.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$script:UpdateButton.ForeColor = [System.Drawing.Color]::White
+$script:UpdateButton.FlatStyle = 'Flat'
+$script:UpdateButton.Font = Get-UiFont 10 -Bold
+$script:UpdateButton.Add_Click({ Start-UpdateQuery })
+$script:Form.Controls.Add($script:UpdateButton)
+
+$script:LockButton = New-Object System.Windows.Forms.Button
+$script:LockButton.Text = '锁定更新'
+$script:LockButton.Location = New-Object System.Drawing.Point(228, 292)
+$script:LockButton.Size = New-Object System.Drawing.Size(130, 46)
+$script:LockButton.FlatStyle = 'Flat'
+$script:LockButton.Add_Click({
+    $ans = [System.Windows.Forms.MessageBox]::Show('锁定 Windows 更新？' + [Environment]::NewLine + '会备份当前状态并立即停止更新功能。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    Start-UiJob -Kind 'lock' -BusyText '正在锁定 Windows 更新...' -Arguments @($script:CorePath, $script:JobStatusFile, 'lock') -JobScript {
+        param($corePath, $statusFile, $action)
+        $err = ''
+        try { . $corePath; Invoke-Lock } catch { $err = [string]$_.Exception.Message }
+        [ordered]@{ Ok = ($err -eq ''); Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
+    }
+})
+$script:Form.Controls.Add($script:LockButton)
+
+$script:UnlockButton = New-Object System.Windows.Forms.Button
+$script:UnlockButton.Text = '永久解锁'
+$script:UnlockButton.Location = New-Object System.Drawing.Point(368, 292)
+$script:UnlockButton.Size = New-Object System.Drawing.Size(130, 46)
+$script:UnlockButton.FlatStyle = 'Flat'
+$script:UnlockButton.Add_Click({
+    $ans = [System.Windows.Forms.MessageBox]::Show('永久解锁？' + [Environment]::NewLine + '系统会恢复自动更新；以后需要手动再点“锁定更新”。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    Start-UiJob -Kind 'unlock' -BusyText '正在解锁 Windows 更新...' -Arguments @($script:CorePath, $script:JobStatusFile, 'unlock') -JobScript {
+        param($corePath, $statusFile, $action)
+        $err = ''
+        try { . $corePath; Invoke-Unlock } catch { $err = [string]$_.Exception.Message }
+        [ordered]@{ Ok = ($err -eq ''); Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
+    }
+})
+$script:Form.Controls.Add($script:UnlockButton)
+
+$script:RefreshButton = New-Object System.Windows.Forms.Button
+$script:RefreshButton.Text = '刷新状态'
+$script:RefreshButton.Location = New-Object System.Drawing.Point(508, 292)
+$script:RefreshButton.Size = New-Object System.Drawing.Size(104, 46)
+$script:RefreshButton.FlatStyle = 'Flat'
+$script:RefreshButton.Add_Click({ Update-UiState })
+$script:Form.Controls.Add($script:RefreshButton)
+
+$script:BusyLabel = New-Object System.Windows.Forms.Label
+$script:BusyLabel.Location = New-Object System.Drawing.Point(28, 350)
+$script:BusyLabel.Size = New-Object System.Drawing.Size(584, 22)
+$script:BusyLabel.ForeColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$script:BusyLabel.Visible = $false
+$script:Form.Controls.Add($script:BusyLabel)
+
+$script:ProgressBar = New-Object System.Windows.Forms.ProgressBar
+$script:ProgressBar.Location = New-Object System.Drawing.Point(28, 376)
+$script:ProgressBar.Size = New-Object System.Drawing.Size(584, 10)
+$script:ProgressBar.Style = 'Marquee'
+$script:ProgressBar.Visible = $false
+$script:Form.Controls.Add($script:ProgressBar)
+
+$logCaption = New-Object System.Windows.Forms.Label
+$logCaption.Text = '最近操作'
+$logCaption.Location = New-Object System.Drawing.Point(28, 398)
+$logCaption.AutoSize = $true
+$logCaption.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+$script:Form.Controls.Add($logCaption)
+
+$script:LogBox = New-Object System.Windows.Forms.TextBox
+$script:LogBox.Location = New-Object System.Drawing.Point(28, 420)
+$script:LogBox.Size = New-Object System.Drawing.Size(584, 132)
+$script:LogBox.Multiline = $true
+$script:LogBox.ReadOnly = $true
+$script:LogBox.ScrollBars = 'Vertical'
+$script:LogBox.BackColor = [System.Drawing.Color]::White
+$script:LogBox.Font = Get-UiFont 8.5
+$script:Form.Controls.Add($script:LogBox)
+
+$footer = New-Object System.Windows.Forms.Label
+$footer.Text = 'v' + $script:Version + '   日志: C:\ProgramData\WinUpdateLock\update-lock.log'
+$footer.Location = New-Object System.Drawing.Point(28, 566)
+$footer.AutoSize = $true
+$footer.ForeColor = [System.Drawing.Color]::FromArgb(156, 163, 175)
+$script:Form.Controls.Add($footer)
+
+$script:ExitButton = New-Object System.Windows.Forms.Button
+$script:ExitButton.Text = '退出'
+$script:ExitButton.Location = New-Object System.Drawing.Point(540, 556)
+$script:ExitButton.Size = New-Object System.Drawing.Size(72, 32)
+$script:ExitButton.FlatStyle = 'Flat'
+$script:ExitButton.Add_Click({ $script:Form.Close() })
+$script:Form.Controls.Add($script:ExitButton)
+
+$script:UiTimer = New-Object System.Windows.Forms.Timer
+$script:UiTimer.Interval = 400
+$script:UiTimer.Add_Tick({ Check-UiJob })
+
+$script:Form.Add_Shown({ Update-UiState })
+
+$script:Form.Add_FormClosing({
+    param($sender, $e)
+    if ($script:Busy) {
+        $e.Cancel = $true
+        Show-UiMessage '操作进行中，请等待完成后再关闭。' 'WinUpdateLock' 'Warning'
+    }
+})
+
+if ($SmokeTest) {
+    $smokeTimer = New-Object System.Windows.Forms.Timer
+    $smokeTimer.Interval = 800
+    $smokeTimer.Add_Tick({
+        $smokeTimer.Stop()
+        $script:Form.Close()
+    })
+    $script:Form.Add_Shown({ $smokeTimer.Start() })
+}
+
+[System.Windows.Forms.Application]::Run($script:Form)
