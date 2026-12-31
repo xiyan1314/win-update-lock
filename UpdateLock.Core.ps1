@@ -10,7 +10,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.4.1'
+$script:Version = '0.5.0'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
@@ -20,6 +20,7 @@ $script:TaskRequest = Join-Path $script:DataDir 'task-request.json'
 $script:TaskResult = Join-Path $script:DataDir 'task-result.json'
 $script:SystemTaskName = 'WinUpdateLock-SystemTaskAction'
 $script:AutoRelockTaskName = 'WinUpdateLock-AutoRelock'
+$script:UpdateModeMarker = Join-Path $script:DataDir 'update-mode.json'
 $script:UpdateWatchdogMinutes = 30
 $script:UpdateInstallWatchdogMinutes = 120
 if ($env:WINUPDATELOCK_UPDATE_TIMEOUT_MINUTES) {
@@ -376,6 +377,7 @@ function Write-Get-Status {
     $polRoot = Get-ItemProperty -Path $script:PolicyRoot -ErrorAction SilentlyContinue
     $polAu = Get-ItemProperty -Path $script:PolicyAu -ErrorAction SilentlyContinue
     Write-Host ("  策略: DisableWindowsUpdateAccess=" + $polRoot.DisableWindowsUpdateAccess + " SetDisableUXWUAccess=" + $polRoot.SetDisableUXWUAccess + " NoAutoUpdate=" + $polAu.NoAutoUpdate)
+    if (Test-UpdateModeActive) { Write-Host '  更新模式: 是（自动更新任务/策略保持关闭，更新结束后保留原备份）' }
     $backup = Read-Backup
     if ($backup) {
         Write-Host ("  备份: 存在（" + $backup.CreatedAt + "，服务启动值/任务状态/策略/DACL 已记录）")
@@ -410,35 +412,136 @@ function Remove-UpdateWatchdog {
     }
 }
 
+function Test-UpdateModeActive {
+    return (Test-Path -LiteralPath $script:UpdateModeMarker)
+}
+
+function Set-UpdateModeActive {
+    Initialize-AppData
+    [ordered]@{ StartedAt = (Get-Date).ToString('o'); ProcessId = $PID } | ConvertTo-Json | Set-Content -LiteralPath $script:UpdateModeMarker -Encoding UTF8
+}
+
+function Clear-UpdateModeMarker {
+    Remove-Item -LiteralPath $script:UpdateModeMarker -Force -ErrorAction SilentlyContinue
+}
+
+function Set-UpdateModePolicy {
+    foreach ($keyPath in @($script:PolicyRoot, $script:PolicyAu)) {
+        if (-not (Test-Path -LiteralPath $keyPath)) { New-Item -Path $keyPath -Force | Out-Null }
+    }
+    foreach ($n in $script:PolicyRootNames) {
+        Remove-ItemProperty -Path $script:PolicyRoot -Name $n -ErrorAction SilentlyContinue
+    }
+    New-ItemProperty -Path $script:PolicyAu -Name 'NoAutoUpdate' -Value 1 -PropertyType DWord -Force | Out-Null
+}
+
+function Enter-UpdateMode {
+    Initialize-AppData
+    $state = Get-OverallState
+    $alreadyInMode = Test-UpdateModeActive
+    Write-AppLog '进入更新模式（自动更新任务/策略保持关闭）...'
+
+    if (-not $alreadyInMode -and $state -eq 'Unlocked') {
+        $baseline = [ordered]@{
+            Version = 1
+            CreatedAt = (Get-Date).ToString('o')
+            Computer = $env:COMPUTERNAME
+            Services = [ordered]@{}
+            Acl = [ordered]@{}
+            Tasks = @()
+            Policies = (Get-PolicySnapshot)
+        }
+        foreach ($n in $script:ServiceNames) {
+            $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
+            $start = Get-ServiceStartNumber -Name $n
+            if ($null -eq $start) { $start = $script:DefaultServiceStarts[$n] }
+            $baseline.Services[$n] = [ordered]@{ Start = [int]$start; Running = [bool]($svc -and $svc.Status -eq 'Running') }
+            $baseline.Acl[$n] = Get-ServiceKeyDaclSddl -Name $n
+        }
+        $baseline.Tasks = Get-TaskSnapshot
+        Save-Backup -Snapshot $baseline
+        Write-AppLog '已保存更新前的正常状态备份。'
+    }
+
+    if (-not $alreadyInMode) { Set-UpdateModeActive }
+
+    Set-UpdateModePolicy
+
+    if ($state -ne 'Unlocked') {
+        $backup = Read-Backup
+        foreach ($n in $script:ServiceNames) {
+            $sddl = $null
+            if ($backup -and $backup.Acl) {
+                $p = $backup.Acl.PSObject.Properties[$n]
+                if ($p) { $sddl = [string]$p.Value }
+            }
+            try { Restore-ServiceKeyAcl -Name $n -Sddl $sddl }
+            catch { Write-AppLog ("更新模式恢复 " + $n + " 的 ACL 失败: " + $_.Exception.Message) 'ERROR' }
+        }
+        foreach ($n in $script:ServiceNames) {
+            $start = $script:DefaultServiceStarts[$n]
+            if ($backup -and $backup.Services) {
+                $p = $backup.Services.PSObject.Properties[$n]
+                if ($p) { $start = [int]$p.Value.Start }
+            }
+            Set-ServiceStartNumber -Name $n -Start $start
+        }
+    }
+
+    Clear-PauseSettings
+    foreach ($n in @('UsoSvc', 'wuauserv')) {
+        try { Start-Service -Name $n -ErrorAction Stop }
+        catch { Write-AppLog ("更新模式启动服务 " + $n + " 失败: " + $_.Exception.Message) 'WARN' }
+    }
+
+    # Disable after starting the update services: Windows may re-enable a couple of update tasks when they start.
+    $tasks = Get-TaskSnapshot
+    $enabledTasks = @($tasks | Where-Object { $_.State -ne 'Disabled' })
+    if ($enabledTasks.Count -gt 0) {
+        $requests = @($tasks | ForEach-Object { [ordered]@{ TaskPath = [string]$_.TaskPath; TaskName = [string]$_.TaskName; State = 'Disabled' } })
+        try {
+            $result = Invoke-SystemTaskAction -TaskStates $requests
+            if ($result -and -not $result.Success) { Write-AppLog '更新模式：部分更新任务禁用失败。' 'WARN' }
+        } catch { Write-AppLog ("更新模式禁用更新任务失败: " + $_.Exception.Message) 'ERROR' }
+    }
+
+    Write-AppLog '更新模式已开启：Windows 更新可手动查询/安装，自动更新保持关闭。'
+}
+
 function Invoke-Lock {
     Initialize-AppData
     $state = Get-OverallState
     if ($state -eq 'Locked') {
         Write-AppLog 'Windows 更新已经处于锁定状态。'
         Remove-UpdateWatchdog
+        Clear-UpdateModeMarker
         Write-Get-Status
         return
     }
     Write-AppLog '开始锁定 Windows 更新...'
-    $snapshot = [ordered]@{
-        Version = 1
-        CreatedAt = (Get-Date).ToString('o')
-        Computer = $env:COMPUTERNAME
-        Services = [ordered]@{}
-        Acl = [ordered]@{}
-        Tasks = @()
-        Policies = (Get-PolicySnapshot)
+    if (Test-UpdateModeActive) {
+        Write-AppLog '从更新模式重新锁定：保留进入更新模式前的备份。'
+    } else {
+        $snapshot = [ordered]@{
+            Version = 1
+            CreatedAt = (Get-Date).ToString('o')
+            Computer = $env:COMPUTERNAME
+            Services = [ordered]@{}
+            Acl = [ordered]@{}
+            Tasks = @()
+            Policies = (Get-PolicySnapshot)
+        }
+        foreach ($n in $script:ServiceNames) {
+            $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
+            $start = Get-ServiceStartNumber -Name $n
+            if ($null -eq $start) { $start = $script:DefaultServiceStarts[$n] }
+            $snapshot.Services[$n] = [ordered]@{ Start = [int]$start; Running = [bool]($svc -and $svc.Status -eq 'Running') }
+            $snapshot.Acl[$n] = Get-ServiceKeyDaclSddl -Name $n
+        }
+        $snapshot.Tasks = Get-TaskSnapshot
+        Save-Backup -Snapshot $snapshot
+        Write-AppLog ("已备份当前状态到 " + $script:BackupFile)
     }
-    foreach ($n in $script:ServiceNames) {
-        $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
-        $start = Get-ServiceStartNumber -Name $n
-        if ($null -eq $start) { $start = $script:DefaultServiceStarts[$n] }
-        $snapshot.Services[$n] = [ordered]@{ Start = [int]$start; Running = [bool]($svc -and $svc.Status -eq 'Running') }
-        $snapshot.Acl[$n] = Get-ServiceKeyDaclSddl -Name $n
-    }
-    $snapshot.Tasks = Get-TaskSnapshot
-    Save-Backup -Snapshot $snapshot
-    Write-AppLog ("已备份当前状态到 " + $script:BackupFile)
     foreach ($n in $script:ServiceNames) {
         try {
             $svc = Get-Service -Name $n -ErrorAction Stop
@@ -468,11 +571,11 @@ function Invoke-Lock {
     }
     Write-AppLog '锁定完成。' 'OK'
     Remove-UpdateWatchdog
+    Clear-UpdateModeMarker
     Write-Get-Status
 }
 
 function Invoke-Unlock {
-    param([switch]$KeepWatchdog)
     Initialize-AppData
     Write-AppLog '开始解锁 Windows 更新...'
     $backup = Read-Backup
@@ -533,7 +636,8 @@ function Invoke-Unlock {
             catch { Write-AppLog ("启动服务 " + $n + " 失败: " + $_.Exception.Message) 'WARN' }
         }
     }
-    if (-not $KeepWatchdog) { Remove-UpdateWatchdog }
+    Remove-UpdateWatchdog
+    Clear-UpdateModeMarker
     Write-AppLog '解锁完成，Windows 更新已恢复正常。' 'OK'
     Write-Get-Status
 }
@@ -554,14 +658,9 @@ function Get-UpdateResultText {
 function Invoke-UpdateFlow {
     param([switch]$DryRunMode, [switch]$IncludeFeature)
     Write-AppLog '进入“我要更新”流程...'
-    $startState = Get-OverallState
     try {
         Register-UpdateWatchdog -Minutes $script:UpdateWatchdogMinutes
-        if ($startState -ne 'Unlocked') {
-            Invoke-Unlock -KeepWatchdog
-        } else {
-            Write-AppLog '当前未锁定，更新完成后会自动上锁。'
-        }
+        Enter-UpdateMode
         Clear-PauseSettings
         try { Start-Service -Name 'wuauserv' -ErrorAction Stop } catch { Write-AppLog ("启动 wuauserv 失败: " + $_.Exception.Message) 'WARN' }
 
@@ -648,6 +747,7 @@ function Invoke-UpdateFlow {
             return
         }
         Register-UpdateWatchdog -Minutes $script:UpdateInstallWatchdogMinutes
+        Enter-UpdateMode
         $collection = New-Object -ComObject Microsoft.Update.UpdateColl
         foreach ($idx in $indices) {
             $u = $items[$idx].Update
@@ -704,6 +804,7 @@ function Show-Help {
     Write-Host '  -NoPause                执行完不按回车等待'
     Write-Host ''
     Write-Host '更新超时保护: 选择阶段 30 分钟 / 安装阶段 120 分钟，到期自动重新上锁。'
+    Write-Host '更新模式期间自动更新任务/策略保持关闭，只下载/安装你明确选择的更新。'
     Write-Host ''
     Write-Host '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.cmd, assets\win-updatelock.ico'
     Write-Host ('备份和日志在: ' + $script:DataDir)

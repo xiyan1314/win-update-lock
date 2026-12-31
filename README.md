@@ -10,9 +10,9 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.4.1**（图形界面 + 托盘图标 + 单实例 + 更新超时自动上锁 + 命令行）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
+当前版本：**v0.5.0**（图形界面 + 托盘图标 + 单实例 + 更新模式 + 更新超时自动上锁 + 命令行）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
 
-> v0.4.1 修复：在更新列表中只勾选第一项时，会被误判为“取消并上锁”，导致无法安装。
+> v0.5.0：使用“我要更新”时，Windows 更新服务临时放开，但自动更新任务和策略保持关闭，只安装你勾选的更新；原始备份不会被更新会话覆盖。
 
 ![WinUpdateLock 图形界面](docs/screenshot-gui.png)
 
@@ -22,6 +22,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **无后台常驻服务**：锁是系统配置层面的，不依赖开机自启的守护进程
 - **动态备份与恢复**：上锁前自动记录服务启动类型、更新任务状态、策略值和三个服务键的 DACL，解锁时按备份还原
 - **我要更新**：临时解锁 → 查询 Windows 更新 → 选择更新（功能升级默认隐藏）→ 下载、安装 → 自动重新上锁
+- **更新模式**：更新期间只放开 Windows 更新服务；自动更新任务和策略保持关闭，只安装你明确勾选的更新
 - **GUI**：状态卡片、锁定、永久解锁、更新选择、最近操作日志；耗时操作在后台任务中执行，界面不会卡住
 - **托盘图标**：最小化到系统托盘，双击恢复窗口；右键托盘菜单显示当前状态，并可快速锁定/永久解锁、打开窗口或退出
 - **单实例**：再次启动只会唤醒已运行窗口，不会出现第二个托盘图标
@@ -73,6 +74,8 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 3. 点击“安装选中项” → 后台再次搜索确认、下载、安装 → 完成后自动重新上锁
 4. 点击“取消并上锁”或关闭选择窗口 → 自动重新上锁，不安装任何更新
 5. 安装完成后会显示结果；如果需要重启，会提示重启（上锁已完成，重启后已暂存的更新会继续完成）
+
+更新期间处于“更新模式”：Windows 更新服务可手动查询/安装，但 UpdateOrchestrator / WindowsUpdate 任务保持禁用，自动更新保持关闭；结束时回到完整锁定，并保留进入更新模式前的备份。
 
 **命令行**：v0.1 的交互式列表流程仍然保留。
 
@@ -133,7 +136,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 重复启动 GUI 仍可能先请求 UAC（因为程序需要管理员权限），确认后才会唤醒已有窗口；不会产生第二个实例或托盘图标。
 - 界面目前不提供显示功能更新（Windows 大版本升级）；需要时请用命令行 -Action update -IncludeFeatureUpdates。
 - 界面里实际的“下载 + 安装”路径在当前版本的自动化测试中尚未走完（只验证到查询、选择窗口和取消/上锁；见 docs/TESTING.md）。
-- 不同 Windows 版本的更新服务/任务名称可能变化；v0.4.1 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
+- 不同 Windows 版本的更新服务/任务名称可能变化；v0.5.0 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
 ## 路线图
@@ -144,7 +147,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - [x] 单实例运行（再次启动唤醒已有窗口）
 - [x] 托盘快捷锁定/永久解锁
 - [x] 更新超时自动上锁（SYSTEM 计划任务守护，GUI 被强制结束后仍生效）
-- [ ] 更新窗口期间保持“自动更新关闭”，只安装用户勾选的更新
+- [x] 更新窗口期间保持“自动更新关闭”，只安装用户勾选的更新
 - [ ] 只装安全更新预设 / 更新完成后自动重启选项
 - [ ] GUI 中显示功能更新
 - [ ] 超时后自动关闭仍然打开的选择窗口
@@ -157,4 +160,4 @@ MIT。见 LICENSE。
 
 ---
 
-**English summary**: WinUpdateLock hard-locks Windows Update by default (services, scheduled tasks, policies and registry ACLs), survives reboots, and lets you explicitly unlock, pick updates, install them, and automatically re-lock. v0.4 adds a responsive WinForms GUI with background operations, a system-tray icon with quick lock/unlock, single-instance behavior, and a scheduled watchdog that re-locks the machine after an update timeout even if the GUI was closed. Requires Windows PowerShell 5.1+ and administrator rights. Use at your own risk; updates are security-critical.
+**English summary**: WinUpdateLock hard-locks Windows Update by default (services, scheduled tasks, policies and registry ACLs), survives reboots, and lets you explicitly unlock, pick updates, install them, and automatically re-lock. v0.5 adds an update mode that keeps automatic-update tasks and policies disabled while the update services are available for the updates you selected; original backups are preserved. Earlier releases added a responsive WinForms GUI, background operations, tray quick lock/unlock, single-instance behavior, and a timeout watchdog that survives GUI termination. Requires Windows PowerShell 5.1+ and administrator rights. Use at your own risk; updates are security-critical.

@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.4.1)
+    WinUpdateLock GUI (v0.5.0)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -224,7 +224,7 @@ function Show-UpdateSelection {
     $script:SelDialog.BackColor = [System.Drawing.Color]::FromArgb(247, 249, 252)
     $script:SelDialog.Font = Get-UiFont 9.5
 
-    $note = '请勾选要安装的更新。Windows 更新当前处于临时解锁状态；取消会立即重新上锁。'
+    $note = '请勾选要安装的更新。Windows 更新已临时开放，但自动更新任务保持关闭；取消会立即重新上锁。'
     if ($HiddenFeatureCount -gt 0) {
         $note += [Environment]::NewLine + ('已隐藏 ' + $HiddenFeatureCount + ' 个功能更新/大版本升级。')
     }
@@ -365,7 +365,7 @@ function Invoke-UpdateQueryResult {
         try {
             . $corePath
             Register-UpdateWatchdog -Minutes $script:UpdateInstallWatchdogMinutes
-            if ((Get-OverallState) -ne 'Unlocked') { Invoke-Unlock -KeepWatchdog }
+            Enter-UpdateMode
             Clear-PauseSettings
             try { Start-Service -Name 'wuauserv' -ErrorAction Stop } catch { }
             $sel = @(Get-Content -LiteralPath $selectionFile -Raw -Encoding UTF8 | ConvertFrom-Json)
@@ -458,7 +458,7 @@ function Start-UpdateQuery {
         try {
             . $corePath
             Register-UpdateWatchdog -Minutes $script:UpdateWatchdogMinutes
-            if ((Get-OverallState) -ne 'Unlocked') { Invoke-Unlock -KeepWatchdog }
+            Enter-UpdateMode
             Clear-PauseSettings
             try { Start-Service -Name 'wuauserv' -ErrorAction Stop } catch { }
             $info = Get-PendingUpdateInfo

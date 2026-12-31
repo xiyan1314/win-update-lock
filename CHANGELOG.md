@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.5.0 - 2026-12-31
+
+### 新增
+
+- **更新模式**（Windows Update 临时开放，但自动更新保持关闭）
+  - 仅恢复 Windows Update 所需的服务权限与启动类型，临时移除 WU 访问限制
+  - 保持 UpdateOrchestrator / WindowsUpdate 计划任务禁用，并设置 NoAutoUpdate=1
+  - 只通过用户明确选择的更新执行下载和安装
+  - 进入更新模式前的正常状态备份会被保留；在更新模式中锁定或超时守护锁定时，不会用更新模式状态覆盖备份
+  - 标记文件 ProgramData 下的 update-mode.json，正常锁定/永久解锁/超时守护都会清理
+  - 服务启动后再禁用更新任务，避免 Windows 在服务启动时重新启用更新任务
+- 更新模式期间状态栏显示提示（CLI 状态输出）
+
+### 变更
+
+- GUI 和 CLI 的更新流程改用 Enter-UpdateMode，不再先做完整解锁
+- Invoke-Unlock 不再保留 KeepWatchdog 参数；永久解锁会清理守护任务与更新模式标记
+- 版本更新为 0.5.0
+
+### 验证
+
+- 核心更新模式：任务在服务启动 10 秒后仍全部禁用，COM 查询可用，备份哈希不变
+- CLI update -DryRun、GUI 查询+取消、1 分钟超时守护在更新模式下均正常，备份保持不变
+- 见 docs/TESTING.md T26–T29
+
+### 已知限制
+
+- 尚未在“更新模式”下实际安装过非 Defender 更新（Defender 定义更新安装验证发生在 v0.4.1 的完整解锁流程）
+- 更新模式下 Get-OverallState 返回 Unlocked（服务/ACL 已放开），自动更新状态由任务与策略保证关闭
+
 ## v0.4.1 - 2026-12-31
 
 ### 修复
