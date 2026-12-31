@@ -10,7 +10,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.7.1'
+$script:Version = '0.8.0'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogDir = $script:DataDir
@@ -45,6 +45,7 @@ $script:PolicyRootNames = @('DisableWindowsUpdateAccess', 'SetDisableUXWUAccess'
 $script:PolicyAuNames = @('NoAutoUpdate')
 $script:PauseNames = @('PauseUpdatesStartTime', 'PauseUpdatesExpiryTime', 'PauseFeatureUpdatesStartTime', 'PauseFeatureUpdatesEndTime', 'PauseQualityUpdatesStartTime', 'PauseQualityUpdatesEndTime')
 $script:TaskPaths = @('\Microsoft\Windows\UpdateOrchestrator\*', '\Microsoft\Windows\WindowsUpdate\*')
+$script:TaskFolders = @('\Microsoft\Windows\UpdateOrchestrator', '\Microsoft\Windows\WindowsUpdate')
 $script:DefaultServiceStarts = @{ wuauserv = 3; UsoSvc = 2; WaaSMedicSvc = 3 }
 
 function Test-IsAdministrator {
@@ -202,8 +203,24 @@ function Test-ServiceKeyAclLocked {
     param([string]$Name)
     try {
         $acl = Get-Acl -Path ('HKLM:\SYSTEM\CurrentControlSet\Services\' + $Name) -ErrorAction Stop
-        $deny = @($acl.Access | Where-Object { $_.IdentityReference -match 'SYSTEM' -and $_.AccessControlType -eq 'Deny' })
-        return ($deny.Count -gt 0)
+        $systemSid = 'S-1-5-18'
+        $denied = 0
+        foreach ($rule in @($acl.Access)) {
+            if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Deny) { continue }
+            $sid = $null
+            if ($rule.IdentityReference -is [System.Security.Principal.SecurityIdentifier]) {
+                $sid = $rule.IdentityReference.Value
+            } else {
+                try { $sid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { $sid = $null }
+            }
+            if ($sid -eq $systemSid) { $denied = $denied -bor [int]$rule.RegistryRights }
+        }
+        $required = [int]([System.Security.AccessControl.RegistryRights]::SetValue -bor
+            [System.Security.AccessControl.RegistryRights]::CreateSubKey -bor
+            [System.Security.AccessControl.RegistryRights]::Delete -bor
+            [System.Security.AccessControl.RegistryRights]::ChangePermissions -bor
+            [System.Security.AccessControl.RegistryRights]::TakeOwnership)
+        return (($denied -band $required) -eq $required)
     } catch {
         return $false
     }
@@ -213,12 +230,76 @@ function Get-UpdateTaskObjects {
     return @(Get-ScheduledTask -TaskPath $script:TaskPaths -ErrorAction SilentlyContinue)
 }
 
-function Get-TaskSnapshot {
-    $out = @()
-    foreach ($t in Get-UpdateTaskObjects) {
-        $out += [ordered]@{ TaskPath = [string]$t.TaskPath; TaskName = [string]$t.TaskName; State = [string]$t.State }
+function ConvertTo-TaskStateName {
+    param($State)
+    $number = 0
+    if ([int]::TryParse([string]$State, [ref]$number)) {
+        switch ($number) {
+            0 { return 'Unknown' }
+            1 { return 'Disabled' }
+            2 { return 'Queued' }
+            3 { return 'Ready' }
+            4 { return 'Running' }
+            default { return ('State' + $number) }
+        }
     }
-    return $out
+    return [string]$State
+}
+
+function Get-TaskSnapshot {
+    # The ScheduledTasks module/cmdlets are expensive to load and query (~1s).
+    # Reading the Task Scheduler 2.0 COM API is much faster and avoids loading the module.
+    $out = @()
+    $folderFailed = $false
+    try {
+        $scheduler = New-Object -ComObject Schedule.Service
+        $scheduler.Connect()
+        foreach ($folderPath in $script:TaskFolders) {
+            try {
+                $folder = $scheduler.GetFolder($folderPath)
+                $tasks = $folder.GetTasks(1)
+                foreach ($t in $tasks) {
+                    $out += [ordered]@{
+                        TaskPath = $folderPath.TrimEnd('\') + '\'
+                        TaskName = [string]$t.Name
+                        State = (ConvertTo-TaskStateName -State $t.State)
+                    }
+                }
+            } catch {
+                $folderFailed = $true
+            }
+        }
+        if ($out.Count -gt 0 -and -not $folderFailed) {
+            return ,@($out | Sort-Object { $_.TaskPath }, { $_.TaskName })
+        }
+    } catch { }
+    $out = @()
+    try {
+        foreach ($t in Get-UpdateTaskObjects) {
+            $out += [ordered]@{ TaskPath = [string]$t.TaskPath; TaskName = [string]$t.TaskName; State = [string]$t.State }
+        }
+    } catch { }
+    return ,$out
+}
+
+function Test-ScheduledTaskExists {
+    param(
+        [string]$TaskName,
+        [string]$TaskPath = '\'
+    )
+    if (-not $TaskName) { return $false }
+    try {
+        $scheduler = New-Object -ComObject Schedule.Service
+        $scheduler.Connect()
+        $folderPath = [string]$TaskPath
+        if (-not $folderPath) { $folderPath = '\' }
+        if (-not $folderPath.EndsWith('\')) { $folderPath += '\' }
+        $folder = $scheduler.GetFolder($folderPath)
+        $null = $folder.GetTask($TaskName)
+        return $true
+    } catch {
+        return $false
+    }
 }
 
 function Invoke-SystemTaskAction {
@@ -333,24 +414,35 @@ function Clear-PauseSettings {
 }
 
 function Get-OverallState {
-    $disabled = 0
+    $fullyDisabled = 0
+    $startLockPresent = 0
     $aclLocked = 0
+    $running = 0
     foreach ($n in $script:ServiceNames) {
         $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
         $regStart = Get-ServiceStartNumber -Name $n
-        if (($svc -and $svc.StartType -eq 'Disabled') -or $regStart -eq 4) { $disabled++ }
+        if (($svc -and $svc.StartType -eq 'Disabled') -or $regStart -eq 4) { $startLockPresent++ }
+        if ($svc -and $svc.StartType -eq 'Disabled' -and $regStart -eq 4) { $fullyDisabled++ }
+        if ($svc -and $svc.Status -eq 'Running') { $running++ }
         if (Test-ServiceKeyAclLocked -Name $n) { $aclLocked++ }
     }
     $p1 = Get-PropertyOrNull -Path $script:PolicyRoot -Name 'DisableWindowsUpdateAccess'
     $p2 = Get-PropertyOrNull -Path $script:PolicyRoot -Name 'SetDisableUXWUAccess'
-    $policyOn = (($p1 -eq 1) -and ($p2 -eq 1))
-    if ($disabled -eq 3 -and $aclLocked -eq 3 -and $policyOn) { return 'Locked' }
-    if ($disabled -eq 0 -and $aclLocked -eq 0 -and -not $policyOn) { return 'Unlocked' }
+    $p3 = Get-PropertyOrNull -Path $script:PolicyAu -Name 'NoAutoUpdate'
+    $rootPolicyOn = (($p1 -eq 1) -and ($p2 -eq 1))
+    $fullPolicyOn = ($rootPolicyOn -and ($p3 -eq 1))
+    $tasks = Get-TaskSnapshot
+    $taskLocked = (@($tasks | Where-Object { $_.State -ne 'Disabled' }).Count -eq 0)
+    if ($fullyDisabled -eq 3 -and $running -eq 0 -and $aclLocked -eq 3 -and $fullPolicyOn -and $taskLocked) { return 'Locked' }
+    # Keep the original Unlocked semantics: this is also used by the CLI update
+    # flow and the uninstaller while update mode temporarily releases services.
+    if ($startLockPresent -eq 0 -and $aclLocked -eq 0 -and -not $rootPolicyOn) { return 'Unlocked' }
     return 'Mixed'
 }
 
 function Get-LockSelfCheck {
     $issues = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-IsAdministrator)) { $issues.Add('当前进程未以管理员身份运行，无法完整检查或管理系统级配置') }
     $state = Get-OverallState
     if ($state -ne 'Locked') { $issues.Add('总体状态不是已锁定: ' + $state) }
     foreach ($n in $script:ServiceNames) {
@@ -367,9 +459,15 @@ function Get-LockSelfCheck {
     if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'DisableWindowsUpdateAccess') -ne 1) { $issues.Add('策略 DisableWindowsUpdateAccess 未启用') }
     if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'SetDisableUXWUAccess') -ne 1) { $issues.Add('策略 SetDisableUXWUAccess 未启用') }
     if ((Get-PropertyOrNull -Path $script:PolicyAu -Name 'NoAutoUpdate') -ne 1) { $issues.Add('策略 NoAutoUpdate 未启用') }
-    if (-not (Test-Path -LiteralPath $script:BackupFile)) { $issues.Add('备份文件 backup.json 不存在') }
+    if (-not (Test-Path -LiteralPath $script:BackupFile)) {
+        $issues.Add('备份文件 backup.json 不存在')
+    } else {
+        $backup = Read-Backup
+        if (-not $backup) { $issues.Add('备份文件 backup.json 损坏或无法读取') }
+        elseif (-not (Test-BackupIntegrity -Backup $backup)) { $issues.Add('备份文件内容不完整，无法完整还原系统状态') }
+    }
     if (Test-UpdateModeActive) { $issues.Add('当前处于更新模式（更新会话进行中）') }
-    if (Get-ScheduledTask -TaskName $script:AutoRelockTaskName -ErrorAction SilentlyContinue) { $issues.Add('更新超时守护任务仍在计划中') }
+    if (Test-ScheduledTaskExists -TaskName $script:AutoRelockTaskName) { $issues.Add('更新超时守护任务仍在计划中') }
     return [pscustomobject]@{
         CheckedAt = (Get-Date).ToString('o')
         State = $state
@@ -453,14 +551,17 @@ function Save-AppSettings {
     }
     Initialize-AppData
     $json = $normalized | ConvertTo-Json -Depth 5
-    $temp = $script:SettingsFile + '.tmp'
+    $temp = $script:SettingsFile + '.tmp-' + [guid]::NewGuid().ToString('N')
     $utf8 = New-Object System.Text.UTF8Encoding($false)
-    [IO.File]::WriteAllText($temp, $json, $utf8)
-    if (Test-Path -LiteralPath $script:SettingsFile) {
-        try { [IO.File]::Replace($temp, $script:SettingsFile, $null) }
-        catch { Copy-Item -LiteralPath $temp -Destination $script:SettingsFile -Force; Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
-    } else {
-        [IO.File]::Move($temp, $script:SettingsFile)
+    try {
+        [IO.File]::WriteAllText($temp, $json, $utf8)
+        if (Test-Path -LiteralPath $script:SettingsFile) {
+            [IO.File]::Replace($temp, $script:SettingsFile, $null)
+        } else {
+            [IO.File]::Move($temp, $script:SettingsFile)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
     }
     return $normalized
 }
@@ -497,11 +598,26 @@ function Set-UpdateLogDirectory {
     $current = Read-AppSettings
     $oldDir = $current.LogDir
     if (-not $oldDir) { $oldDir = $script:DataDir }
-    if ((-not $oldDir.Equals($target, [System.StringComparison]::OrdinalIgnoreCase))) {
-        Move-UpdateLogFile -FromDir $oldDir -ToDir $target | Out-Null
-    }
     $current.LogDir = $target
+    # Save the setting first, then move the log. If the move fails,
+    # restore the previous location so settings and log never stay out of sync.
     $saved = Save-AppSettings -Settings $current
+    if ((-not $oldDir.Equals($target, [System.StringComparison]::OrdinalIgnoreCase))) {
+        try {
+            Move-UpdateLogFile -FromDir $oldDir -ToDir $target | Out-Null
+        } catch {
+            $moveError = $_.Exception.Message
+            $rollbackNote = ''
+            try {
+                $rollback = Read-AppSettings
+                $rollback.LogDir = $oldDir
+                [void](Save-AppSettings -Settings $rollback)
+            } catch {
+                $rollbackNote = '；回滚设置失败: ' + $_.Exception.Message
+            }
+            throw ('移动日志失败: ' + $moveError + $rollbackNote)
+        }
+    }
     $script:LogDir = $saved.LogDir
     $script:LogFile = Join-Path $script:LogDir 'update-lock.log'
     return $saved
@@ -629,7 +745,7 @@ function Set-UpdateDesktopLauncher {
 }
 
 function Test-UpdateStartupEnabled {
-    return [bool](Get-ScheduledTask -TaskName $script:StartupTaskName -ErrorAction SilentlyContinue)
+    return [bool](Test-ScheduledTaskExists -TaskName $script:StartupTaskName)
 }
 
 function Enable-UpdateStartup {
@@ -658,7 +774,7 @@ function Disable-UpdateStartup {
 }
 
 function Test-UpdateReminderEnabled {
-    return [bool](Get-ScheduledTask -TaskName $script:ReminderTaskName -ErrorAction SilentlyContinue)
+    return [bool](Test-ScheduledTaskExists -TaskName $script:ReminderTaskName)
 }
 
 function Enable-UpdateReminder {
@@ -705,10 +821,48 @@ function Read-Backup {
     }
 }
 
+function Test-BackupIntegrity {
+    param($Backup)
+    if (-not $Backup) { return $false }
+    foreach ($name in @('Services', 'Acl', 'Policies', 'Tasks')) {
+        if (-not $Backup.PSObject.Properties[$name]) { return $false }
+    }
+    if (-not $Backup.Services -or -not $Backup.Acl -or -not $Backup.Policies) { return $false }
+    if ($null -eq $Backup.Tasks) { return $false }
+    foreach ($n in $script:ServiceNames) {
+        if (-not $Backup.Services.PSObject.Properties[$n]) { return $false }
+        if (-not $Backup.Acl.PSObject.Properties[$n]) { return $false }
+        $svc = $Backup.Services.PSObject.Properties[$n].Value
+        if (-not $svc) { return $false }
+        if (-not $svc.PSObject.Properties['Start'] -or -not $svc.PSObject.Properties['Running']) { return $false }
+    }
+    if (-not $Backup.Policies.PSObject.Properties['Root'] -or -not $Backup.Policies.PSObject.Properties['Au']) { return $false }
+    if (-not $Backup.Policies.Root -or -not $Backup.Policies.Au) { return $false }
+    foreach ($n in $script:PolicyRootNames) {
+        if (-not $Backup.Policies.Root.PSObject.Properties[$n]) { return $false }
+    }
+    foreach ($n in $script:PolicyAuNames) {
+        if (-not $Backup.Policies.Au.PSObject.Properties[$n]) { return $false }
+    }
+    return $true
+}
+
 function Save-Backup {
     param($Snapshot)
     Initialize-AppData
-    $Snapshot | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $script:BackupFile -Encoding UTF8
+    $json = $Snapshot | ConvertTo-Json -Depth 8
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $temp = $script:BackupFile + '.tmp-' + [guid]::NewGuid().ToString('N')
+    try {
+        [IO.File]::WriteAllText($temp, $json, $utf8)
+        if (Test-Path -LiteralPath $script:BackupFile) {
+            [IO.File]::Replace($temp, $script:BackupFile, $null)
+        } else {
+            [IO.File]::Move($temp, $script:BackupFile)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 function Write-Get-Status {
@@ -1021,16 +1175,40 @@ function Invoke-Lock {
     Initialize-AppData
     $state = Get-OverallState
     if ($state -eq 'Locked') {
-        Write-AppLog 'Windows 更新已经处于锁定状态。'
+        $currentBackup = Read-Backup
+        if (-not $currentBackup -or -not (Test-BackupIntegrity -Backup $currentBackup)) {
+            Write-AppLog 'Windows 更新已经处于锁定状态，但 backup.json 缺失、损坏或不完整。请先使用“永久解锁”恢复系统默认，再重新锁定以建立可信备份。' 'WARN'
+        } else {
+            Write-AppLog 'Windows 更新已经处于锁定状态。'
+        }
         Remove-UpdateWatchdog
         Clear-UpdateModeMarker
         Write-Get-Status
         return
     }
     Write-AppLog '开始锁定 Windows 更新...'
+    $backupPathExists = Test-Path -LiteralPath $script:BackupFile
+    $backupValid = $false
+    if ($backupPathExists) {
+        $existingBackup = Read-Backup
+        $backupValid = Test-BackupIntegrity -Backup $existingBackup
+    }
+    $createNewBackup = $false
     if (Test-UpdateModeActive) {
         Write-AppLog '从更新模式重新锁定：保留进入更新模式前的备份。'
-    } else {
+        if (-not $backupValid) { Write-AppLog '现有备份缺失或不可用；不会用更新模式中的状态覆盖它，请稍后运行锁状态自检。' 'WARN' }
+    } elseif ($state -eq 'Unlocked') {
+        $createNewBackup = $true
+    } elseif ($state -eq 'Mixed') {
+        if ($backupValid) {
+            Write-AppLog '从部分锁定状态重新锁定：保留现有备份，避免覆盖最初保存的系统状态。'
+        } elseif ($backupPathExists) {
+            Write-AppLog '从部分锁定状态重新锁定：现有备份无法读取或不完整，已保留原文件以等待修复。' 'WARN'
+        } else {
+            Write-AppLog '当前是部分锁定状态且没有可用备份；不会把半锁定状态保存为基线。请先永久解锁再重新锁定，以建立新的备份。' 'WARN'
+        }
+    }
+    if ($createNewBackup) {
         $snapshot = [ordered]@{
             Version = 1
             CreatedAt = (Get-Date).ToString('o')

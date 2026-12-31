@@ -1,5 +1,25 @@
 # 测试记录
 
+## v0.8.0（2026-12-31）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T76 | 任务读取性能与语义 | 非管理员：Get-ScheduledTask 冷查询 1062.9 ms（当时可访问的 1 个任务）；COM 版 Get-TaskSnapshot 首次 54.9 ms、之后 5 次平均 3.1 ms；把任务目录改为一个有效+一个无效目录后触发回退，Get-ScheduledTask 回退耗时 1113.1 ms 并返回可访问任务，未静默返回半截结果。单任务直接赋值的 Count=1（不再返回 3 个键）。管理员（UAC 批准，见 T81）：COM 两个目录合计 13 个任务且全部 Disabled；Get-ScheduledTask 同会话对照 13 个、1424.4 ms；Get-TaskSnapshot 最终实测 Count=13、首次 44.6 ms。 |
+| T77 | 状态与备份完整性 | 当前非管理员现场总体状态 Locked；把快照函数替换为“一个 Ready 任务”后 Get-OverallState=Mixed；替换为“全部任务 Disabled”后=Locked；替换为空任务数组后=Locked；强制 NoAutoUpdate=0 后=Mixed。现网 backup.json 的 Test-BackupIntegrity=True、Tasks=13；合成空备份/空子对象后为 False。Get-LockSelfCheck：非管理员约 88.7 ms、唯一问题为未以管理员运行；管理员 UAC 下 Healthy=True、0 问题、111 ms。把备份替换成损坏 JSON 后自检返回问题并记录“读取备份失败”。 |
+| T78 | 原子写入与日志目录 | 临时 DataDir：Save-Backup / Read-Backup 往返成功，无 backup.json.tmp-* 残留；设置与日志从临时 DataDir 迁到新目录成功，旧日志移走、settings.json 的 LogDir 更新为新目录、无 settings.json.tmp-* 残留；目标路径是文件时被拒绝且给出明确错误。未实际模拟“保存设置后、移动日志前进程崩溃”的时间窗。 |
+| T79 | GUI 与模态守卫 | 临时副本（跳过提权检查）真实启动主窗口，截图见 docs/screenshot-gui.png；分别打开设置、数据与历史、更新选择（伪数据，含功能更新项）并截图；stderr 为空。更新选择窗口的“取消并上锁”在自定义按钮中曾因左右内边距被省略号截断，加宽并左移后重新截图确认完整显示。另对模态窗口/托盘动作做了静态代码审查和解析检查；没有用真实用户输入复现“模态期间右键托盘”的场景。 |
+| T80 | ICO 帧重建 | 现有 ICO 的所有帧均为 PNG；原文件在 .NET Icon.ToBitmap（32/48/64）得到花屏，Pillow 可正常解码；按相同图像尺寸重建为 BMP 帧后，.NET 64/128 尺寸渲染正常（256 请求返回 128 尺寸），并用于主界面头部与托盘图标。 |
+| T81 | UAC / 管理员验证 | 用户现场批准 UAC，使用只读验证脚本（额外读取临时 GUI 截图，不修改系统设置）：admin=True，用户 曦枫\29179；Get-TaskSnapshot 返回 13 项，enabled=0、disabled=13；Get-OverallState=Locked；Get-LockSelfCheck Healthy=True、IssueCount=0；备份完整且含 13 个任务；ScheduledTasks 模块在 Get-TaskSnapshot 之后才被 Get-ScheduledTask 加载。管理员状态下的主窗口/设置/数据与历史/更新选择截图已更新到 docs/。 |
+
+### 备注
+
+- 本轮也做了一轮独立只读代码审查，发现并修复：Get-OverallState 忽略任务/NoAutoUpdate/运行中服务、Mixed 重新锁定覆盖有效备份、Get-TaskSnapshot 数组嵌套、更新通知模态被托盘重复触发、后台软件更新结果文件写入失败的错误丢失等。
+- 管理员测试只做读取、自检和截图；没有运行 Invoke-Lock/Invoke-Unlock 去改变真实锁定状态，也没有重新运行真实 Windows 更新安装流程。相关修改（保留备份、备份修复指引、混合状态不保存半锁定基线）通过状态/备份函数模拟、自检和独立代码审查验证。
+- 新增软件更新后台化流程的 Get-AppUpdateInfo 网络路径已单独实测成功（927.5 ms，当前本地版本 0.8.0 高于远端最新标签 0.7.1，因此未出现“发现新版本”分支）；从点击检查到下载安装的完整 UI 流程未在本轮重新走通。
+- UI 截图使用临时副本和测试用更新数据；主窗口截图已使用管理员上下文，因此任务的 13 个禁用状态是实际读取结果。
+- 在本轮中多次遇到 Windows PowerShell 5.1 对无 BOM 的 UTF-8 脚本产生语法错误；产品脚本和临时测试脚本最终都保存为 UTF-8 with BOM，并用 ParseFile 复核为 0 错误。后续编辑 .ps1 后请继续保持 BOM。
+- 遗留限制（详见 README）：仓库 ACL 仍对 Authenticated Users 可写（本轮复核现场仍是如此，未擅自修改系统 ACL）；后台作业无超时/取消；设置/备份/任务请求等跨进程并发没有锁；日志移动的多步事务在突然崩溃时仍可能暂时分叉；WinForms 宿主未启用进程级 DPI 感知。
+
 ## v0.7.1 UAC 重启后验证（2026-12-31）
 
 | 编号 | 测试 | 结果 |

@@ -10,8 +10,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.7.1**（图形界面 + 命令行的 Windows 更新控制；快捷键、自身软件更新与更新说明、卸载程序、托盘、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、锁状态自检、每月更新提醒、设置与桌面启动器、数据与历史）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
+当前版本：**v0.8.0**（图形界面 + 命令行的 Windows 更新控制；现代卡片界面、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、锁状态自检、每月更新提醒、设置与桌面启动器、数据与历史）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
 
+> v0.8.0：界面重做为浅色卡片风格，配深色头部、状态卡、服务状态点与汇总信息、圆角按钮和悬停反馈，设置/数据页与更新选择/更新通知窗口同步换肤；日志支持 Ctrl+F 筛选，托盘图标按锁定状态着色。计划任务读取改用 Task Scheduler COM，耗时从约 0.8–1.0 秒降至数毫秒，锁状态自检和打开设置不再因为首次加载 ScheduledTasks 模块而卡住；软件更新检查与下载移到后台任务，空闲 UI 轮询降频。修复更新任务或 NoAutoUpdate 异常时仍显示“已锁定”、混合状态重新锁定时覆盖原备份、备份/设置写入非原子、日志目录变更顺序不一致、Ctrl+E 在忙碌时清掉自动重启、系统 ICO 大尺寸帧导致 .NET 读取花屏等问题。界面层级参考 Argus 的卡片/数据布局与 Pavise 的状态优先视觉，未复用其代码。
+>
 > v0.7.1：设置新增“数据与历史...”入口：可以查看/打开/更改/恢复默认操作日志保存位置，查看已保存日志的占用、最早记录及信息/警告/错误分类，并可清除日志；日志目录保存在 settings.json 的 LogDir 中，卸载时会清理自定义位置的操作日志。修复桌面启动器无图标的问题（图标复制到无空格的 ProgramData 路径后引用）。
 >
 > v0.7.0：新增设置窗口（“设置...”链接、更多...菜单或 F8）：登录 Windows 时启动到托盘、关闭主窗口时最小化到托盘、桌面启动器位置（不创建 / 当前用户桌面 / 公共桌面）和每月更新提醒的日期/时间；设置保存在 C:\ProgramData\WinUpdateLock\settings.json。桌面启动器使用程序图标直接启动图形界面（隐藏控制台）。设置分组、设置文件的临时文件替换和公共桌面启动器思路参考了开源项目 Argus（Ray-lea/Argus）。
@@ -39,14 +41,14 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **动态备份与恢复**：上锁前自动记录服务启动类型、更新任务状态、策略值和三个服务键的 DACL，解锁时按备份还原
 - **我要更新**：临时解锁 → 查询 Windows 更新 → 选择更新（功能更新默认隐藏，可在选择窗口勾选显示；可用“只选安全更新”预设）→ 下载、安装 → 自动重新上锁；可选择更新完成后自动重启
 - **更新模式**：更新期间只放开 Windows 更新服务；自动更新任务和策略保持关闭，只安装你明确勾选的更新
-- **GUI**：状态卡片、锁定、永久解锁、更新选择、最近操作日志、设置窗口；耗时操作在后台任务中执行，界面不会卡住
-- **托盘图标**：最小化到系统托盘，双击恢复窗口；右键托盘菜单显示当前状态，并可快速锁定/永久解锁、检查软件更新、卸载 WinUpdateLock、打开窗口或退出
+- **GUI**：现代卡片界面、状态卡与汇总指标、锁定/解锁/更新选择、最近操作日志与 Ctrl+F 筛选、设置窗口；锁定/解锁、Windows 更新查询/安装、软件更新检查和下载在后台任务中执行，界面保持可响应
+- **托盘图标**：最小化到系统托盘，双击恢复窗口；图标按锁定状态着色（绿=已锁定、橙=未锁定、红=混合）；右键托盘菜单显示当前状态，并可快速锁定/永久解锁、检查软件更新、卸载 WinUpdateLock、打开窗口或退出
 - **单实例**：再次启动只会唤醒已运行窗口，不会出现第二个托盘图标
-- **快捷键**：F1 帮助、F5 刷新、F6 锁状态自检、F7 开启/关闭每月更新提醒、F8 设置、Ctrl+E 我要更新、Ctrl+L 锁定、Ctrl+U 永久解锁、Ctrl+Shift+U 检查软件更新
+- **快捷键**：F1 帮助、F5 刷新、F6 锁状态自检、F7 开启/关闭每月更新提醒、F8 设置、Ctrl+F 筛选日志、Ctrl+E 我要更新、Ctrl+L 锁定、Ctrl+U 永久解锁、Ctrl+Shift+U 检查软件更新
 - **软件更新（自身）**：从 GitHub 标签检查并下载 WinUpdateLock 新版本，通知窗口显示目标版本的更新说明，自动备份旧文件，重启后生效；是否更新由用户决定，失败时通知并给出 GitHub 地址
 - **卸载程序**：一键永久恢复 Windows 更新，并删除计划任务、快捷方式、数据与程序文件
 - **更新超时保护**：选择更新或安装阶段若长时间未完成，会由 SYSTEM 计划任务自动重新上锁；如果选择窗口还开着，会自动关闭并提示，即使 GUI 被强制结束
-- **锁状态自检**：F6、更多...菜单或命令行 -Action selfcheck，检查总体状态、三个更新服务、13 个更新任务、策略、服务键 ACL、备份、更新模式和超时守护任务
+- **锁状态自检**：F6、更多...菜单或命令行 -Action selfcheck，检查总体状态、三个更新服务是否停止且禁用、服务键 ACL、更新任务、策略、备份完整性与可读性、管理员权限、更新模式和超时守护任务
 - **每月更新提醒（可选）**：F7 或“更多...”菜单开启/关闭；默认关闭。开启后由 Windows 计划任务“WinUpdateLock-Reminder”运行提醒窗口（默认每月 1 日 10:00，可在设置中改为 1-28 日的任意时间），窗口会显示当天的锁状态自检结果，并可打开 WinUpdateLock 主界面
 - **设置、桌面启动器与数据**：“设置...”链接 / F8 / 更多...菜单打开设置窗口；可切换登录时启动到托盘、关闭到托盘、桌面启动器位置（当前用户桌面 / 公共桌面 / 不创建）和提醒时间；其中的“数据与历史...”可管理操作日志保存位置、分类统计与清除
 - **可回滚**：全部通过 Windows 自带机制（服务、计划任务、策略、注册表权限）实现，没有内核驱动
@@ -65,7 +67,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
    - **刷新状态**：重新读取服务、任务、策略、备份和日志
    - **最小化/托盘**：点最小化后窗口隐藏到系统托盘；双击托盘图标恢复窗口；右键托盘菜单可查看状态、快捷锁定/解锁、打开窗口或退出。点关闭按钮(X)默认直接退出程序；开启“关闭主窗口时最小化到托盘”后会隐藏到托盘
    - **单实例**：重复启动会通知已运行的窗口显示并退出（程序需要管理员权限，重复启动时仍可能先出现 UAC）
-   - **设置...**（标题栏链接或 F8）：启动与后台、桌面启动器、每月更新提醒时间；窗口里还有“数据与历史...”入口
+   - **设置...**（顶部按钮或 F8）：启动与后台、桌面启动器、每月更新提醒时间；窗口里还有“数据与历史...”入口
    - **更多...**：检查软件更新、查看快捷键、设置、锁状态自检、每月更新提醒（开启/关闭）、卸载 WinUpdateLock
    - **快捷键**：F1 显示帮助，其他快捷键见下方“快捷键”章节
 3. 也可以双击 **UpdateLock.cmd** 使用命令行菜单（v0.1 风格）：
@@ -100,6 +102,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - F6：锁状态自检
 - F7：开启/关闭每月更新提醒（会弹出确认框）
 - F8：打开设置
+- Ctrl+F：聚焦“最近操作”的日志筛选框
 - Ctrl+E：我要更新…
 - Ctrl+L：锁定更新
 - Ctrl+U：永久解锁
@@ -160,9 +163,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
   - 三个服务键 ACL 是否仍锁定（阻止 SYSTEM 改回启动类型）
   - Windows 更新任务是否全部禁用
   - DisableWindowsUpdateAccess、SetDisableUXWUAccess、NoAutoUpdate 策略是否启用
-  - backup.json 是否存在
+  - 当前进程是否以管理员身份运行；backup.json 是否存在、可读取且包含服务/ACL/策略内容
   - 当前是否处于更新模式、是否有超时守护任务残留
 - 自检只读，不会自动重新上锁；发现问题时请根据主窗口状态决定是否点击“锁定更新”
+- 如果 backup.json 缺失、损坏或不完整，请先点击“永久解锁”（无有效备份时按 Windows 默认值恢复），再重新“锁定更新”建立可信备份；直接重新锁定不会用半锁定状态覆盖现有备份
 - 如果用户主动选择了“永久解锁”，自检会如实报告“未锁定”；这属于当前状态提示，不是错误
 
 ### 每月更新提醒
@@ -183,7 +187,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 
 ![数据与历史窗口](docs/screenshot-data-history.png)
 
-- 打开方式：标题栏“设置...”链接、F8，或“更多...” → “设置...”；保存后立即生效
+- 打开方式：窗口顶部的“设置...”按钮、F8，或“更多...” → “设置...”；保存后立即生效
 - 设置文件：C:\ProgramData\WinUpdateLock\settings.json；字段包括 CloseToTray、ReminderDay、ReminderTime、LogDir；写入时先写临时文件再替换，读取失败时备份为 settings.json.bad 并使用默认值
 - 启动与后台：
   - “登录 Windows 时启动到托盘”：创建计划任务 WinUpdateLock-Startup，在登录时以隐藏窗口启动图形界面；需要当前用户登录；取消勾选并保存会删除该任务
@@ -203,7 +207,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
   - **已保存的历史**：显示日志占用空间、最早记录时间，以及信息/警告/错误三类日志的占用和比例条
   - **清除**：确认后只删除当前日志文件，不会动 `backup.json`、`settings.json`、Windows 更新锁定状态或 `app-backups`
   - 这两组控件参考了 Argus 的设置页“数据与历史”信息结构；没有复制其代码
-- 参考：Argus（https://github.com/Ray-lea/Argus）。设置分组、设置文件的原子替换和公共桌面快捷方式思路来自对它的观察；没有复制其代码。
+- 参考：Argus（https://github.com/Ray-lea/Argus）的卡片布局、设置/数据层次，以及 Pavise（https://github.com/dulaiduwang003/Pavise-Game）的状态优先界面；v0.8.0 只借鉴界面与交互思路，没有复制其代码。
 
 ## “上锁”做了什么
 
@@ -234,8 +238,9 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
   - 检查失败或自动更新失败时弹出通知窗口，显示错误信息和手动下载地址，并发出带下载地址的托盘气泡通知；可打开/复制地址，由用户决定是否手动更新
   - 更新说明读取失败时会在通知窗口中提示，但仍可打开地址手动更新
   - 手动下载地址：https://github.com/xiyan1314/win-update-lock
+  - 检查和下载在后台任务中执行；检查期间可以看到进度且窗口保持可操作，确认后才开始下载/安装
 - **命令行**：-Action checkupdate 只检查；-Action updateapp 下载并安装；发现新版本时会打印更新说明，失败时会打印手动下载地址
-- 更新来源是仓库的版本标签（tags，例如 v0.7.1），下载该标签的源码压缩包
+- 更新来源是仓库的版本标签（tags，例如 v0.8.0），下载该标签的源码压缩包
 - 安装前会校验版本号和 PowerShell 语法，并把当前程序文件备份到 C:\ProgramData\WinUpdateLock\app-backups\<时间>-<旧版本>
 - 更新完成后需要关闭并重新打开程序；Windows 更新的锁定状态不受影响
 - Windows 更新会话进行中不能安装软件更新
@@ -252,7 +257,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 
 ## 备份与日志
 
-- 备份：C:\ProgramData\WinUpdateLock\backup.json
+- 备份：C:\ProgramData\WinUpdateLock\backup.json（仅当前状态为未锁定时重新锁定会建立新基线；更新模式和混合状态保留现有备份）
 - 设置：C:\ProgramData\WinUpdateLock\settings.json（读取失败时原文件备份为 settings.json.bad）
 - 日志：默认为 C:\ProgramData\WinUpdateLock\update-lock.log；可在“设置 → 数据与历史”中更改保存位置（日志目录记录在 settings.json 的 LogDir 中）
 - 旧程序文件备份（软件更新时）：C:\ProgramData\WinUpdateLock\app-backups\
@@ -297,7 +302,11 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - “数据与历史”中的打开、更改、恢复默认和清除会立即生效，不受设置窗口“保存/取消”控制；更改位置会移动现有日志；清除只删除当前日志文件。保存位置可以是任意可写目录，卸载只清理该目录里的 `update-lock.log`。
 - 程序需要管理员权限：UAC 开启时，启动或执行需要提权的操作会出现 UAC 弹窗（本次重启后已由用户确认公共快捷方式的 UAC 弹窗路径覆盖）；UAC 关闭时会直接以管理员权限运行。与 UAC 直接相关的后台组件只有 Windows 自带的 Appinfo 手动服务，实测空闲 15 秒 CPU 增量为 0、工作集约 3.2 MB、空闲时没有常驻 consent.exe，开销可忽略。
 - 锁状态自检只反映当前实际状态；如果你主动选择了“永久解锁”，自检会显示未锁定及相关差异，这是预期行为。自检不会自动修复锁定。
-- 不同 Windows 版本的更新服务/任务名称可能变化；v0.7.1 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
+- 不同 Windows 版本的更新服务/任务名称可能变化；v0.8.0 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
+- 后台作业（锁定、解锁、Windows 更新查询/安装、软件更新检查/下载）没有界面取消按钮或超时终止机制；极端情况下系统更新 COM 调用长时间不返回时，窗口可能保持忙碌状态。Windows 更新守护任务仍会在超时后重新上锁。
+- 设置文件、备份、系统任务请求/结果、软件更新结果以及固定名称的计划任务都是全机共享的；同一会话内 GUI 是单实例，但多个 Windows 用户会话、CLI 与计划任务并发操作时可能互相覆盖。建议不要在更新/锁定进行中同时启动第二个操作端。
+- 当前 GUI 由 Windows PowerShell 5.1 与 WinForms 托管，未启用进程级 DPI 感知；在 125%/150% 缩放下由系统进行位图缩放，字体可能略软。启用 DPI 感知需要同时重做各窗口的缩放布局，本轮未改动，归入后续适配。
+- 如果标准用户安装/开启功能时在 UAC 中输入了另一个管理员凭据，登录启动、每月提醒和“当前用户桌面”启动器会绑定到提权后的账户，而不是原先的标准用户。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
 ## 路线图
@@ -319,6 +328,10 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - [x] 计划提醒与锁状态自检
 - [x] 设置窗口（启动与后台、桌面启动器、提醒时间，参考 Argus）
 - [x] 数据与历史（日志保存位置、占用与分类统计、清除）
+- [x] 现代卡片界面、状态汇总、日志 Ctrl+F 筛选与托盘状态着色
+- [x] Task Scheduler COM 读取、后台软件更新检查/下载
+- [ ] 原生高 DPI 适配
+- [ ] 后台作业取消/超时与多会话并发隔离
 - [ ] 代码签名发布、多语言（English）
 
 ## License
@@ -328,3 +341,5 @@ MIT。见 LICENSE。
 ---
 
 **English summary**: WinUpdateLock hard-locks Windows Update by default (services, scheduled tasks, policies and registry ACLs), survives reboots, and lets you explicitly unlock, pick updates, install them, and automatically re-lock. v0.6 adds keyboard shortcuts, self-update from GitHub tags, and an uninstaller that restores Windows Update and removes tasks, shortcuts, data, and program files. v0.6.1 makes self-updates user-directed and, when checking or installing an update fails, shows a notification with the GitHub address so the user can decide whether to update manually. v0.6.2 shows the target version's release notes (read from CHANGELOG.md at the release tag) in the update notification and prints them in the CLI. v0.6.3 adds a checkbox in the GUI update-selection dialog to reveal Windows feature updates (they remain hidden by default). v0.6.4 automatically closes the update-selection window when the timeout watchdog relocks Windows Update, then shows a timeout notice. v0.6.5 adds a security-only selection preset in the GUI, with [安全] markers based on update categories and MSRC severity; it only checks items and never installs without the user confirming. v0.6.6 adds an optional post-update automatic restart with a 60-second countdown (cancellable with shutdown /a); it is scheduled only after fully successful installs, a required reboot, and confirmed re-locking. v0.6.7 adds a lock self-check (F6, More menu, or -Action selfcheck) and an optional monthly update reminder (F7 or More menu) implemented as the WinUpdateLock-Reminder Windows scheduled task; the reminder shows the live self-check result and can open the main GUI, but never auto-installs updates or changes the lock. v0.7.0 adds a settings window (Settings link, More menu, F8) with start-at-logon-to-tray, close-to-tray, desktop launcher location (current user/public/none), and configurable monthly reminder day/time. v0.7.1 adds a Data & History dialog (open/change/restore-default log save location, info/warn/error size breakdown, earliest record, and clear-log action), stores the log directory in settings.json (LogDir), merges moved logs, and removes a custom-location update-lock.log on uninstall. It also fixes the missing desktop launcher icon by copying the icon to a space-free ProgramData path. Settings are stored in C:\ProgramData\WinUpdateLock\settings.json using temp-file replacement, and the desktop launcher points directly at the GUI with the program icon. The settings grouping, atomic settings save, and public desktop shortcut approach were inspired by the open-source Argus project. Earlier releases added a responsive WinForms GUI, background operations, tray quick lock/unlock, single-instance behavior, an update mode that keeps automatic updates off during selected installs, and a timeout watchdog that survives GUI termination. Requires Windows PowerShell 5.1+ and administrator rights. Use at your own risk; updates are security-critical.
+
+v0.8.0 redesigns the UI with rounded cards, a dark header, state summary chips, styled dialogs and log filtering (Ctrl+F); tray icons are color-coded by lock state. Task reads now use the Task Scheduler COM API (roughly 0.8–1.0 s down to a few milliseconds), avoiding the ScheduledTasks module load on self-check and settings, and software-update checks/downloads run in background jobs. It also fixes false 'locked' states when update tasks or NoAutoUpdate are not actually locked, preserves the original backup when relocking from a mixed state, makes backup/settings writes atomic and log-dir changes rollback-safe, and rebuilds the ICO frames so large/tray icons display correctly.
