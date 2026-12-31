@@ -1,5 +1,31 @@
 # 测试记录
 
+## v0.9.0（2027-01-01）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T82 | 非管理员自动查找、新鲜目标与缓存保护 | 临时 DataDir：非管理员一次 Get-UpdateDiscovery 为 357.9 ms，Complete=False、Saved=False；任务共 3（内置 1、额外 2：WaaSMedic DeferredWork / MaintenanceWork），服务 3（额外 0），策略 3（额外 0），未创建 discovery.json。构造合成 discovery：不含旧缓存时状态为 Locked、服务目标只有内置 3 个；传入含额外 BITS 服务的对象后 Get-UpdateServiceTargets 返回内置 3+BITS，状态变为 Mixed；传入含实际额外任务 DeferredWork 的对象后 Get-TaskSnapshot 直接赋值返回 2 项且含 DeferredWork；Get-LockSelfCheck 使用该对象返回 6 个问题（其中 BITS 相关 3 个）。保存合成 discovery 后执行非管理员真实发现（315.4 ms，Complete=False、Saved=False），缓存文件 SHA256 前后相同、内容仍含 BITS。随后把这份不完整的真实 discovery 传给目标函数：Get-UpdateServiceTargets/Get-TaskSnapshot 与旧完整缓存取并集，仍包含 BITS 和 DeferredWork，状态为 Mixed。 |
+| T83 | 设置/备份原子保存与防护 | Windows PowerShell 5.1 临时 DataDir：version=0.9.0；默认 Theme=system；保存 Theme=dark 后回读 dark；不带 Theme 的第二次保存仍保留 dark；非法主题被拒绝。连续保存设置两次、备份两次后目录内只有 settings.json / backup.json / 无 .tmp-* 或 .bak-* 残留（另一轮的目录列表复核同样只有主文件）；Read-Backup 成功。ConvertTo-UpdateReminderTime 把 9:05 归一化为 09:05，25:00 被拒绝。非管理员 Get-UpdateDiagnostics：IsAdmin=False、Repairable=False、RepairMode=None、原因为需要管理员；非管理员 Invoke-UpdateRepair 返回 Success=False（修复未完成：需要管理员权限）。 |
+| T84 | 诊断/修复分支与门禁 | 在临时 DataDir 中替换系统写入函数进行模拟。五个分支：Locked+有效备份→Reapply（Action 1、调用 Lock，Success=True）；Locked+无效备份→Rebuild（Action 2、调用 Unlock 后 Lock）；Mixed+有效备份→Reapply；Mixed+无效备份→Rebuild；Unlocked→Relock（调用 Lock，StateAfter=Locked）。自动查找门禁：模拟 Get-UpdateDiscovery 返回 Complete=False 时 Invoke-UpdateRepair 失败、无 Lock/Unlock 调用；返回 Complete=True 但 Saved=False 时同样失败。错误信息分别为“自动查找不完整…”和“自动查找结果未能保存…”。 |
+| T85 | 不完整查找保护模拟（Invoke-Lock / Enter-UpdateMode） | 函数替换后验证不写入真实系统：Invoke-Lock 在 Unlocked+不完整发现+有效备份时 Save-Backup 调用 0 次、Merge 1 次且带发现对象；Unlocked+完整发现+有效备份时 Save-Backup 1 次、Merge 0 次；Unlocked+不完整发现+无有效备份时 Save-Backup 1 次。Enter-UpdateMode：Unlocked+不完整+有效备份→Save 0/Merge 1；Unlocked+完整+有效备份→Save 1/Merge 0；Unlocked+不完整+无效备份→Save 1/Merge 0；Locked/Mixed+不完整+有效备份→Save 0/Merge 1。说明有效备份不会被不完整扫描覆盖，也不完整扫描仍会补充并集目标。 |
+| T86 | 主题与设置界面 | 真实启动临时 GUI 副本，使用临时 DataDir：浅色/深色主窗口、设置、诊断、数据与历史、更新选择窗口均正常显示；实测深色下 FlatButton 禁用边框/文本、TextBox、滚动条、CheckedListBox 文字（以屏幕抓取复核）可读；主题 live switch 浅→深、深→浅截图检查。设置页保存测试：定时器在设置窗口里勾选深色，并把提醒日/时/分设为 17/23/45，点击真实“保存”按钮；输出“设置已保存。”，settings.json 读回 Theme=dark、ReminderDay=17、ReminderTime=23:45，主窗口立即切换深色；反向保存浅色同样成功。测试为避免真实系统变更，替换了桌面启动器、登录启动和提醒任务函数；Core 保存另由 T83 覆盖。系统“跟随系统”未切真实 Windows 主题验证。 |
+| T87 | 管理员 UAC：自动查找、临时备份与空操作修复 | 用户现场批准 UAC（管理员、临时 DataDir、真实 backup.json 仅复制）。version=0.9.0；源备份可读且完整性 True；Get-UpdateDiscovery 397.3 ms、Complete=True、Saved=True、扫描 292 个任务、folderErrors=0、xmlErrors=0；任务 16（内置 13、额外 3：WaaSMedic DeferredWork / MaintenanceWork / PerformRemediation，全部 Disabled），服务 3（额外 0），策略 3（额外 0）；缓存写入临时目录；状态 Locked；自检 Healthy。Merge-UpdateTargetsIntoBackup 把临时备份从 13 个任务补到 16 个且有效性 True；Get-LockSelfCheck 健康。没有 WinUpdateLock 自动重锁任务时执行 Invoke-Lock 的已锁定快捷路径：临时备份任务数 13→16、有效性 True、后续自检 Healthy；此调用只操作临时目录/临时备份（Remove-UpdateWatchdog 无任务可删）。Get-UpdateDiagnostics：IsAdmin=True、State=Locked、Repairable=False、RepairMode=None、Blocked="未发现需要修复的问题。"，Discovery Complete/Saved 均为 True。Invoke-UpdateRepair 无操作返回 Success=True、Mode=None、Actions=0、Remaining=0。真实 backup.json 的 SHA256 前后不变，真实 discovery.json 仍不存在。 |
+| T88 | 管理员 UI 截图套件 | 同一管理员上下文运行截图工具：主窗口浅色/深色和设置浅色/深色使用真实 ProgramData 数据（只读打开；真实 settings.json、backup.json 哈希不变）；诊断浅色/深色使用带真实备份副本的临时 DataDir，管理员上下文下 Complete/Saved=True、Healthy、额外任务 3。六个用例均 exitCode=0；浅色诊断截图已等到完整扫描后捕获。最终截图文件：docs/screenshot-gui.png、screenshot-gui-dark.png、screenshot-settings.png、screenshot-settings-dark.png、screenshot-diagnostics.png；未写入真实 discovery.json。 |
+| T89 | 仓库 ACL 收紧（环境/部署） | 上一轮已完成并复核的本机加固：仓库根及全部 448 个子项（共 449 项）移除 Authenticated Users 与 SID S-1-4-18671237-286097794 的写 ACE，启用保护继承，仅 Administrators / SYSTEM 完全控制、Users 读取执行；验证 449 项、0 违规。owner 为 BUILTIN\Administrators；本轮开始时再次确认 git HEAD=e9be65c、工作树干净、根 ACL 无标准用户写权限。本轮的代码修改在可写克隆 E:\deep seek\win-update-lock-next 中进行，最终通过 UAC 应用并提交。 |
+
+### 备注
+
+- 这轮独立只读审查先报告了 3 个高危问题，修复后复审又报告 1 个残留问题：不完整查找替换缓存目标；修复方式为：自动查找对象显式传入状态/自检/锁定/修复调用链并用 Test-UpdateDiscoveryComplete / Get-EffectiveUpdateDiscovery 与旧完整缓存取并集；自动修复要求 Complete+Saved；Enter-UpdateMode 进入前合并有效备份；Invoke-Lock 已锁定快捷路径合并；不完整扫描在 Unlocked+有效备份时保留备份。T82、T84、T85、T87 分别覆盖这些分支；没有再次请求复审。
+- 没有实际执行“永久解锁”、改变本机真实锁定状态或运行会修改真实系统的自动修复；管理员测试只做了只读发现/诊断、临时备份扩展、Invoke-Lock 已锁定快捷路径（临时 DataDir、无真实重锁任务）和诊断修复空操作。真实系统没有 Windows 更新安装流程重跑。
+- 管理员自动查找在本机完整（Complete=True）；不完整查找情况通过非管理员真实扫描、合成缓存和函数替换验证，没有人为破坏真实任务目录/XML/注册表来要求管理员发现失败。
+- 设置保存主题测试使用注入定时器点击真实控件和真实 Save-AppSettings，但把桌面启动器/登录启动/提醒任务替换成无操作函数，避免修改真实计划任务/快捷方式；因此它不验证这三项的真实保存副作用。测试读回的时间控件值为 17 日、23:45。
+- GUI 主题“跟随系统”的注册表读取和默认 system 已验证；未实际切换 Windows 的系统主题来做动态跟随。深色/浅色截图是在临时测试副本中注入 Theme 到内存（settings.json 亦为临时文件）生成，主窗口/设置使用真实 ProgramData 只读生成，未保存主题到真实 settings。
+- 诊断浅色截图的首次管理员抓取发生在扫描完成前；把等待延长到 2.2 秒后重新生成，最终 docs 中为完整内容（管理员、Healthy、额外任务 3）。更新选择/数据历史的旧版截图未改动；主题截图使用最终代码。
+- Get-TaskSnapshot 故意返回包成单个数组对象的数组（为保持 PowerShell 调用方兼容），所以测试里对其再套 @() 会得到 Count=1；生产代码调用均直接赋值。本轮测试脚本中个别只读计数（如管理员辅助的 taskSnapshotCount=1）是这种包装的假象，实际任务数由 Get-TaskSnapshot 目标集合、合并结果和备份任务计数交叉确认（16）。 
+- 所有产品 .ps1 和临时测试脚本最终以 UTF-8 with BOM 保存，Windows PowerShell 5.1 Parser 复核 0 错误；编辑后再次出现无 BOM 导致解析错的临时测试脚本已重新保存。
+- 仓库 ACL 加固在上一轮完成；本轮无法从非管理员会话写 E:\deep seek\win-update-lock，因此最终提交需用 UAC。产品仓库的两个脚本和文档没有被本非管理员会话直接改写。
+- 本轮没有改 Uninstall.ps1、UpdateLock.ps1、启动/提醒脚本；新增的 discovery.json 位于数据目录，卸载时随 DataDir 递归清理。
+
 ## v0.8.0（2026-12-31）
 
 | 编号 | 测试 | 结果 |

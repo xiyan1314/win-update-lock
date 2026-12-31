@@ -10,7 +10,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.8.0'
+$script:Version = '0.9.0'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogDir = $script:DataDir
@@ -47,6 +47,13 @@ $script:PauseNames = @('PauseUpdatesStartTime', 'PauseUpdatesExpiryTime', 'Pause
 $script:TaskPaths = @('\Microsoft\Windows\UpdateOrchestrator\*', '\Microsoft\Windows\WindowsUpdate\*')
 $script:TaskFolders = @('\Microsoft\Windows\UpdateOrchestrator', '\Microsoft\Windows\WindowsUpdate')
 $script:DefaultServiceStarts = @{ wuauserv = 3; UsoSvc = 2; WaaSMedicSvc = 3 }
+$script:DiscoveryFile = Join-Path $script:DataDir 'discovery.json'
+$script:DiscoveryCache = $null
+$script:DiscoveryCacheStamp = $null
+$script:DiscoveryCacheLoaded = $false
+$script:UpdateTaskDiscoveryPattern = '(?i)(usoclient|wuauclt|waasmedic|updateorchestrator|windowsupdate|mousocoreworker)'
+$script:AllowedThemeNames = @('system', 'light', 'dark')
+$script:UpdateServiceDllDiscoveryPattern = '(?i)^(wuaueng|wuauserv|usosvc|waasmedicsvc|waasmedicimpl)\.dll$'
 
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -94,6 +101,12 @@ function Get-ServiceStartNumber {
     } catch {
         return $null
     }
+}
+
+function Get-ServiceDefaultStartNumber {
+    param([string]$Name)
+    if ($Name -and $script:DefaultServiceStarts.ContainsKey($Name)) { return [int]$script:DefaultServiceStarts[$Name] }
+    return 3
 }
 
 function Set-ServiceStartNumber {
@@ -246,7 +259,205 @@ function ConvertTo-TaskStateName {
     return [string]$State
 }
 
-function Get-TaskSnapshot {
+function Get-UpdateDiscoveryFileStamp {
+    param([string]$Path)
+    try {
+        $item = Get-Item -LiteralPath $Path -ErrorAction Stop
+        return ([string]$item.LastWriteTimeUtc.Ticks + ':' + [string]$item.Length)
+    } catch { return $null }
+}
+
+function Read-UpdateDiscoveryCache {
+    $path = $script:DiscoveryFile
+    $stamp = Get-UpdateDiscoveryFileStamp -Path $path
+    if (-not $stamp) {
+        $script:DiscoveryCache = $null
+        $script:DiscoveryCacheStamp = $null
+        $script:DiscoveryCacheLoaded = $true
+        return $null
+    }
+    if ($script:DiscoveryCacheLoaded -and $script:DiscoveryCacheStamp -eq $stamp) {
+        return $script:DiscoveryCache
+    }
+    $cache = $null
+    try {
+        $raw = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($raw -and $raw.PSObject.Properties['Services'] -and $raw.PSObject.Properties['Tasks']) { $cache = $raw }
+    } catch { }
+    $script:DiscoveryCache = $cache
+    $script:DiscoveryCacheStamp = $stamp
+    $script:DiscoveryCacheLoaded = $true
+    return $cache
+}
+
+function Save-UpdateDiscoveryCache {
+    param($Discovery)
+    if (-not $Discovery) { return $false }
+    Initialize-AppData
+    try {
+        $json = $Discovery | ConvertTo-Json -Depth 8
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        $temp = $script:DiscoveryFile + '.tmp-' + [guid]::NewGuid().ToString('N')
+        $backupTemp = $script:DiscoveryFile + '.bak-' + [guid]::NewGuid().ToString('N')
+        try {
+            [IO.File]::WriteAllText($temp, $json, $utf8)
+            if (Test-Path -LiteralPath $script:DiscoveryFile) {
+                [IO.File]::Replace($temp, $script:DiscoveryFile, $backupTemp)
+            } else {
+                [IO.File]::Move($temp, $script:DiscoveryFile)
+            }
+        } finally {
+            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+            if (Test-Path -LiteralPath $backupTemp) { Remove-Item -LiteralPath $backupTemp -Force -ErrorAction SilentlyContinue }
+        }
+        $script:DiscoveryCache = $Discovery
+        $script:DiscoveryCacheStamp = Get-UpdateDiscoveryFileStamp -Path $script:DiscoveryFile
+        $script:DiscoveryCacheLoaded = $true
+        return $true
+    } catch {
+        Write-AppLog ('保存更新组件查找结果失败: ' + $_.Exception.Message) 'WARN'
+        return $false
+    }
+}
+
+function Write-UpdateDiscoveryNotice {
+    param($Discovery, [string]$Prefix = '')
+    if (-not $Discovery) { Write-AppLog ($Prefix + '自动查找失败，将使用上一次保存的查找目标。') 'WARN'; return }
+    if (-not $Discovery.Complete) { Write-AppLog ($Prefix + '自动查找不完整；本次操作会保留上一次完整查找到的目标并使用当前扫描结果，可能遗漏额外更新组件。') 'WARN' }
+    elseif (-not $Discovery.Saved) { Write-AppLog ($Prefix + '自动查找结果未能保存；本次操作使用当前扫描结果，后续进程可能需要重新查找。') 'WARN' }
+}
+
+function Test-UpdateDiscoveryComplete {
+    param($Discovery)
+    if (-not $Discovery) { return $false }
+    if ($Discovery.PSObject.Properties['Complete'] -and [bool]$Discovery.Complete) { return $true }
+    return $false
+}
+
+function Get-EffectiveUpdateDiscovery {
+    param($Discovery = $null)
+    if ($null -eq $Discovery) { return (Read-UpdateDiscoveryCache) }
+    if (Test-UpdateDiscoveryComplete -Discovery $Discovery) { return $Discovery }
+    $cached = Read-UpdateDiscoveryCache
+    if (-not $cached) { return $Discovery }
+    $sources = @($Discovery, $cached)
+    $services = New-Object System.Collections.Generic.List[object]
+    $serviceSeen = @{}
+    foreach ($source in $sources) {
+        if (-not $source -or -not $source.PSObject.Properties['Services'] -or -not $source.Services) { continue }
+        foreach ($svc in @($source.Services)) {
+            if (-not $svc -or -not $svc.PSObject.Properties['Name']) { continue }
+            $name = [string]$svc.Name
+            if (-not $name) { continue }
+            $key = $name.ToLowerInvariant()
+            if ($serviceSeen.ContainsKey($key)) { continue }
+            $serviceSeen[$key] = $true
+            $services.Add($svc)
+        }
+    }
+    $tasks = New-Object System.Collections.Generic.List[object]
+    $taskSeen = @{}
+    foreach ($source in $sources) {
+        if (-not $source -or -not $source.PSObject.Properties['Tasks'] -or -not $source.Tasks) { continue }
+        foreach ($task in @($source.Tasks)) {
+            if (-not $task -or -not $task.PSObject.Properties['TaskPath'] -or -not $task.PSObject.Properties['TaskName']) { continue }
+            $path = [string]$task.TaskPath
+            $name = [string]$task.TaskName
+            if (-not $name) { continue }
+            if ($path -and -not $path.EndsWith('\')) { $path += '\' }
+            $key = ($path + $name).ToLowerInvariant()
+            if ($taskSeen.ContainsKey($key)) { continue }
+            $taskSeen[$key] = $true
+            $tasks.Add($task)
+        }
+    }
+    return [pscustomobject]@{
+        Services = $services.ToArray()
+        Tasks = $tasks.ToArray()
+        Policies = @()
+        Complete = $false
+        EffectiveUnion = $true
+    }
+}
+
+function Get-UpdateServiceTargets {
+    param($Discovery = $null)
+    $result = New-Object System.Collections.Generic.List[string]
+    $seen = @{}
+    foreach ($n in $script:ServiceNames) {
+        if (-not $n) { continue }
+        $key = ([string]$n).ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        $result.Add([string]$n)
+    }
+    $cache = Get-EffectiveUpdateDiscovery -Discovery $Discovery
+    if ($cache -and $cache.PSObject.Properties['Services'] -and $cache.Services) {
+        foreach ($svc in @($cache.Services)) {
+            if (-not $svc -or -not $svc.PSObject.Properties['Name']) { continue }
+            $n = [string]$svc.Name
+            if (-not $n) { continue }
+            $isBaseline = $false
+            if ($svc.PSObject.Properties['IsBaseline']) { $isBaseline = [bool]$svc.IsBaseline }
+            if ($isBaseline) { continue }
+            $key = $n.ToLowerInvariant()
+            if ($seen.ContainsKey($key)) { continue }
+            if (-not (Get-Service -Name $n -ErrorAction SilentlyContinue)) { continue }
+            $seen[$key] = $true
+            $result.Add($n)
+        }
+    }
+    return $result.ToArray()
+}
+
+function Get-ExtraUpdateTaskTargets {
+    param($Discovery = $null)
+    $result = New-Object System.Collections.Generic.List[object]
+    $cache = Get-EffectiveUpdateDiscovery -Discovery $Discovery
+    if (-not $cache -or -not $cache.PSObject.Properties['Tasks'] -or -not $cache.Tasks) { return $result.ToArray() }
+    $seen = @{}
+    foreach ($t in @($cache.Tasks)) {
+        if (-not $t) { continue }
+        $isBaseline = $false
+        if ($t.PSObject.Properties['IsBaseline']) { $isBaseline = [bool]$t.IsBaseline }
+        if ($isBaseline) { continue }
+        if (-not $t.PSObject.Properties['TaskPath'] -or -not $t.PSObject.Properties['TaskName']) { continue }
+        $name = [string]$t.TaskName
+        $path = [string]$t.TaskPath
+        if (-not $name -or -not $path) { continue }
+        if (-not $path.EndsWith('\')) { $path += '\' }
+        $key = ($path + $name).ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        $result.Add([pscustomobject]@{ TaskPath = $path; TaskName = $name })
+    }
+    return $result.ToArray()
+}
+
+function Get-UpdateRestoreServiceNames {
+    param($Backup, $Discovery = $null)
+    $result = New-Object System.Collections.Generic.List[string]
+    $seen = @{}
+    foreach ($n in @(Get-UpdateServiceTargets -Discovery $Discovery)) {
+        if (-not $n) { continue }
+        $key = ([string]$n).ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        $result.Add([string]$n)
+    }
+    if ($Backup -and $Backup.PSObject.Properties['Services'] -and $Backup.Services) {
+        foreach ($prop in $Backup.Services.PSObject.Properties) {
+            if (-not $prop.Name) { continue }
+            $key = ([string]$prop.Name).ToLowerInvariant()
+            if ($seen.ContainsKey($key)) { continue }
+            $seen[$key] = $true
+            $result.Add([string]$prop.Name)
+        }
+    }
+    return $result.ToArray()
+}
+
+function Get-BaselineTaskSnapshot {
     # The ScheduledTasks module/cmdlets are expensive to load and query (~1s).
     # Reading the Task Scheduler 2.0 COM API is much faster and avoids loading the module.
     $out = @()
@@ -282,6 +493,58 @@ function Get-TaskSnapshot {
     return ,$out
 }
 
+function Get-TaskSnapshot {
+    param($Discovery = $null)
+    $baseline = Get-BaselineTaskSnapshot
+    $extras = @(Get-ExtraUpdateTaskTargets -Discovery $Discovery)
+    if ($extras.Count -eq 0) {
+        if ($null -eq $baseline) { return ,@() }
+        return ,@($baseline | Sort-Object { $_.TaskPath }, { $_.TaskName })
+    }
+    $out = New-Object System.Collections.Generic.List[object]
+    $seen = @{}
+    if ($baseline) {
+        foreach ($t in $baseline) {
+            if (-not $t) { continue }
+            $path = [string]$t.TaskPath
+            if ($path -and -not $path.EndsWith('\')) { $path += '\' }
+            $name = [string]$t.TaskName
+            $key = ($path + $name).ToLowerInvariant()
+            if ($seen.ContainsKey($key)) { continue }
+            $seen[$key] = $true
+            $out.Add([ordered]@{ TaskPath = $path; TaskName = $name; State = [string]$t.State })
+        }
+    }
+    $scheduler = $null
+    try {
+        $scheduler = New-Object -ComObject Schedule.Service
+        $scheduler.Connect()
+    } catch { $scheduler = $null }
+    foreach ($ex in $extras) {
+        $path = [string]$ex.TaskPath
+        if ($path -and -not $path.EndsWith('\')) { $path += '\' }
+        $name = [string]$ex.TaskName
+        if (-not $name) { continue }
+        $key = ($path + $name).ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        try {
+            if ($scheduler) {
+                $folderPath = $path.TrimEnd('\')
+                if (-not $folderPath) { $folderPath = '\' }
+                $folder = $scheduler.GetFolder($folderPath)
+                $task = $folder.GetTask($name)
+                $state = ConvertTo-TaskStateName -State $task.State
+            } else {
+                $task = Get-ScheduledTask -TaskPath $path -TaskName $name -ErrorAction Stop
+                $state = [string]$task.State
+            }
+            $seen[$key] = $true
+            $out.Add([ordered]@{ TaskPath = $path; TaskName = $name; State = $state })
+        } catch { }
+    }
+    return ,@($out | Sort-Object { $_.TaskPath }, { $_.TaskName })
+}
+
 function Test-ScheduledTaskExists {
     param(
         [string]$TaskName,
@@ -300,6 +563,278 @@ function Test-ScheduledTaskExists {
     } catch {
         return $false
     }
+}
+
+function Get-UpdateServiceDllPath {
+    param([string]$Name)
+    try {
+        $item = Get-ItemProperty -Path ('HKLM:\SYSTEM\CurrentControlSet\Services\' + $Name + '\Parameters') -Name 'ServiceDll' -ErrorAction Stop
+        return [string]$item.ServiceDll
+    } catch { return $null }
+}
+
+function ConvertTo-UpdateRegistryIdentity {
+    param([string]$Path)
+    if (-not $Path) { return '' }
+    if ($Path -match 'Registry::(.+)$') { return $Matches[1].ToLowerInvariant() }
+    if ($Path -match '^HKLM:\\(.+)$') { return ('HKEY_LOCAL_MACHINE\' + $Matches[1]).ToLowerInvariant() }
+    return $Path.ToLowerInvariant()
+}
+
+function New-UpdateDiscoveryServiceRow {
+    param(
+        [string]$Name,
+        [bool]$IsBaseline,
+        [string]$Source,
+        [string]$DisplayName,
+        [string]$ServiceDll
+    )
+    $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    $status = 'Missing'
+    $startType = 'Unknown'
+    $running = $false
+    if ($svc) {
+        $status = [string]$svc.Status
+        $startType = [string]$svc.StartType
+        $running = [bool]($svc.Status -eq 'Running')
+    }
+    return [pscustomobject]@{
+        Name = $Name
+        IsBaseline = $IsBaseline
+        Source = $Source
+        DisplayName = $DisplayName
+        ServiceDll = $ServiceDll
+        StartType = $startType
+        Running = $running
+        Status = $status
+        RegStart = (Get-ServiceStartNumber -Name $Name)
+    }
+}
+
+function Get-UpdateDiscovery {
+    $isAdmin = Test-IsAdministrator
+    $errors = New-Object System.Collections.Generic.List[string]
+    $folderErrors = 0
+    $xmlErrors = 0
+    $serviceReadErrors = 0
+    $serviceRegistryAvailable = $false
+    $policyEnumerationErrors = 0
+    $taskScanTotal = 0
+    $serviceRows = New-Object System.Collections.Generic.List[object]
+
+    $baselineServiceSet = @{}
+    foreach ($n in $script:ServiceNames) {
+        if (-not $n) { continue }
+        $baselineServiceSet[([string]$n).ToLowerInvariant()] = $true
+        $displayName = ''
+        $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
+        if ($svc) { $displayName = [string]$svc.DisplayName }
+        $serviceRows.Add((New-UpdateDiscoveryServiceRow -Name $n -IsBaseline $true -Source 'Known' -DisplayName $displayName -ServiceDll (Get-UpdateServiceDllPath -Name $n)))
+    }
+    $serviceRootKey = $null
+    $serviceRootError = ''
+    try { $serviceRootKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services') } catch { $serviceRootError = [string]$_.Exception.Message }
+    if (-not $serviceRootKey) {
+        if (-not $serviceRootError) { $serviceRootError = '未找到服务注册表键' }
+        [void]$errors.Add('无法打开服务注册表键: ' + $serviceRootError)
+    } else {
+        $serviceRegistryAvailable = $true
+    }
+    if ($serviceRootKey) {
+        try {
+            foreach ($subName in $serviceRootKey.GetSubKeyNames()) {
+                $name = [string]$subName
+                if (-not $name) { continue }
+                $nameLower = $name.ToLowerInvariant()
+                if ($baselineServiceSet.ContainsKey($nameLower)) { continue }
+                $subKey = $null
+                $paramsKey = $null
+                $dll = $null
+                $displayName = ''
+                try {
+                    $subKey = $serviceRootKey.OpenSubKey($name)
+                    if (-not $subKey) { continue }
+                    $displayValue = $subKey.GetValue('DisplayName')
+                    if ($null -ne $displayValue) { $displayName = [string]$displayValue }
+                    $paramsKey = $subKey.OpenSubKey('Parameters')
+                    if ($paramsKey) {
+                        $dllValue = $paramsKey.GetValue('ServiceDll')
+                        if ($null -ne $dllValue) { $dll = [string]$dllValue }
+                    }
+                    if (-not $dll -and -not $displayName) { continue }
+                    $dllBase = ''
+                    if ($dll) {
+                        try { $dllBase = [IO.Path]::GetFileName($dll.Trim('"')) } catch { $dllBase = '' }
+                    }
+                    $source = ''
+                    if ($dllBase -and $dllBase -match $script:UpdateServiceDllDiscoveryPattern) { $source = 'ServiceDll' }
+                    elseif (($displayName -and ($displayName -notmatch '^@')) -and ($displayName -match '^(Windows Update|Update Orchestrator Service|Windows Update Medic Service)')) { $source = 'DisplayName' }
+                    if ($source) {
+                        $serviceRows.Add((New-UpdateDiscoveryServiceRow -Name $name -IsBaseline $false -Source $source -DisplayName $displayName -ServiceDll $dll))
+                    }
+                } catch {
+                    $serviceReadErrors++
+                    if ($serviceReadErrors -le 3) { [void]$errors.Add('无法读取服务 ' + $name + ': ' + $_.Exception.Message) }
+                } finally {
+                    if ($paramsKey) { try { $paramsKey.Close() } catch { } }
+                    if ($subKey) { try { $subKey.Close() } catch { } }
+                }
+            }
+        } finally {
+            try { $serviceRootKey.Close() } catch { }
+        }
+    }
+    $services = @($serviceRows | Sort-Object @{ Expression = { if ($_.IsBaseline) { 0 } else { 1 } } }, Name)
+
+    $taskRows = New-Object System.Collections.Generic.List[object]
+    $baselineTaskKeys = @{}
+    $baselineTasks = Get-BaselineTaskSnapshot
+    if ($baselineTasks) {
+        foreach ($t in $baselineTasks) {
+            if (-not $t) { continue }
+            $path = [string]$t.TaskPath
+            if ($path -and -not $path.EndsWith('\')) { $path += '\' }
+            $name = [string]$t.TaskName
+            if (-not $name) { continue }
+            $key = ($path + $name).ToLowerInvariant()
+            if ($baselineTaskKeys.ContainsKey($key)) { continue }
+            $baselineTaskKeys[$key] = $true
+            $taskRows.Add([pscustomobject]@{ TaskPath = $path; TaskName = $name; State = [string]$t.State; IsBaseline = $true; Source = 'BaselineFolder' })
+        }
+    }
+    $scheduler = $null
+    try {
+        $scheduler = New-Object -ComObject Schedule.Service
+        $scheduler.Connect()
+    } catch {
+        $folderErrors++
+        $scheduler = $null
+        $errors.Add('无法连接任务计划程序: ' + $_.Exception.Message)
+    }
+    if ($scheduler) {
+        $stack = New-Object System.Collections.Stack
+        try { $stack.Push($scheduler.GetFolder('\')) } catch { $folderErrors++; $errors.Add('无法打开任务计划程序根目录: ' + $_.Exception.Message) }
+        while ($stack.Count -gt 0) {
+            $folder = $stack.Pop()
+            $folderPath = [string]$folder.Path
+            if (-not $folderPath) { $folderPath = '\' }
+            if (-not $folderPath.EndsWith('\')) { $folderPath += '\' }
+            try {
+                foreach ($sub in $folder.GetFolders(0)) { $stack.Push($sub) }
+            } catch {
+                $folderErrors++
+                $errors.Add('无法枚举任务子目录 ' + $folderPath + ': ' + $_.Exception.Message)
+            }
+            $folderTasks = $null
+            try {
+                $folderTasks = $folder.GetTasks(1)
+            } catch {
+                $folderErrors++
+                $errors.Add('无法读取任务目录 ' + $folderPath + ': ' + $_.Exception.Message)
+                continue
+            }
+            foreach ($t in $folderTasks) {
+                $taskScanTotal++
+                $name = [string]$t.Name
+                if (-not $name) { continue }
+                $key = ($folderPath + $name).ToLowerInvariant()
+                if ($baselineTaskKeys.ContainsKey($key)) { continue }
+                if ($name -match '^WinUpdateLock-') { continue }
+                $xml = ''
+                try { $xml = [string]$t.Xml } catch { $xmlErrors++ }
+                if (($folderPath + $name + ' ' + $xml) -match $script:UpdateTaskDiscoveryPattern) {
+                    $state = ''
+                    try { $state = ConvertTo-TaskStateName -State $t.State } catch { $state = [string]$t.State }
+                    $taskRows.Add([pscustomobject]@{ TaskPath = $folderPath; TaskName = $name; State = $state; IsBaseline = $false; Source = 'TaskScan' })
+                }
+            }
+        }
+    }
+    $tasks = @($taskRows | Sort-Object @{ Expression = { if ($_.IsBaseline) { 0 } else { 1 } } }, TaskPath, TaskName)
+
+    $policyRows = New-Object System.Collections.Generic.List[object]
+    $policyRootIdentity = ConvertTo-UpdateRegistryIdentity -Path $script:PolicyRoot
+    $policyAuIdentity = ConvertTo-UpdateRegistryIdentity -Path $script:PolicyAu
+    $knownBaselinePolicyKeys = @{}
+    $policyItems = New-Object System.Collections.Generic.List[object]
+    $policyRootItem = $null
+    try { $policyRootItem = Get-Item -LiteralPath $script:PolicyRoot -ErrorAction Stop } catch { }
+    if ($policyRootItem) {
+        $policyItems.Add($policyRootItem)
+        try {
+            foreach ($sub in (Get-ChildItem -LiteralPath $script:PolicyRoot -Recurse -ErrorAction Stop)) { $policyItems.Add($sub) }
+        } catch { $policyEnumerationErrors++; [void]$errors.Add('无法枚举 Windows Update 策略: ' + $_.Exception.Message) }
+    }
+    foreach ($item in $policyItems) {
+        $itemPath = [string]$item.PSPath
+        $keyIdentity = ConvertTo-UpdateRegistryIdentity -Path $itemPath
+        $props = $null
+        try { $props = Get-ItemProperty -LiteralPath $itemPath -ErrorAction Stop } catch {
+            $policyEnumerationErrors++
+            if ($policyEnumerationErrors -le 3) { [void]$errors.Add('无法读取策略键 ' + $itemPath + ': ' + $_.Exception.Message) }
+            continue
+        }
+        if (-not $props) { continue }
+        foreach ($prop in $props.PSObject.Properties) {
+            if ($prop.Name -match '^PS') { continue }
+            $isBaseline = $false
+            if (($keyIdentity -eq $policyRootIdentity) -and ($script:PolicyRootNames -contains $prop.Name)) { $isBaseline = $true }
+            elseif (($keyIdentity -eq $policyAuIdentity) -and ($script:PolicyAuNames -contains $prop.Name)) { $isBaseline = $true }
+            if ($isBaseline) { $knownBaselinePolicyKeys[($keyIdentity + '|' + ([string]$prop.Name).ToLowerInvariant())] = $true }
+            $value = $prop.Value
+            $valueText = ''
+            try {
+                if ($null -ne $value) {
+                    if ($value -is [array]) { $valueText = (($value | ForEach-Object { [string]$_ }) -join ', ') }
+                    else { $valueText = [string]$value }
+                }
+            } catch { $valueText = [string]$value }
+            $policyRows.Add([pscustomobject]@{ Key = $itemPath; Name = [string]$prop.Name; Value = $valueText; IsBaseline = $isBaseline; Source = 'PolicyTree' })
+        }
+    }
+    foreach ($n in $script:PolicyRootNames) {
+        $k = ($policyRootIdentity + '|' + $n.ToLowerInvariant())
+        if (-not $knownBaselinePolicyKeys.ContainsKey($k)) {
+            $policyRows.Add([pscustomobject]@{ Key = $script:PolicyRoot; Name = $n; Value = $null; IsBaseline = $true; Source = 'BaselinePolicy' })
+        }
+    }
+    foreach ($n in $script:PolicyAuNames) {
+        $k = ($policyAuIdentity + '|' + $n.ToLowerInvariant())
+        if (-not $knownBaselinePolicyKeys.ContainsKey($k)) {
+            $policyRows.Add([pscustomobject]@{ Key = $script:PolicyAu; Name = $n; Value = $null; IsBaseline = $true; Source = 'BaselinePolicy' })
+        }
+    }
+    $policies = @($policyRows | Sort-Object @{ Expression = { if ($_.IsBaseline) { 0 } else { 1 } } }, Key, Name)
+
+    $extraServices = @($services | Where-Object { -not $_.IsBaseline })
+    $extraTasks = @($tasks | Where-Object { -not $_.IsBaseline })
+    $extraPolicies = @($policies | Where-Object { -not $_.IsBaseline })
+    $complete = [bool]($isAdmin -and $serviceRegistryAvailable -and ($serviceReadErrors -eq 0) -and ($folderErrors -eq 0) -and ($xmlErrors -eq 0) -and ($policyEnumerationErrors -eq 0))
+    $discovery = [pscustomobject]@{
+        Version = 1
+        GeneratedAt = (Get-Date).ToString('o')
+        IsAdmin = [bool]$isAdmin
+        Complete = $complete
+        TaskScanTotal = $taskScanTotal
+        FolderErrors = $folderErrors
+        XmlErrors = $xmlErrors
+        ServiceReadErrors = $serviceReadErrors
+        PolicyReadErrors = $policyEnumerationErrors
+        ServicesRegistryAvailable = [bool]$serviceRegistryAvailable
+        Services = $services
+        Tasks = $tasks
+        Policies = $policies
+        ExtraServiceCount = $extraServices.Count
+        ExtraTaskCount = $extraTasks.Count
+        ExtraPolicyCount = $extraPolicies.Count
+        Errors = @($errors)
+    }
+    $saved = $false
+    if ($complete) {
+        $saved = Save-UpdateDiscoveryCache -Discovery $discovery
+    }
+    $discovery | Add-Member -NotePropertyName 'Saved' -NotePropertyValue ([bool]$saved) -Force
+    return $discovery
 }
 
 function Invoke-SystemTaskAction {
@@ -414,11 +949,13 @@ function Clear-PauseSettings {
 }
 
 function Get-OverallState {
+    param($Discovery = $null)
     $fullyDisabled = 0
     $startLockPresent = 0
     $aclLocked = 0
     $running = 0
-    foreach ($n in $script:ServiceNames) {
+    $serviceNames = @(Get-UpdateServiceTargets -Discovery $Discovery)
+    foreach ($n in $serviceNames) {
         $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
         $regStart = Get-ServiceStartNumber -Name $n
         if (($svc -and $svc.StartType -eq 'Disabled') -or $regStart -eq 4) { $startLockPresent++ }
@@ -431,9 +968,9 @@ function Get-OverallState {
     $p3 = Get-PropertyOrNull -Path $script:PolicyAu -Name 'NoAutoUpdate'
     $rootPolicyOn = (($p1 -eq 1) -and ($p2 -eq 1))
     $fullPolicyOn = ($rootPolicyOn -and ($p3 -eq 1))
-    $tasks = Get-TaskSnapshot
+    $tasks = Get-TaskSnapshot -Discovery $Discovery
     $taskLocked = (@($tasks | Where-Object { $_.State -ne 'Disabled' }).Count -eq 0)
-    if ($fullyDisabled -eq 3 -and $running -eq 0 -and $aclLocked -eq 3 -and $fullPolicyOn -and $taskLocked) { return 'Locked' }
+    if ($fullyDisabled -eq $serviceNames.Count -and $running -eq 0 -and $aclLocked -eq $serviceNames.Count -and $fullPolicyOn -and $taskLocked) { return 'Locked' }
     # Keep the original Unlocked semantics: this is also used by the CLI update
     # flow and the uninstaller while update mode temporarily releases services.
     if ($startLockPresent -eq 0 -and $aclLocked -eq 0 -and -not $rootPolicyOn) { return 'Unlocked' }
@@ -441,11 +978,13 @@ function Get-OverallState {
 }
 
 function Get-LockSelfCheck {
+    param($Discovery = $null)
     $issues = New-Object System.Collections.Generic.List[string]
     if (-not (Test-IsAdministrator)) { $issues.Add('当前进程未以管理员身份运行，无法完整检查或管理系统级配置') }
-    $state = Get-OverallState
+    $state = Get-OverallState -Discovery $Discovery
     if ($state -ne 'Locked') { $issues.Add('总体状态不是已锁定: ' + $state) }
-    foreach ($n in $script:ServiceNames) {
+    $serviceNames = @(Get-UpdateServiceTargets -Discovery $Discovery)
+    foreach ($n in $serviceNames) {
         $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
         if (-not $svc) { $issues.Add(($n + ': 服务不存在')); continue }
         $regStart = Get-ServiceStartNumber -Name $n
@@ -453,7 +992,7 @@ function Get-LockSelfCheck {
         if ($svc.Status -ne 'Stopped') { $issues.Add(($n + ': 服务当前在运行')) }
         if (-not (Test-ServiceKeyAclLocked -Name $n)) { $issues.Add(($n + ': 服务键 ACL 未锁定')) }
     }
-    $tasks = Get-TaskSnapshot
+    $tasks = Get-TaskSnapshot -Discovery $Discovery
     $badTasks = @($tasks | Where-Object { $_.State -ne 'Disabled' }).Count
     if ($badTasks -gt 0) { $issues.Add(('有 ' + $badTasks + ' 个 Windows 更新任务未禁用')) }
     if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'DisableWindowsUpdateAccess') -ne 1) { $issues.Add('策略 DisableWindowsUpdateAccess 未启用') }
@@ -501,6 +1040,7 @@ function Get-DefaultAppSettings {
         ReminderDay = 1
         ReminderTime = '10:00'
         LogDir = $script:DataDir
+        Theme = 'system'
     }
 }
 
@@ -528,6 +1068,10 @@ function Read-AppSettings {
         if ($raw.PSObject.Properties['LogDir'] -and $raw.LogDir) {
             try { $settings.LogDir = Normalize-AppDirectoryPath -Path ([string]$raw.LogDir) } catch { }
         }
+        if ($raw.PSObject.Properties['Theme'] -and $raw.Theme) {
+            $themeName = ([string]$raw.Theme).ToLowerInvariant()
+            if ($script:AllowedThemeNames -contains $themeName) { $settings.Theme = $themeName }
+        }
     }
     return $settings
 }
@@ -538,6 +1082,7 @@ function Save-AppSettings {
     try {
         $existing = Read-AppSettings
         if ($existing -and $existing.LogDir) { $normalized.LogDir = $existing.LogDir }
+        if ($existing -and $existing.Theme) { $normalized.Theme = $existing.Theme }
     } catch { }
     if ($Settings) {
         if ($Settings.PSObject.Properties['CloseToTray']) { $normalized.CloseToTray = [bool]$Settings.CloseToTray }
@@ -548,20 +1093,27 @@ function Save-AppSettings {
         }
         if ($Settings.PSObject.Properties['ReminderTime']) { $normalized.ReminderTime = ConvertTo-UpdateReminderTime -Time ([string]$Settings.ReminderTime) }
         if ($Settings.PSObject.Properties['LogDir'] -and $Settings.LogDir) { $normalized.LogDir = Normalize-AppDirectoryPath -Path ([string]$Settings.LogDir) }
+        if ($Settings.PSObject.Properties['Theme'] -and $Settings.Theme) {
+            $themeName = ([string]$Settings.Theme).ToLowerInvariant()
+            if ($script:AllowedThemeNames -notcontains $themeName) { throw '主题设置无效。' }
+            $normalized.Theme = $themeName
+        }
     }
     Initialize-AppData
     $json = $normalized | ConvertTo-Json -Depth 5
     $temp = $script:SettingsFile + '.tmp-' + [guid]::NewGuid().ToString('N')
+    $backupTemp = $script:SettingsFile + '.bak-' + [guid]::NewGuid().ToString('N')
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     try {
         [IO.File]::WriteAllText($temp, $json, $utf8)
         if (Test-Path -LiteralPath $script:SettingsFile) {
-            [IO.File]::Replace($temp, $script:SettingsFile, $null)
+            [IO.File]::Replace($temp, $script:SettingsFile, $backupTemp)
         } else {
             [IO.File]::Move($temp, $script:SettingsFile)
         }
     } finally {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $backupTemp) { Remove-Item -LiteralPath $backupTemp -Force -ErrorAction SilentlyContinue }
     }
     return $normalized
 }
@@ -836,6 +1388,13 @@ function Test-BackupIntegrity {
         if (-not $svc) { return $false }
         if (-not $svc.PSObject.Properties['Start'] -or -not $svc.PSObject.Properties['Running']) { return $false }
     }
+    try {
+        foreach ($prop in $Backup.Services.PSObject.Properties) {
+            if (-not $Backup.Acl.PSObject.Properties[$prop.Name]) { return $false }
+            $svcInfo = $prop.Value
+            if (-not $svcInfo -or -not $svcInfo.PSObject.Properties['Start'] -or -not $svcInfo.PSObject.Properties['Running']) { return $false }
+        }
+    } catch { return $false }
     if (-not $Backup.Policies.PSObject.Properties['Root'] -or -not $Backup.Policies.PSObject.Properties['Au']) { return $false }
     if (-not $Backup.Policies.Root -or -not $Backup.Policies.Au) { return $false }
     foreach ($n in $script:PolicyRootNames) {
@@ -853,33 +1412,92 @@ function Save-Backup {
     $json = $Snapshot | ConvertTo-Json -Depth 8
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     $temp = $script:BackupFile + '.tmp-' + [guid]::NewGuid().ToString('N')
+    $backupTemp = $script:BackupFile + '.bak-' + [guid]::NewGuid().ToString('N')
     try {
         [IO.File]::WriteAllText($temp, $json, $utf8)
         if (Test-Path -LiteralPath $script:BackupFile) {
-            [IO.File]::Replace($temp, $script:BackupFile, $null)
+            [IO.File]::Replace($temp, $script:BackupFile, $backupTemp)
         } else {
             [IO.File]::Move($temp, $script:BackupFile)
         }
     } finally {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $backupTemp) { Remove-Item -LiteralPath $backupTemp -Force -ErrorAction SilentlyContinue }
     }
 }
 
+function Merge-UpdateTargetsIntoBackup {
+    param($Backup, $Discovery = $null)
+    if (-not $Backup) { return $false }
+    $changed = $false
+    foreach ($n in @(Get-UpdateServiceTargets -Discovery $Discovery)) {
+        if (-not $Backup.Services.PSObject.Properties[$n]) {
+            $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
+            $start = Get-ServiceStartNumber -Name $n
+            if ($null -eq $start) { $start = Get-ServiceDefaultStartNumber -Name $n }
+            $Backup.Services | Add-Member -NotePropertyName $n -NotePropertyValue ([pscustomobject]@{ Start = [int]$start; Running = [bool]($svc -and $svc.Status -eq 'Running') }) -Force
+            $changed = $true
+        }
+        if (-not $Backup.Acl.PSObject.Properties[$n]) {
+            $sddl = $null
+            try { $sddl = Get-ServiceKeyDaclSddl -Name $n } catch { $sddl = $null }
+            $Backup.Acl | Add-Member -NotePropertyName $n -NotePropertyValue ([string]$sddl) -Force
+            $changed = $true
+        }
+    }
+    $taskList = New-Object System.Collections.Generic.List[object]
+    $taskSeen = @{}
+    foreach ($t in @($Backup.Tasks)) {
+        if (-not $t) { continue }
+        $path = [string]$t.TaskPath
+        if ($path -and -not $path.EndsWith('\')) { $path += '\' }
+        $name = [string]$t.TaskName
+        if (-not $name) { continue }
+        $key = ($path + $name).ToLowerInvariant()
+        if ($taskSeen.ContainsKey($key)) { continue }
+        $taskSeen[$key] = $true
+        $taskList.Add([pscustomobject]@{ TaskPath = $path; TaskName = $name; State = [string]$t.State })
+    }
+    $currentTasks = Get-TaskSnapshot -Discovery $Discovery
+    if ($currentTasks) {
+        foreach ($t in $currentTasks) {
+            if (-not $t) { continue }
+            $path = [string]$t.TaskPath
+            if ($path -and -not $path.EndsWith('\')) { $path += '\' }
+            $name = [string]$t.TaskName
+            if (-not $name) { continue }
+            $key = ($path + $name).ToLowerInvariant()
+            if ($taskSeen.ContainsKey($key)) { continue }
+            $taskSeen[$key] = $true
+            $taskList.Add([pscustomobject]@{ TaskPath = $path; TaskName = $name; State = [string]$t.State })
+            $changed = $true
+        }
+    }
+    if ($changed) {
+        $Backup.Tasks = $taskList.ToArray()
+        try { $Backup | Add-Member -NotePropertyName 'ExtendedAt' -NotePropertyValue ((Get-Date).ToString('o')) -Force } catch { }
+        Save-Backup -Snapshot $Backup
+    }
+    return $changed
+}
+
 function Write-Get-Status {
-    $state = Get-OverallState
+    param($Discovery = $null)
+    $state = Get-OverallState -Discovery $Discovery
     $stateText = switch ($state) {
         'Locked' { '已锁定（Windows 更新已停用）' }
         'Unlocked' { '未锁定（Windows 更新正常功能）' }
         default { '混合状态（部分锁定，建议重新执行上锁）' }
     }
     Write-AppLog ("当前状态: " + $stateText)
-    foreach ($n in $script:ServiceNames) {
+    $serviceNames = @(Get-UpdateServiceTargets -Discovery $Discovery)
+    foreach ($n in $serviceNames) {
         $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
         $regStart = Get-ServiceStartNumber -Name $n
         $aclLocked = Test-ServiceKeyAclLocked -Name $n
         Write-Host ("  " + $n + ": Status=" + $svc.Status + " StartType=" + $svc.StartType + " RegStart=" + $regStart + " AclLocked=" + $aclLocked)
     }
-    $tasks = Get-TaskSnapshot
+    $tasks = Get-TaskSnapshot -Discovery $Discovery
     $disabled = @($tasks | Where-Object { $_.State -eq 'Disabled' }).Count
     $enabled = @($tasks | Where-Object { $_.State -ne 'Disabled' }).Count
     Write-Host ("  更新计划任务: 共 " + $tasks.Count + " 项，可用/就绪=" + $enabled + "，禁用=" + $disabled)
@@ -1100,11 +1718,29 @@ function Set-UpdateModePolicy {
 
 function Enter-UpdateMode {
     Initialize-AppData
-    $state = Get-OverallState
+    $discovery = $null
+    try { $discovery = Get-UpdateDiscovery } catch { Write-AppLog ('更新模式自动查找更新组件失败: ' + $_.Exception.Message) 'WARN' }
+    Write-UpdateDiscoveryNotice -Discovery $discovery -Prefix '更新模式前：'
+    $serviceTargets = @(Get-UpdateServiceTargets -Discovery $discovery)
+    $state = Get-OverallState -Discovery $discovery
     $alreadyInMode = Test-UpdateModeActive
+    $discoveryComplete = Test-UpdateDiscoveryComplete -Discovery $discovery
     Write-AppLog '进入更新模式（自动更新任务/策略保持关闭）...'
 
-    if (-not $alreadyInMode -and $state -eq 'Unlocked') {
+    $preserveExistingBaseline = $false
+    if (-not $alreadyInMode -and $state -eq 'Unlocked' -and -not $discoveryComplete) {
+        $candidateBackup = Read-Backup
+        $candidateValid = $false
+        if ($candidateBackup) { try { $candidateValid = Test-BackupIntegrity -Backup $candidateBackup } catch { $candidateValid = $false } }
+        if ($candidateValid) {
+            $preserveExistingBaseline = $true
+            Write-AppLog '自动查找不完整；按当前可见目标运行更新模式，保留现有有效备份，不用不完整扫描覆盖它。' 'WARN'
+        } else {
+            Write-AppLog '自动查找不完整且没有有效备份；将按当前可见目标建立更新前备份（可能不完整）。' 'WARN'
+        }
+    }
+
+    if (-not $alreadyInMode -and $state -eq 'Unlocked' -and -not $preserveExistingBaseline) {
         $baseline = [ordered]@{
             Version = 1
             CreatedAt = (Get-Date).ToString('o')
@@ -1114,16 +1750,31 @@ function Enter-UpdateMode {
             Tasks = @()
             Policies = (Get-PolicySnapshot)
         }
-        foreach ($n in $script:ServiceNames) {
+        foreach ($n in $serviceTargets) {
             $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
             $start = Get-ServiceStartNumber -Name $n
-            if ($null -eq $start) { $start = $script:DefaultServiceStarts[$n] }
+            if ($null -eq $start) { $start = Get-ServiceDefaultStartNumber -Name $n }
             $baseline.Services[$n] = [ordered]@{ Start = [int]$start; Running = [bool]($svc -and $svc.Status -eq 'Running') }
             $baseline.Acl[$n] = Get-ServiceKeyDaclSddl -Name $n
         }
-        $baseline.Tasks = Get-TaskSnapshot
+        $baseline.Tasks = Get-TaskSnapshot -Discovery $discovery
         Save-Backup -Snapshot $baseline
         Write-AppLog '已保存更新前的正常状态备份。'
+    }
+
+    if (-not $alreadyInMode -and ($state -ne 'Unlocked' -or $preserveExistingBaseline)) {
+        $existingBackup = Read-Backup
+        $existingBackupValid = $false
+        if ($existingBackup) { try { $existingBackupValid = Test-BackupIntegrity -Backup $existingBackup } catch { $existingBackupValid = $false } }
+        if ($existingBackupValid) {
+            try {
+                if (Merge-UpdateTargetsIntoBackup -Backup $existingBackup -Discovery $discovery) {
+                    Write-AppLog '更新模式：已把自动发现的更新服务/任务补充进现有备份。'
+                }
+            } catch { Write-AppLog ('更新模式补充备份目标失败: ' + $_.Exception.Message) 'WARN' }
+        } else {
+            Write-AppLog '更新模式：现有备份缺失或不可用，无法补充自动发现的目标；不会用更新模式中的状态覆盖备份。' 'WARN'
+        }
     }
 
     if (-not $alreadyInMode) { Set-UpdateModeActive }
@@ -1132,7 +1783,8 @@ function Enter-UpdateMode {
 
     if ($state -ne 'Unlocked') {
         $backup = Read-Backup
-        foreach ($n in $script:ServiceNames) {
+        $restoreServiceNames = @(Get-UpdateRestoreServiceNames -Backup $backup -Discovery $discovery)
+        foreach ($n in $restoreServiceNames) {
             $sddl = $null
             if ($backup -and $backup.Acl) {
                 $p = $backup.Acl.PSObject.Properties[$n]
@@ -1141,8 +1793,8 @@ function Enter-UpdateMode {
             try { Restore-ServiceKeyAcl -Name $n -Sddl $sddl }
             catch { Write-AppLog ("更新模式恢复 " + $n + " 的 ACL 失败: " + $_.Exception.Message) 'ERROR' }
         }
-        foreach ($n in $script:ServiceNames) {
-            $start = $script:DefaultServiceStarts[$n]
+        foreach ($n in $restoreServiceNames) {
+            $start = Get-ServiceDefaultStartNumber -Name $n
             if ($backup -and $backup.Services) {
                 $p = $backup.Services.PSObject.Properties[$n]
                 if ($p) { $start = [int]$p.Value.Start }
@@ -1158,7 +1810,7 @@ function Enter-UpdateMode {
     }
 
     # Disable after starting the update services: Windows may re-enable a couple of update tasks when they start.
-    $tasks = Get-TaskSnapshot
+    $tasks = Get-TaskSnapshot -Discovery $discovery
     $enabledTasks = @($tasks | Where-Object { $_.State -ne 'Disabled' })
     if ($enabledTasks.Count -gt 0) {
         $requests = @($tasks | ForEach-Object { [ordered]@{ TaskPath = [string]$_.TaskPath; TaskName = [string]$_.TaskName; State = 'Disabled' } })
@@ -1173,22 +1825,35 @@ function Enter-UpdateMode {
 
 function Invoke-Lock {
     Initialize-AppData
-    $state = Get-OverallState
+    $discovery = $null
+    try { $discovery = Get-UpdateDiscovery } catch { Write-AppLog ('锁定前自动查找更新组件失败: ' + $_.Exception.Message) 'WARN' }
+    Write-UpdateDiscoveryNotice -Discovery $discovery -Prefix '锁定前：'
+    $serviceTargets = @(Get-UpdateServiceTargets -Discovery $discovery)
+    $state = Get-OverallState -Discovery $discovery
+    $discoveryComplete = Test-UpdateDiscoveryComplete -Discovery $discovery
     if ($state -eq 'Locked') {
         $currentBackup = Read-Backup
         if (-not $currentBackup -or -not (Test-BackupIntegrity -Backup $currentBackup)) {
             Write-AppLog 'Windows 更新已经处于锁定状态，但 backup.json 缺失、损坏或不完整。请先使用“永久解锁”恢复系统默认，再重新锁定以建立可信备份。' 'WARN'
         } else {
+            if (-not (Test-UpdateModeActive)) {
+                try {
+                    if (Merge-UpdateTargetsIntoBackup -Backup $currentBackup -Discovery $discovery) {
+                        Write-AppLog '已把自动发现的更新服务/任务补充进现有备份。'
+                    }
+                } catch { Write-AppLog ('补充备份目标失败: ' + $_.Exception.Message) 'WARN' }
+            }
             Write-AppLog 'Windows 更新已经处于锁定状态。'
         }
         Remove-UpdateWatchdog
         Clear-UpdateModeMarker
-        Write-Get-Status
+        Write-Get-Status -Discovery $discovery
         return
     }
     Write-AppLog '开始锁定 Windows 更新...'
     $backupPathExists = Test-Path -LiteralPath $script:BackupFile
     $backupValid = $false
+    $existingBackup = $null
     if ($backupPathExists) {
         $existingBackup = Read-Backup
         $backupValid = Test-BackupIntegrity -Backup $existingBackup
@@ -1198,7 +1863,12 @@ function Invoke-Lock {
         Write-AppLog '从更新模式重新锁定：保留进入更新模式前的备份。'
         if (-not $backupValid) { Write-AppLog '现有备份缺失或不可用；不会用更新模式中的状态覆盖它，请稍后运行锁状态自检。' 'WARN' }
     } elseif ($state -eq 'Unlocked') {
-        $createNewBackup = $true
+        if (-not $discoveryComplete -and $backupValid) {
+            Write-AppLog '自动查找不完整；当前未锁定，保留现有有效备份，不用不完整扫描覆盖它。' 'WARN'
+        } else {
+            if (-not $discoveryComplete) { Write-AppLog '自动查找不完整且没有有效备份；将按当前可见目标建立新备份（可能不完整）。' 'WARN' }
+            $createNewBackup = $true
+        }
     } elseif ($state -eq 'Mixed') {
         if ($backupValid) {
             Write-AppLog '从部分锁定状态重新锁定：保留现有备份，避免覆盖最初保存的系统状态。'
@@ -1207,6 +1877,13 @@ function Invoke-Lock {
         } else {
             Write-AppLog '当前是部分锁定状态且没有可用备份；不会把半锁定状态保存为基线。请先永久解锁再重新锁定，以建立新的备份。' 'WARN'
         }
+    }
+    if ($backupValid -and -not $createNewBackup -and -not (Test-UpdateModeActive)) {
+        try {
+            if (Merge-UpdateTargetsIntoBackup -Backup $existingBackup -Discovery $discovery) {
+                Write-AppLog '已把自动发现的更新服务/任务补充进现有备份。'
+            }
+        } catch { Write-AppLog ('补充备份目标失败: ' + $_.Exception.Message) 'WARN' }
     }
     if ($createNewBackup) {
         $snapshot = [ordered]@{
@@ -1218,32 +1895,32 @@ function Invoke-Lock {
             Tasks = @()
             Policies = (Get-PolicySnapshot)
         }
-        foreach ($n in $script:ServiceNames) {
+        foreach ($n in $serviceTargets) {
             $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
             $start = Get-ServiceStartNumber -Name $n
-            if ($null -eq $start) { $start = $script:DefaultServiceStarts[$n] }
+            if ($null -eq $start) { $start = Get-ServiceDefaultStartNumber -Name $n }
             $snapshot.Services[$n] = [ordered]@{ Start = [int]$start; Running = [bool]($svc -and $svc.Status -eq 'Running') }
             $snapshot.Acl[$n] = Get-ServiceKeyDaclSddl -Name $n
         }
-        $snapshot.Tasks = Get-TaskSnapshot
+        $snapshot.Tasks = Get-TaskSnapshot -Discovery $discovery
         Save-Backup -Snapshot $snapshot
         Write-AppLog ("已备份当前状态到 " + $script:BackupFile)
     }
-    foreach ($n in $script:ServiceNames) {
+    foreach ($n in $serviceTargets) {
         try {
             $svc = Get-Service -Name $n -ErrorAction Stop
             if ($svc.Status -ne 'Stopped') { Stop-Service -Name $n -Force -ErrorAction Stop }
         } catch { Write-AppLog ("停止服务 " + $n + " 失败: " + $_.Exception.Message) 'WARN' }
     }
-    foreach ($n in $script:ServiceNames) {
+    foreach ($n in $serviceTargets) {
         Set-ServiceStartNumber -Name $n -Start 4
     }
     Set-PolicyLock
-    foreach ($n in $script:ServiceNames) {
+    foreach ($n in $serviceTargets) {
         try { Set-ServiceKeyLockedAcl -Name $n }
         catch { Write-AppLog ("锁定 " + $n + " 的 ACL 失败: " + $_.Exception.Message) 'ERROR' }
     }
-    $allTasks = Get-TaskSnapshot
+    $allTasks = Get-TaskSnapshot -Discovery $discovery
     if ($allTasks.Count -gt 0) {
         $requests = @($allTasks | ForEach-Object { [ordered]@{ TaskPath = $_.TaskPath; TaskName = $_.TaskName; State = 'Disabled' } })
         try {
@@ -1253,13 +1930,13 @@ function Invoke-Lock {
             }
         } catch { Write-AppLog ("禁用更新任务失败: " + $_.Exception.Message) 'ERROR' }
     }
-    foreach ($n in $script:ServiceNames) {
+    foreach ($n in $serviceTargets) {
         try { Stop-Service -Name $n -Force -ErrorAction SilentlyContinue } catch { }
     }
     Write-AppLog '锁定完成。' 'OK'
     Remove-UpdateWatchdog
     Clear-UpdateModeMarker
-    Write-Get-Status
+    Write-Get-Status -Discovery $discovery
 }
 
 function Invoke-Unlock {
@@ -1269,22 +1946,43 @@ function Invoke-Unlock {
     if (-not $backup) {
         Write-AppLog '没有找到备份，将按 Windows 默认值恢复。' 'WARN'
     }
-    foreach ($n in $script:ServiceNames) {
-        $sddl = $null
-        if ($backup -and $backup.Acl) {
-            $p = $backup.Acl.PSObject.Properties[$n]
-            if ($p) { $sddl = [string]$p.Value }
-        }
-        try { Restore-ServiceKeyAcl -Name $n -Sddl $sddl }
-        catch { Write-AppLog ("恢复 " + $n + " 的 ACL 失败: " + $_.Exception.Message) 'ERROR' }
-    }
-    foreach ($n in $script:ServiceNames) {
-        $start = $script:DefaultServiceStarts[$n]
+    $serviceNames = @(Get-UpdateRestoreServiceNames -Backup $backup)
+    $restoreRows = New-Object System.Collections.Generic.List[object]
+    foreach ($n in $serviceNames) {
+        $isBaseline = ($script:ServiceNames -contains $n)
+        $svcEntry = $null
+        $aclSddl = $null
         if ($backup -and $backup.Services) {
             $p = $backup.Services.PSObject.Properties[$n]
-            if ($p) { $start = [int]$p.Value.Start }
+            if ($p) { $svcEntry = $p.Value }
         }
-        Set-ServiceStartNumber -Name $n -Start $start
+        if ($backup -and $backup.Acl) {
+            $p2 = $backup.Acl.PSObject.Properties[$n]
+            if ($p2) { $aclSddl = [string]$p2.Value }
+        }
+        $wasLocked = $false
+        try { $wasLocked = (((Get-ServiceStartNumber -Name $n) -eq 4) -or (Test-ServiceKeyAclLocked -Name $n)) } catch { $wasLocked = $false }
+        $hasBackup = [bool]($null -ne $svcEntry)
+        if ((-not $isBaseline) -and (-not $hasBackup) -and (-not $wasLocked)) { continue }
+        $restoreRows.Add([pscustomobject]@{
+            Name = $n
+            IsBaseline = $isBaseline
+            HasBackup = $hasBackup
+            BackupEntry = $svcEntry
+            AclSddl = $aclSddl
+            WasLocked = $wasLocked
+        })
+    }
+    foreach ($row in $restoreRows) {
+        try { Restore-ServiceKeyAcl -Name $row.Name -Sddl $row.AclSddl }
+        catch { Write-AppLog ("恢复 " + $row.Name + " 的 ACL 失败: " + $_.Exception.Message) 'ERROR' }
+    }
+    foreach ($row in $restoreRows) {
+        $start = Get-ServiceDefaultStartNumber -Name $row.Name
+        if ($row.HasBackup -and $row.BackupEntry -and $row.BackupEntry.PSObject.Properties['Start']) {
+            $start = [int]$row.BackupEntry.Start
+        }
+        Set-ServiceStartNumber -Name $row.Name -Start $start
     }
     if ($backup -and $backup.Policies) {
         Restore-PolicySnapshot -Snapshot $backup.Policies
@@ -1306,15 +2004,13 @@ function Invoke-Unlock {
             catch { Write-AppLog ("恢复更新任务失败: " + $_.Exception.Message) 'ERROR' }
         }
     }
-    foreach ($n in $script:ServiceNames) {
+    foreach ($row in $restoreRows) {
+        if (-not $row.HasBackup) { continue }
         $running = $false
-        if ($backup -and $backup.Services) {
-            $p = $backup.Services.PSObject.Properties[$n]
-            if ($p) { $running = [bool]$p.Value.Running }
-        }
-        if ($n -ne 'WaaSMedicSvc' -and $running) {
-            try { Start-Service -Name $n -ErrorAction Stop }
-            catch { Write-AppLog ("启动服务 " + $n + " 失败: " + $_.Exception.Message) 'WARN' }
+        if ($row.BackupEntry -and $row.BackupEntry.PSObject.Properties['Running']) { $running = [bool]$row.BackupEntry.Running }
+        if ($row.Name -ne 'WaaSMedicSvc' -and $running) {
+            try { Start-Service -Name $row.Name -ErrorAction Stop }
+            catch { Write-AppLog ("启动服务 " + $row.Name + " 失败: " + $_.Exception.Message) 'WARN' }
         }
     }
     if (-not $backup) {
@@ -1327,6 +2023,182 @@ function Invoke-Unlock {
     Clear-UpdateModeMarker
     Write-AppLog '解锁完成，Windows 更新已恢复正常。' 'OK'
     Write-Get-Status
+}
+
+function Get-UpdateDiagnostics {
+    $discovery = $null
+    $discoveryError = ''
+    try { $discovery = Get-UpdateDiscovery } catch { $discoveryError = [string]$_.Exception.Message }
+    $check = Get-LockSelfCheck -Discovery $discovery
+    $isAdmin = Test-IsAdministrator
+    $updateMode = Test-UpdateModeActive
+    $discoveryReady = $false
+    if ($discovery) {
+        $completeFlag = $false
+        $savedFlag = $false
+        if ($discovery.PSObject.Properties['Complete']) { $completeFlag = [bool]$discovery.Complete }
+        if ($discovery.PSObject.Properties['Saved']) { $savedFlag = [bool]$discovery.Saved }
+        $discoveryReady = [bool]($completeFlag -and $savedFlag)
+    }
+    $backup = Read-Backup
+    $backupValid = $false
+    if ($backup) { try { $backupValid = Test-BackupIntegrity -Backup $backup } catch { $backupValid = $false } }
+    $state = $check.State
+    $repairable = $false
+    $repairMode = 'None'
+    $blockedReason = ''
+    if (-not $isAdmin) {
+        $blockedReason = '需要管理员权限才能完整诊断和修复系统级配置。'
+    } elseif ($updateMode) {
+        $blockedReason = '当前处于更新模式，请先完成或取消更新。'
+    } elseif (-not $discovery) {
+        $blockedReason = '自动查找失败，无法确认全部 Windows 更新组件，已禁用自动修复。'
+        if ($discoveryError) { $blockedReason += ' ' + $discoveryError }
+    } elseif (-not [bool]$discovery.Complete) {
+        $blockedReason = '自动查找不完整，无法确认全部 Windows 更新组件；请检查服务注册表、策略树和任务计划程序访问权限后重新查找。'
+    } elseif (-not $discoveryReady) {
+        $blockedReason = '自动查找结果未能保存到 discovery.json，无法确认后续目标；请检查 ProgramData 目录权限后重新查找。'
+    } elseif ($check.Healthy) {
+        $blockedReason = '未发现需要修复的问题。'
+    } else {
+        $repairable = $true
+        if (($state -eq 'Locked') -or ($state -eq 'Mixed')) {
+            if ($backupValid) { $repairMode = 'Reapply' } else { $repairMode = 'Rebuild' }
+        } else {
+            $repairMode = 'Relock'
+        }
+    }
+    $extraServices = @()
+    $extraTasks = @()
+    $extraPolicies = @()
+    if ($discovery) {
+        if ($discovery.PSObject.Properties['Services'] -and $discovery.Services) { $extraServices = @($discovery.Services | Where-Object { -not $_.IsBaseline }) }
+        if ($discovery.PSObject.Properties['Tasks'] -and $discovery.Tasks) { $extraTasks = @($discovery.Tasks | Where-Object { -not $_.IsBaseline }) }
+        if ($discovery.PSObject.Properties['Policies'] -and $discovery.Policies) { $extraPolicies = @($discovery.Policies | Where-Object { -not $_.IsBaseline }) }
+    }
+    return [pscustomobject]@{
+        CheckedAt = (Get-Date).ToString('o')
+        IsAdmin = [bool]$isAdmin
+        UpdateMode = [bool]$updateMode
+        State = $state
+        SelfCheck = $check
+        Discovery = $discovery
+        DiscoveryError = $discoveryError
+        BackupValid = [bool]$backupValid
+        DiscoveryReady = [bool]$discoveryReady
+        Repairable = [bool]$repairable
+        RepairMode = $repairMode
+        RepairBlockedReason = $blockedReason
+        ExtraServices = $extraServices
+        ExtraTasks = $extraTasks
+        ExtraPolicies = $extraPolicies
+    }
+}
+
+function Invoke-UpdateRepair {
+    $actions = New-Object System.Collections.Generic.List[string]
+    $before = $null
+    $after = $null
+    $mode = 'None'
+    $errorText = ''
+    try {
+        if (-not (Test-IsAdministrator)) { throw '需要管理员权限才能修复系统级配置。' }
+        if (Test-UpdateModeActive) { throw '当前处于更新模式，请先完成或取消更新，再尝试修复。' }
+        $discovery = $null
+        $discoveryError = ''
+        try { $discovery = Get-UpdateDiscovery } catch { $discoveryError = [string]$_.Exception.Message }
+        if (-not $discovery) {
+            $msg = '自动查找失败，无法确认全部 Windows 更新组件，已停止自动修复。'
+            if ($discoveryError) { $msg += ' ' + $discoveryError }
+            throw $msg
+        }
+        if (-not [bool]$discovery.Complete) { throw '自动查找不完整，无法确认全部 Windows 更新组件，已停止自动修复。请检查服务注册表、策略树和任务计划程序访问权限后重试。' }
+        if (-not ($discovery.PSObject.Properties['Saved'] -and [bool]$discovery.Saved)) { throw '自动查找结果未能保存到 discovery.json，已停止自动修复。请检查 ProgramData 目录权限后重试。' }
+        $before = Get-LockSelfCheck -Discovery $discovery
+        if ($before.Healthy) {
+            return [pscustomobject]@{
+                Success = $true
+                Mode = 'None'
+                StateBefore = $before.State
+                StateAfter = $before.State
+                Actions = @()
+                RemainingIssues = @()
+                Message = '未发现需要修复的问题。'
+                SelfCheck = $before
+            }
+        }
+        $backup = Read-Backup
+        $backupValid = $false
+        if ($backup) { try { $backupValid = Test-BackupIntegrity -Backup $backup } catch { $backupValid = $false } }
+        $stateBefore = $before.State
+        if (($stateBefore -eq 'Locked') -or ($stateBefore -eq 'Mixed')) {
+            if ($backupValid) {
+                $mode = 'Reapply'
+                $actions.Add('重新应用 Windows 更新锁定')
+                Write-AppLog '开始自动修复：重新应用 Windows 更新锁定...'
+                Invoke-Lock
+            } else {
+                $mode = 'Rebuild'
+                $actions.Add('执行永久解锁并恢复 Windows 默认')
+                $actions.Add('重新锁定并建立新的备份')
+                Write-AppLog '开始自动修复：备份不可用，先永久解锁再重新锁定...'
+                Invoke-Unlock
+                Invoke-Lock
+            }
+        } else {
+            $mode = 'Relock'
+            $actions.Add('锁定 Windows 更新并建立备份')
+            Write-AppLog '开始自动修复：重新锁定 Windows 更新...'
+            Invoke-Lock
+        }
+        $afterDiscovery = $null
+        $afterDiscoveryError = ''
+        try { $afterDiscovery = Get-UpdateDiscovery } catch { $afterDiscoveryError = [string]$_.Exception.Message; Write-AppLog ('修复后自动查找更新组件失败: ' + $afterDiscoveryError) 'WARN' }
+        $after = Get-LockSelfCheck -Discovery $afterDiscovery
+        $afterDiscoveryReady = $false
+        if ($afterDiscovery) {
+            $afterComplete = $false
+            $afterSaved = $false
+            if ($afterDiscovery.PSObject.Properties['Complete']) { $afterComplete = [bool]$afterDiscovery.Complete }
+            if ($afterDiscovery.PSObject.Properties['Saved']) { $afterSaved = [bool]$afterDiscovery.Saved }
+            $afterDiscoveryReady = [bool]($afterComplete -and $afterSaved)
+        }
+        $remainingIssues = @($after.Issues)
+        if (-not $afterDiscoveryReady) { $remainingIssues = @($remainingIssues) + @('修复后的自动查找不完整或未能保存，无法确认全部更新组件') }
+        $success = [bool]($after.Healthy -and $afterDiscoveryReady)
+        $message = '修复完成，当前锁定与备份状态正常。'
+        if (-not $success) { $message = '修复后仍有问题，请查看剩余问题。' }
+        return [pscustomobject]@{
+            Success = $success
+            Mode = $mode
+            StateBefore = $stateBefore
+            StateAfter = $after.State
+            Actions = @($actions)
+            RemainingIssues = @($remainingIssues)
+            Message = $message
+            SelfCheck = $after
+        }
+    } catch {
+        $errorText = [string]$_.Exception.Message
+        if (-not $after) { try { $after = Get-LockSelfCheck } catch { } }
+        $remaining = @()
+        if ($after) { $remaining = @($after.Issues) }
+        if ($errorText) { $remaining = @($remaining) + @($errorText) }
+        $stateBeforeValue = ''
+        if ($before) { $stateBeforeValue = $before.State }
+        $stateAfterValue = ''
+        if ($after) { $stateAfterValue = $after.State }
+        return [pscustomobject]@{
+            Success = $false
+            Mode = $mode
+            StateBefore = $stateBeforeValue
+            StateAfter = $stateAfterValue
+            Actions = @($actions)
+            RemainingIssues = @($remaining)
+            Message = ('修复未完成: ' + $errorText)
+            SelfCheck = $after
+        }
+    }
 }
 
 function Get-UpdateResultText {

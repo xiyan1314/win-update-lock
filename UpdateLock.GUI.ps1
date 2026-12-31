@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.8.0)
+    WinUpdateLock GUI (v0.9.0)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -69,15 +69,24 @@ namespace WulUi
         private static extern bool DestroyIcon(IntPtr hIcon);
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr hwnd, string pszSubAppName, string pszSubIdList);
 
         public static void SetCueBanner(TextBox box, string text)
         {
             try { if (box != null) SendMessage(box.Handle, 0x1501, (IntPtr)1, text); } catch { }
         }
 
-        public static void UseDarkTitleBar(Form form)
+        public static void SetDarkTitleBar(Form form, bool dark)
         {
-            try { if (form != null) { int on = 1; DwmSetWindowAttribute(form.Handle, 20, ref on, 4); } } catch { }
+            try { if (form != null) { int on = dark ? 1 : 0; DwmSetWindowAttribute(form.Handle, 20, ref on, 4); } } catch { }
+        }
+
+        public static void UseDarkTitleBar(Form form) { SetDarkTitleBar(form, true); }
+
+        public static void ApplyExplorerTheme(Control control, bool dark)
+        {
+            try { if (control != null && control.Handle != IntPtr.Zero) { SetWindowTheme(control.Handle, dark ? "DarkMode_Explorer" : "Explorer", null); } } catch { }
         }
 
         public static void EnableDoubleBuffering(Control control)
@@ -187,6 +196,7 @@ namespace WulUi
         private Color _textColor = Color.FromArgb(15, 23, 42);
         private Color _disabledFillColor = Color.FromArgb(241, 245, 249);
         private Color _disabledTextColor = Color.FromArgb(148, 163, 184);
+        private Color _disabledBorderColor = Color.FromArgb(226, 232, 240);
         private Color _focusColor = Color.FromArgb(59, 130, 246);
 
         public int CornerRadius { get { return _cornerRadius; } set { _cornerRadius = value; Invalidate(); } }
@@ -198,6 +208,7 @@ namespace WulUi
         public Color ButtonTextColor { get { return _textColor; } set { _textColor = value; Invalidate(); } }
         public Color DisabledFillColor { get { return _disabledFillColor; } set { _disabledFillColor = value; Invalidate(); } }
         public Color DisabledTextColor { get { return _disabledTextColor; } set { _disabledTextColor = value; Invalidate(); } }
+        public Color DisabledBorderColor { get { return _disabledBorderColor; } set { _disabledBorderColor = value; Invalidate(); } }
         public Color FocusColor { get { return _focusColor; } set { _focusColor = value; Invalidate(); } }
 
         public FlatButton()
@@ -226,7 +237,7 @@ namespace WulUi
             using (SolidBrush background = new SolidBrush(BackColor)) g.FillRectangle(background, ClientRectangle);
 
             Color fill = Enabled ? (_down ? PressedColor : (_hover ? HoverColor : FillColor)) : DisabledFillColor;
-            Color border = Enabled ? ButtonBorderColor : Color.FromArgb(226, 232, 240);
+            Color border = Enabled ? ButtonBorderColor : DisabledBorderColor;
             Color text = Enabled ? ButtonTextColor : DisabledTextColor;
 
             RectangleF rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
@@ -270,6 +281,7 @@ $script:InstallFile = Join-Path $script:DataDir 'gui-install.json'
 $script:SelectionFile = Join-Path $script:DataDir 'gui-selection.json'
 $script:AppUpdateCheckFile = Join-Path $script:DataDir 'gui-app-update-check.json'
 $script:AppUpdateInstallFile = Join-Path $script:DataDir 'gui-app-update-install.json'
+$script:RepairFile = Join-Path $script:DataDir 'gui-repair.json'
 $script:Busy = $false
 $script:Job = $null
 $script:JobKind = ''
@@ -303,6 +315,11 @@ $script:MoreLink = $null
 $script:MoreMenu = $null
 $script:UpdateNoticeDialog = $null
 $script:UpdateNoticeResult = 'close'
+$script:DiagnosticsDialog = $null
+$script:DiagnosticsUiControls = $null
+$script:DiagnosticsResult = 'close'
+$script:DiagnosticsLast = $null
+$script:PendingDiagnosticsOpen = $false
 $script:UpdateNoticeUrl = ''
 $script:HidingToTray = $false
 $script:TrayIcons = @{}
@@ -311,27 +328,8 @@ $script:ServiceStatusLabels = @()
 $script:OverviewSummaryLabel = $null
 $script:LogSearchBox = $null
 $script:UiToolTip = $null
-$script:UiPalette = @{
-    Background = [System.Drawing.Color]::FromArgb(244, 247, 251)
-    Surface = [System.Drawing.Color]::FromArgb(255, 255, 255)
-    SurfaceMuted = [System.Drawing.Color]::FromArgb(248, 250, 252)
-    Border = [System.Drawing.Color]::FromArgb(226, 232, 240)
-    BorderStrong = [System.Drawing.Color]::FromArgb(203, 213, 225)
-    Text = [System.Drawing.Color]::FromArgb(15, 23, 42)
-    Muted = [System.Drawing.Color]::FromArgb(100, 116, 139)
-    Faint = [System.Drawing.Color]::FromArgb(148, 163, 184)
-    Accent = [System.Drawing.Color]::FromArgb(37, 99, 235)
-    AccentHover = [System.Drawing.Color]::FromArgb(29, 78, 216)
-    AccentPressed = [System.Drawing.Color]::FromArgb(30, 64, 175)
-    Header = [System.Drawing.Color]::FromArgb(10, 22, 40)
-    HeaderHover = [System.Drawing.Color]::FromArgb(26, 43, 68)
-    HeaderPressed = [System.Drawing.Color]::FromArgb(38, 60, 92)
-    HeaderText = [System.Drawing.Color]::FromArgb(255, 255, 255)
-    HeaderMuted = [System.Drawing.Color]::FromArgb(165, 188, 219)
-    Success = [System.Drawing.Color]::FromArgb(21, 128, 61)
-    Warning = [System.Drawing.Color]::FromArgb(180, 83, 9)
-    Danger = [System.Drawing.Color]::FromArgb(185, 28, 28)
-}
+$script:UiPalette = $null
+$script:EffectiveUiTheme = 'light'
 $script:UiFontCache = @{}
 
 function Get-UiFont {
@@ -346,7 +344,259 @@ function Get-UiFont {
 }
 
 function Test-UiModalActive {
-    return [bool]($script:SelDialog -or $script:SettingsDialog -or $script:DataHistoryDialog -or $script:UpdateNoticeDialog)
+    return [bool]($script:SelDialog -or $script:SettingsDialog -or $script:DataHistoryDialog -or $script:UpdateNoticeDialog -or $script:DiagnosticsDialog)
+}
+
+function Get-UiSystemThemeMode {
+    try {
+        $pers = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'AppsUseLightTheme' -ErrorAction Stop
+        if ($null -ne $pers -and $null -ne $pers.AppsUseLightTheme -and [int]$pers.AppsUseLightTheme -eq 0) { return 'dark' }
+    } catch { }
+    return 'light'
+}
+
+function Resolve-UiEffectiveTheme {
+    param([string]$Preference = 'system')
+    $pref = ([string]$Preference).ToLowerInvariant()
+    if ($pref -eq 'light') { return 'light' }
+    if ($pref -eq 'dark') { return 'dark' }
+    return (Get-UiSystemThemeMode)
+}
+
+function Get-UiThemePalette {
+    param([string]$EffectiveTheme = 'light')
+    $p = @{}
+    if ($EffectiveTheme -eq 'dark') {
+        $p.Background = [System.Drawing.Color]::FromArgb(11, 18, 32)
+        $p.Surface = [System.Drawing.Color]::FromArgb(18, 27, 43)
+        $p.SurfaceMuted = [System.Drawing.Color]::FromArgb(23, 34, 53)
+        $p.Border = [System.Drawing.Color]::FromArgb(36, 50, 72)
+        $p.BorderStrong = [System.Drawing.Color]::FromArgb(55, 72, 98)
+        $p.Text = [System.Drawing.Color]::FromArgb(226, 232, 240)
+        $p.Muted = [System.Drawing.Color]::FromArgb(148, 163, 184)
+        $p.Faint = [System.Drawing.Color]::FromArgb(100, 116, 139)
+        $p.Accent = [System.Drawing.Color]::FromArgb(59, 130, 246)
+        $p.AccentHover = [System.Drawing.Color]::FromArgb(96, 165, 250)
+        $p.AccentPressed = [System.Drawing.Color]::FromArgb(37, 99, 235)
+        $p.Header = [System.Drawing.Color]::FromArgb(10, 22, 40)
+        $p.HeaderHover = [System.Drawing.Color]::FromArgb(26, 43, 68)
+        $p.HeaderPressed = [System.Drawing.Color]::FromArgb(38, 60, 92)
+        $p.HeaderText = [System.Drawing.Color]::FromArgb(255, 255, 255)
+        $p.HeaderMuted = [System.Drawing.Color]::FromArgb(165, 188, 219)
+        $p.Success = [System.Drawing.Color]::FromArgb(74, 222, 128)
+        $p.Warning = [System.Drawing.Color]::FromArgb(251, 191, 36)
+        $p.Danger = [System.Drawing.Color]::FromArgb(248, 113, 113)
+        $p.SecondaryText = [System.Drawing.Color]::FromArgb(148, 163, 184)
+        $p.PathText = [System.Drawing.Color]::FromArgb(226, 232, 240)
+        $p.DisabledFill = [System.Drawing.Color]::FromArgb(30, 41, 59)
+        $p.DisabledText = [System.Drawing.Color]::FromArgb(100, 116, 139)
+        $p.DangerSurface = [System.Drawing.Color]::FromArgb(52, 24, 28)
+        $p.DangerHover = [System.Drawing.Color]::FromArgb(72, 31, 36)
+        $p.DangerPressed = [System.Drawing.Color]::FromArgb(92, 38, 45)
+        $p.DangerBorder = [System.Drawing.Color]::FromArgb(122, 42, 46)
+        $p.LogWarning = [System.Drawing.Color]::FromArgb(196, 181, 253)
+    } else {
+        $p.Background = [System.Drawing.Color]::FromArgb(244, 247, 251)
+        $p.Surface = [System.Drawing.Color]::FromArgb(255, 255, 255)
+        $p.SurfaceMuted = [System.Drawing.Color]::FromArgb(248, 250, 252)
+        $p.Border = [System.Drawing.Color]::FromArgb(226, 232, 240)
+        $p.BorderStrong = [System.Drawing.Color]::FromArgb(203, 213, 225)
+        $p.Text = [System.Drawing.Color]::FromArgb(15, 23, 42)
+        $p.Muted = [System.Drawing.Color]::FromArgb(100, 116, 139)
+        $p.Faint = [System.Drawing.Color]::FromArgb(148, 163, 184)
+        $p.Accent = [System.Drawing.Color]::FromArgb(37, 99, 235)
+        $p.AccentHover = [System.Drawing.Color]::FromArgb(29, 78, 216)
+        $p.AccentPressed = [System.Drawing.Color]::FromArgb(30, 64, 175)
+        $p.Header = [System.Drawing.Color]::FromArgb(10, 22, 40)
+        $p.HeaderHover = [System.Drawing.Color]::FromArgb(26, 43, 68)
+        $p.HeaderPressed = [System.Drawing.Color]::FromArgb(38, 60, 92)
+        $p.HeaderText = [System.Drawing.Color]::FromArgb(255, 255, 255)
+        $p.HeaderMuted = [System.Drawing.Color]::FromArgb(165, 188, 219)
+        $p.Success = [System.Drawing.Color]::FromArgb(21, 128, 61)
+        $p.Warning = [System.Drawing.Color]::FromArgb(180, 83, 9)
+        $p.Danger = [System.Drawing.Color]::FromArgb(185, 28, 28)
+        $p.SecondaryText = [System.Drawing.Color]::FromArgb(107, 114, 128)
+        $p.PathText = [System.Drawing.Color]::FromArgb(31, 41, 55)
+        $p.DisabledFill = [System.Drawing.Color]::FromArgb(241, 245, 249)
+        $p.DisabledText = [System.Drawing.Color]::FromArgb(148, 163, 184)
+        $p.DangerSurface = [System.Drawing.Color]::FromArgb(254, 242, 242)
+        $p.DangerHover = [System.Drawing.Color]::FromArgb(254, 226, 226)
+        $p.DangerPressed = [System.Drawing.Color]::FromArgb(252, 213, 213)
+        $p.DangerBorder = [System.Drawing.Color]::FromArgb(252, 165, 165)
+        $p.LogWarning = [System.Drawing.Color]::FromArgb(124, 58, 237)
+    }
+    return $p
+}
+
+function Get-UiColorKey {
+    param($Color)
+    if ($null -eq $Color) { return '' }
+    try {
+        if ($Color.A -ne 255) { return '' }
+        return ([string]$Color.R + ',' + [string]$Color.G + ',' + [string]$Color.B)
+    } catch { return '' }
+}
+
+function New-UiColorMap {
+    param(
+        [hashtable]$OldPalette,
+        [hashtable]$NewPalette,
+        [string[]]$Roles
+    )
+    $map = New-Object 'System.Collections.Generic.Dictionary[string,System.Drawing.Color]'
+    foreach ($role in $Roles) {
+        if (-not $OldPalette.ContainsKey($role) -or -not $NewPalette.ContainsKey($role)) { continue }
+        $key = Get-UiColorKey -Color $OldPalette[$role]
+        if (-not $key) { continue }
+        if (-not $map.ContainsKey($key)) { $map[$key] = $NewPalette[$role] }
+    }
+    return ,$map
+}
+
+function Set-UiMappedColorProperty {
+    param(
+        $Object,
+        [string]$Property,
+        $Map
+    )
+    if (-not $Object -or -not $Map) { return }
+    try {
+        $color = $Object.$Property
+        $key = Get-UiColorKey -Color $color
+        if ($key -and $Map.ContainsKey($key)) { $Object.$Property = $Map[$key] }
+    } catch { }
+}
+
+function Update-UiControlColors {
+    param(
+        $Control,
+        $BackgroundMap,
+        $ForegroundMap
+    )
+    if (-not $Control) { return }
+    try {
+        Set-UiMappedColorProperty -Object $Control -Property 'BackColor' -Map $BackgroundMap
+        Set-UiMappedColorProperty -Object $Control -Property 'ForeColor' -Map $ForegroundMap
+    } catch { }
+    try {
+        if ($Control -is [WulUi.CardPanel]) {
+            Set-UiMappedColorProperty -Object $Control -Property 'CardColor' -Map $BackgroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'BorderColor' -Map $BackgroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'TitleColor' -Map $ForegroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'AccentColor' -Map $BackgroundMap
+        } elseif ($Control -is [WulUi.FlatButton]) {
+            Set-UiMappedColorProperty -Object $Control -Property 'FillColor' -Map $BackgroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'HoverColor' -Map $BackgroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'PressedColor' -Map $BackgroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'ButtonBorderColor' -Map $BackgroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'DisabledFillColor' -Map $BackgroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'DisabledBorderColor' -Map $BackgroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'ButtonTextColor' -Map $ForegroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'DisabledTextColor' -Map $ForegroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'FocusColor' -Map $ForegroundMap
+        }
+    } catch { }
+    try {
+        if ($Control -is [System.Windows.Forms.LinkLabel]) {
+            Set-UiMappedColorProperty -Object $Control -Property 'LinkColor' -Map $ForegroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'ActiveLinkColor' -Map $ForegroundMap
+            Set-UiMappedColorProperty -Object $Control -Property 'VisitedLinkColor' -Map $ForegroundMap
+        }
+    } catch { }
+    try {
+        if ($Control.HasChildren) {
+            foreach ($child in @($Control.Controls)) {
+                Update-UiControlColors -Control $child -BackgroundMap $BackgroundMap -ForegroundMap $ForegroundMap
+            }
+        }
+    } catch { }
+    try { $Control.Invalidate() } catch { }
+}
+
+function Update-UiControlWindowThemes {
+    param($Control, [bool]$Dark)
+    if (-not $Control) { return }
+    try {
+        if ($Control -is [System.Windows.Forms.TextBox] -or
+            $Control -is [System.Windows.Forms.RichTextBox] -or
+            $Control -is [System.Windows.Forms.ListBox] -or
+            $Control -is [System.Windows.Forms.CheckedListBox] -or
+            $Control -is [System.Windows.Forms.ListView] -or
+            $Control -is [System.Windows.Forms.TreeView] -or
+            $Control -is [System.Windows.Forms.ComboBox] -or
+            $Control -is [System.Windows.Forms.NumericUpDown] -or
+            $Control -is [System.Windows.Forms.DateTimePicker]) {
+            $null = $Control.Handle
+            [WulUi.Native]::ApplyExplorerTheme($Control, $Dark)
+        }
+    } catch { }
+    try {
+        if ($Control.HasChildren) {
+            foreach ($child in @($Control.Controls)) { Update-UiControlWindowThemes -Control $child -Dark $Dark }
+        }
+    } catch { }
+}
+
+function Reset-UiTrayIcons {
+    if (-not $script:UiPalette) { return }
+    if (-not $script:TrayIcons) { $script:TrayIcons = @{} }
+    try { $script:TrayIcons['Locked'] = New-UiStateIcon -Color $script:UiPalette.Success } catch { }
+    try { $script:TrayIcons['Unlocked'] = New-UiStateIcon -Color $script:UiPalette.Warning } catch { }
+    try { $script:TrayIcons['Mixed'] = New-UiStateIcon -Color $script:UiPalette.Danger } catch { }
+}
+
+function Set-UiDialogChrome {
+    param([System.Windows.Forms.Form]$Form)
+    if (-not $Form) { return }
+    try { $Form.ForeColor = $script:UiPalette.Text } catch { }
+    try { $null = $Form.Handle } catch { }
+    try { [WulUi.Native]::SetDarkTitleBar($Form, ($script:EffectiveUiTheme -eq 'dark')) } catch { }
+    try {
+        $Form.Add_Shown({
+            param($sender, $e)
+            try { [WulUi.Native]::SetDarkTitleBar($sender, ($script:EffectiveUiTheme -eq 'dark')) } catch { }
+            try { Update-UiControlWindowThemes -Control $sender -Dark ($script:EffectiveUiTheme -eq 'dark') } catch { }
+        })
+    } catch { }
+}
+
+function Update-UiTheme {
+    param([switch]$Force)
+    $preference = 'system'
+    try {
+        if ($script:Settings -and $script:Settings.PSObject.Properties['Theme'] -and $script:Settings.Theme) { $preference = [string]$script:Settings.Theme }
+    } catch { }
+    $effective = Resolve-UiEffectiveTheme -Preference $preference
+    if (-not $Force -and $script:UiPalette -and $script:EffectiveUiTheme -eq $effective) { return $false }
+    $newPalette = Get-UiThemePalette -EffectiveTheme $effective
+    $oldPalette = $script:UiPalette
+    if ($oldPalette) {
+        $bgRoles = @('Background', 'Surface', 'SurfaceMuted', 'Border', 'BorderStrong', 'Header', 'HeaderHover', 'HeaderPressed', 'DisabledFill', 'DangerSurface', 'DangerHover', 'DangerPressed', 'DangerBorder', 'Accent', 'AccentHover', 'AccentPressed', 'Success', 'Warning', 'Danger')
+        $fgRoles = @('Text', 'Muted', 'Faint', 'SecondaryText', 'PathText', 'HeaderText', 'HeaderMuted', 'DisabledText', 'Accent', 'AccentHover', 'AccentPressed', 'Success', 'Warning', 'Danger', 'LogWarning')
+        $bgMap = New-UiColorMap -OldPalette $oldPalette -NewPalette $newPalette -Roles $bgRoles
+        $fgMap = New-UiColorMap -OldPalette $oldPalette -NewPalette $newPalette -Roles $fgRoles
+        $forms = @()
+        try { $forms = @([System.Windows.Forms.Application]::OpenForms) } catch { }
+        foreach ($form in $forms) {
+            if (-not $form -or $form.IsDisposed) { continue }
+            try { Update-UiControlColors -Control $form -BackgroundMap $bgMap -ForegroundMap $fgMap } catch { }
+            try {
+                $isMain = $false
+                if ($script:Form -and ($form -eq $script:Form)) { $isMain = $true }
+                if ($isMain) { [WulUi.Native]::UseDarkTitleBar($form) }
+                else { [WulUi.Native]::SetDarkTitleBar($form, ($effective -eq 'dark')) }
+            } catch { }
+            try { Update-UiControlWindowThemes -Control $form -Dark ($effective -eq 'dark') } catch { }
+            try { $form.Invalidate($true) } catch { }
+        }
+    }
+    $script:EffectiveUiTheme = $effective
+    $script:UiPalette = $newPalette
+    try { Reset-UiTrayIcons } catch { }
+    if ($script:Form -and -not $script:Form.IsDisposed) {
+        try { Update-UiState } catch { }
+    }
+    return $true
 }
 
 function Set-UiButtonStyle {
@@ -359,8 +609,9 @@ function Set-UiButtonStyle {
     if ($null -eq $ParentColor) { $ParentColor = $script:UiPalette.Background }
     $Button.BackColor = $ParentColor
     $Button.CornerRadius = 10
-    $Button.DisabledFillColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
-    $Button.DisabledTextColor = [System.Drawing.Color]::FromArgb(148, 163, 184)
+    $Button.DisabledFillColor = $script:UiPalette.DisabledFill
+    $Button.DisabledTextColor = $script:UiPalette.DisabledText
+    $Button.DisabledBorderColor = $script:UiPalette.Border
     switch ($Style) {
         'Primary' {
             $Button.BorderThickness = 0
@@ -383,26 +634,26 @@ function Set-UiButtonStyle {
         'Ghost' {
             $Button.BorderThickness = 0
             $Button.FillColor = [System.Drawing.Color]::Transparent
-            $Button.HoverColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
-            $Button.PressedColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+            $Button.HoverColor = $script:UiPalette.DisabledFill
+            $Button.PressedColor = $script:UiPalette.Border
             $Button.ButtonTextColor = $script:UiPalette.Text
             $Button.ButtonBorderColor = [System.Drawing.Color]::Transparent
             $Button.FocusColor = $script:UiPalette.Accent
         }
         'Danger' {
             $Button.BorderThickness = 1
-            $Button.FillColor = [System.Drawing.Color]::FromArgb(254, 242, 242)
-            $Button.HoverColor = [System.Drawing.Color]::FromArgb(254, 226, 226)
-            $Button.PressedColor = [System.Drawing.Color]::FromArgb(252, 213, 213)
-            $Button.ButtonTextColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
-            $Button.ButtonBorderColor = [System.Drawing.Color]::FromArgb(252, 165, 165)
-            $Button.FocusColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
+            $Button.FillColor = $script:UiPalette.DangerSurface
+            $Button.HoverColor = $script:UiPalette.DangerHover
+            $Button.PressedColor = $script:UiPalette.DangerPressed
+            $Button.ButtonTextColor = $script:UiPalette.Danger
+            $Button.ButtonBorderColor = $script:UiPalette.DangerBorder
+            $Button.FocusColor = $script:UiPalette.Danger
         }
         default {
             $Button.BorderThickness = 1
             $Button.FillColor = $script:UiPalette.Surface
-            $Button.HoverColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
-            $Button.PressedColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+            $Button.HoverColor = $script:UiPalette.DisabledFill
+            $Button.PressedColor = $script:UiPalette.Border
             $Button.ButtonTextColor = $script:UiPalette.Text
             $Button.ButtonBorderColor = $script:UiPalette.BorderStrong
             $Button.FocusColor = $script:UiPalette.Accent
@@ -424,6 +675,12 @@ function Set-UiChildBackground {
             $child -is [System.Windows.Forms.NumericUpDown] -or
             $child -is [System.Windows.Forms.DateTimePicker]) {
             try { $child.BackColor = $Color } catch { }
+        }
+        if ($child -is [System.Windows.Forms.CheckBox] -or
+            $child -is [System.Windows.Forms.RadioButton] -or
+            $child -is [System.Windows.Forms.NumericUpDown] -or
+            $child -is [System.Windows.Forms.DateTimePicker]) {
+            try { $child.ForeColor = $script:UiPalette.Text } catch { }
         }
         if ($child.HasChildren) { Set-UiChildBackground -Container $child -Color $Color }
     }
@@ -761,6 +1018,8 @@ function Show-UpdateSelection {
     $script:SelList.Location = New-Object System.Drawing.Point(16, $listY)
     $script:SelList.Size = New-Object System.Drawing.Size(588, $listHeight)
     $script:SelList.CheckOnClick = $true
+    $script:SelList.BackColor = $script:UiPalette.Surface
+    $script:SelList.ForeColor = $script:UiPalette.Text
     $script:SelList.HorizontalScrollbar = $true
     $script:SelList.IntegralHeight = $false
     $script:SelDialog.Controls.Add($script:SelList)
@@ -882,6 +1141,7 @@ function Show-UpdateSelection {
         }
     })
 
+    Set-UiDialogChrome -Form $script:SelDialog
     [void]$script:SelDialog.ShowDialog($script:Form)
     $result = $script:SelResult
     $script:SelAutoRestart = $false
@@ -1043,6 +1303,7 @@ function Check-UiJob {
             'install' { Show-InstallResult }
             'appcheck' { Show-AppUpdateCheckResult }
             'appinstall' { Show-AppUpdateInstallResult }
+            'repair' { Show-UpdateRepairResult }
             default {
                 if (-not $script:Form.Visible -and $script:Tray) {
                     $st = Get-OverallState
@@ -1129,7 +1390,7 @@ function Show-ShortcutHelp {
         '',
         'F1            显示此帮助',
         'F5            刷新状态',
-        'F6            锁状态自检',
+        'F6            诊断与修复（含自动查找）',
         'F7            开启/关闭每月更新提醒',
         'F8            设置...',
         'Ctrl+F        筛选最近操作日志',
@@ -1138,7 +1399,7 @@ function Show-ShortcutHelp {
         'Ctrl+U        永久解锁',
         'Ctrl+Shift+U  检查软件更新',
         '',
-        '“更多...”菜单中还有：设置、锁状态自检、每月更新提醒、卸载 WinUpdateLock。'
+        '“更多...”菜单中还有：设置、诊断与修复、每月更新提醒、卸载 WinUpdateLock。'
     )
     Show-UiMessage ($lines -join [Environment]::NewLine) 'WinUpdateLock - 快捷键' 'Information'
 }
@@ -1166,6 +1427,7 @@ function Update-SettingsLauncherHint {
 }
 
 function Show-SettingsDialog {
+    $script:PendingDiagnosticsOpen = $false
     $settings = $script:Settings
     if (-not $settings) { try { $settings = Read-AppSettings } catch { $settings = Get-DefaultAppSettings } }
     $script:SettingsDialog = New-Object System.Windows.Forms.Form
@@ -1184,11 +1446,58 @@ function Show-SettingsDialog {
     $script:SettingsUiControls = $controls
 
     $info = New-Object System.Windows.Forms.Label
-    $info.Text = '设置保存在 ' + $script:SettingsFile + '。保存后立即生效。'
+    $info.Text = '设置保存在 ' + $script:SettingsFile + '。'
     $info.Location = New-Object System.Drawing.Point(20, 14)
-    $info.AutoSize = $true
-    $info.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $info.AutoSize = $false
+    $info.Size = New-Object System.Drawing.Size(342, 20)
+    $info.AutoEllipsis = $true
+    $info.ForeColor = $script:UiPalette.SecondaryText
     $dlg.Controls.Add($info)
+    $settingsTip = New-Object System.Windows.Forms.ToolTip
+    $settingsTip.SetToolTip($info, ('设置保存在 ' + $script:SettingsFile + '；保存后立即生效。'))
+
+    $themeLabel = New-Object System.Windows.Forms.Label
+    $themeLabel.Text = '主题'
+    $themeLabel.Location = New-Object System.Drawing.Point(382, 14)
+    $themeLabel.AutoSize = $true
+    $themeLabel.ForeColor = $script:UiPalette.SecondaryText
+    $dlg.Controls.Add($themeLabel)
+
+    $themeSystem = New-Object System.Windows.Forms.RadioButton
+    $themeSystem.Name = 'ThemeSystem'
+    $themeSystem.Text = '跟随系统'
+    $themeSystem.Location = New-Object System.Drawing.Point(424, 11)
+    $themeSystem.AutoSize = $true
+    $themeSystem.BackColor = $script:UiPalette.Background
+    $themeSystem.ForeColor = $script:UiPalette.Text
+    $dlg.Controls.Add($themeSystem)
+    $controls.ThemeSystem = $themeSystem
+
+    $themeLight = New-Object System.Windows.Forms.RadioButton
+    $themeLight.Name = 'ThemeLight'
+    $themeLight.Text = '浅色'
+    $themeLight.Location = New-Object System.Drawing.Point(516, 11)
+    $themeLight.AutoSize = $true
+    $themeLight.BackColor = $script:UiPalette.Background
+    $themeLight.ForeColor = $script:UiPalette.Text
+    $dlg.Controls.Add($themeLight)
+    $controls.ThemeLight = $themeLight
+
+    $themeDark = New-Object System.Windows.Forms.RadioButton
+    $themeDark.Name = 'ThemeDark'
+    $themeDark.Text = '深色'
+    $themeDark.Location = New-Object System.Drawing.Point(572, 11)
+    $themeDark.AutoSize = $true
+    $themeDark.BackColor = $script:UiPalette.Background
+    $themeDark.ForeColor = $script:UiPalette.Text
+    $dlg.Controls.Add($themeDark)
+    $controls.ThemeDark = $themeDark
+
+    $themeChoice = 'system'
+    if ($settings.PSObject.Properties['Theme'] -and $settings.Theme) { $themeChoice = ([string]$settings.Theme).ToLowerInvariant() }
+    if ($themeChoice -eq 'light') { $themeLight.Checked = $true }
+    elseif ($themeChoice -eq 'dark') { $themeDark.Checked = $true }
+    else { $themeSystem.Checked = $true }
 
     $startupGroup = New-Object WulUi.CardPanel
     $startupGroup.Title = '启动与后台'
@@ -1217,7 +1526,7 @@ function Show-SettingsDialog {
     $startupDesc.Location = New-Object System.Drawing.Point(34, 50)
     $startupDesc.AutoSize = $true
     $startupDesc.MaximumSize = New-Object System.Drawing.Size(550, 0)
-    $startupDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $startupDesc.ForeColor = $script:UiPalette.SecondaryText
     $startupGroup.Controls.Add($startupDesc)
 
     $closeTrayCheck = New-Object System.Windows.Forms.CheckBox
@@ -1234,7 +1543,7 @@ function Show-SettingsDialog {
     $closeTrayDesc.Location = New-Object System.Drawing.Point(34, 108)
     $closeTrayDesc.AutoSize = $true
     $closeTrayDesc.MaximumSize = New-Object System.Drawing.Size(550, 0)
-    $closeTrayDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $closeTrayDesc.ForeColor = $script:UiPalette.SecondaryText
     $startupGroup.Controls.Add($closeTrayDesc)
 
     $launcherGroup = New-Object WulUi.CardPanel
@@ -1255,7 +1564,7 @@ function Show-SettingsDialog {
     $launcherDesc.Location = New-Object System.Drawing.Point(16, 22)
     $launcherDesc.AutoSize = $true
     $launcherDesc.MaximumSize = New-Object System.Drawing.Size(560, 0)
-    $launcherDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $launcherDesc.ForeColor = $script:UiPalette.SecondaryText
     $launcherGroup.Controls.Add($launcherDesc)
 
     $launcherNone = New-Object System.Windows.Forms.RadioButton
@@ -1288,7 +1597,7 @@ function Show-SettingsDialog {
     $launcherPathLabel.Location = New-Object System.Drawing.Point(34, 142)
     $launcherPathLabel.AutoSize = $true
     $launcherPathLabel.MaximumSize = New-Object System.Drawing.Size(550, 0)
-    $launcherPathLabel.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $launcherPathLabel.ForeColor = $script:UiPalette.SecondaryText
     $launcherGroup.Controls.Add($launcherPathLabel)
     $controls.LauncherPathLabel = $launcherPathLabel
 
@@ -1351,36 +1660,53 @@ function Show-SettingsDialog {
     $timeLabel.AutoSize = $true
     $reminderGroup.Controls.Add($timeLabel)
 
-    $reminderTime = New-Object System.Windows.Forms.DateTimePicker
-    $reminderTime.Name = 'ReminderTime'
-    $reminderTime.Format = [System.Windows.Forms.DateTimePickerFormat]::Custom
-    $reminderTime.CustomFormat = 'HH:mm'
-    $reminderTime.ShowUpDown = $true
-    $reminderTime.Location = New-Object System.Drawing.Point(222, 58)
-    $reminderTime.Size = New-Object System.Drawing.Size(90, 25)
     $timeValue = '10:00'
     try { $timeValue = ConvertTo-UpdateReminderTime -Time ([string]$settings.ReminderTime) } catch { }
     $timeParts = $timeValue.Split(':')
-    $reminderTime.Value = (Get-Date).Date.AddHours([int]$timeParts[0]).AddMinutes([int]$timeParts[1])
-    $reminderGroup.Controls.Add($reminderTime)
-    $controls.ReminderTime = $reminderTime
+    $reminderHour = New-Object System.Windows.Forms.NumericUpDown
+    $reminderHour.Name = 'ReminderHour'
+    $reminderHour.Minimum = 0
+    $reminderHour.Maximum = 23
+    $reminderHour.Value = [decimal][int]$timeParts[0]
+    $reminderHour.Location = New-Object System.Drawing.Point(222, 58)
+    $reminderHour.Size = New-Object System.Drawing.Size(48, 25)
+    $reminderGroup.Controls.Add($reminderHour)
+    $controls.ReminderHour = $reminderHour
+
+    $timeColon = New-Object System.Windows.Forms.Label
+    $timeColon.Text = ':'
+    $timeColon.Location = New-Object System.Drawing.Point(274, 62)
+    $timeColon.AutoSize = $true
+    $reminderGroup.Controls.Add($timeColon)
+
+    $reminderMinute = New-Object System.Windows.Forms.NumericUpDown
+    $reminderMinute.Name = 'ReminderMinute'
+    $reminderMinute.Minimum = 0
+    $reminderMinute.Maximum = 59
+    $reminderMinute.Value = [decimal][int]$timeParts[1]
+    $reminderMinute.Location = New-Object System.Drawing.Point(284, 58)
+    $reminderMinute.Size = New-Object System.Drawing.Size(48, 25)
+    $reminderGroup.Controls.Add($reminderMinute)
+    $controls.ReminderMinute = $reminderMinute
 
     $reminderDesc = New-Object System.Windows.Forms.Label
     $reminderDesc.Text = '提醒由计划任务 WinUpdateLock-Reminder 运行；窗口会显示锁状态自检结果，不会自动安装更新或改变锁定状态。'
     $reminderDesc.Location = New-Object System.Drawing.Point(34, 100)
     $reminderDesc.AutoSize = $true
     $reminderDesc.MaximumSize = New-Object System.Drawing.Size(550, 0)
-    $reminderDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $reminderDesc.ForeColor = $script:UiPalette.SecondaryText
     $reminderGroup.Controls.Add($reminderDesc)
 
     $reminderCheck.Add_CheckedChanged({
         $c = $script:SettingsUiControls
         if (-not $c) { return }
         $c.ReminderDay.Enabled = $c.ReminderCheck.Checked
-        $c.ReminderTime.Enabled = $c.ReminderCheck.Checked
+        $c.ReminderHour.Enabled = $c.ReminderCheck.Checked
+        $c.ReminderMinute.Enabled = $c.ReminderCheck.Checked
     })
     $reminderDay.Enabled = $reminderCheck.Checked
-    $reminderTime.Enabled = $reminderCheck.Checked
+    $reminderHour.Enabled = $reminderCheck.Checked
+    $reminderMinute.Enabled = $reminderCheck.Checked
 
     Set-UiChildBackground -Container $startupGroup -Color $script:UiPalette.Surface
     Set-UiChildBackground -Container $launcherGroup -Color $script:UiPalette.Surface
@@ -1394,6 +1720,23 @@ function Show-SettingsDialog {
     $dataBtn.Add_Click({ Show-DataHistoryDialog })
     Set-UiButtonStyle -Button $dataBtn -Style 'Secondary'
     $dlg.Controls.Add($dataBtn)
+
+    $diagnosticsBtn = New-Object WulUi.FlatButton
+    $diagnosticsBtn.Name = 'SettingsDiagnostics'
+    $diagnosticsBtn.Text = '诊断与修复...'
+    $diagnosticsBtn.Location = New-Object System.Drawing.Point(156, 570)
+    $diagnosticsBtn.Size = New-Object System.Drawing.Size(128, 32)
+    $diagnosticsBtn.Add_Click({
+        $ans = [System.Windows.Forms.MessageBox]::Show('将关闭设置并打开诊断与修复窗口。尚未保存的设置更改不会保留。是否继续？', 'WinUpdateLock - 设置', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        $script:PendingDiagnosticsOpen = $true
+        if ($script:SettingsDialog) {
+            $script:SettingsDialog.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+            $script:SettingsDialog.Close()
+        }
+    })
+    Set-UiButtonStyle -Button $diagnosticsBtn -Style 'Secondary'
+    $dlg.Controls.Add($diagnosticsBtn)
 
     $saveBtn = New-Object WulUi.FlatButton
     $saveBtn.Name = 'SettingsSave'
@@ -1421,13 +1764,17 @@ function Show-SettingsDialog {
         if (-not $c) { return }
         $errors = New-Object System.Collections.Generic.List[string]
         $timeText = '10:00'
-        try { $timeText = $c.ReminderTime.Value.ToString('HH:mm') } catch { $errors.Add('读取提醒时间失败: ' + $_.Exception.Message) }
+        try { $timeText = ('{0:D2}:{1:D2}' -f [int]$c.ReminderHour.Value, [int]$c.ReminderMinute.Value) } catch { $errors.Add('读取提醒时间失败: ' + $_.Exception.Message) }
         $dayNumber = [int]$c.ReminderDay.Value
+        $themeChoice = 'system'
+        if ($c.ThemeLight.Checked) { $themeChoice = 'light' }
+        elseif ($c.ThemeDark.Checked) { $themeChoice = 'dark' }
         $desired = [pscustomobject]@{
             CloseToTray = [bool]$c.CloseTrayCheck.Checked
             ReminderDay = $dayNumber
             ReminderTime = $timeText
             LogDir = [string]$script:LogDir
+            Theme = $themeChoice
         }
         $saved = $null
         $savedOk = $false
@@ -1481,10 +1828,15 @@ function Show-SettingsDialog {
     $dlg.CancelButton = $cancelBtn
 
     Update-SettingsLauncherHint
+    Set-UiDialogChrome -Form $dlg
     [void]$dlg.ShowDialog($script:Form)
     try { $dlg.Dispose() } catch { }
     $script:SettingsDialog = $null
     $script:SettingsUiControls = $null
+    $pendingDiagnostics = [bool]$script:PendingDiagnosticsOpen
+    $script:PendingDiagnosticsOpen = $false
+    try { [void](Update-UiTheme) } catch { }
+    if ($pendingDiagnostics) { Invoke-DiagnosticsFromUi }
 }
 
 function Format-UpdateLogSize {
@@ -1573,7 +1925,7 @@ function Show-DataHistoryDialog {
     $info.Text = '数据与历史 — 以下操作会立即生效。'
     $info.Location = New-Object System.Drawing.Point(20, 14)
     $info.AutoSize = $true
-    $info.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $info.ForeColor = $script:UiPalette.SecondaryText
     $dlg.Controls.Add($info)
 
     $locationGroup = New-Object WulUi.CardPanel
@@ -1595,7 +1947,7 @@ function Show-DataHistoryDialog {
     $pathLabel.Location = New-Object System.Drawing.Point(16, 32)
     $pathLabel.Size = New-Object System.Drawing.Size(318, 38)
     $pathLabel.AutoEllipsis = $true
-    $pathLabel.ForeColor = [System.Drawing.Color]::FromArgb(31, 41, 55)
+    $pathLabel.ForeColor = $script:UiPalette.PathText
     $locationGroup.Controls.Add($pathLabel)
 
     $openBtn = New-Object WulUi.FlatButton
@@ -1627,7 +1979,7 @@ function Show-DataHistoryDialog {
     $locationDesc.Location = New-Object System.Drawing.Point(16, 82)
     $locationDesc.AutoSize = $true
     $locationDesc.MaximumSize = New-Object System.Drawing.Size(570, 0)
-    $locationDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $locationDesc.ForeColor = $script:UiPalette.SecondaryText
     $locationGroup.Controls.Add($locationDesc)
 
     $historyGroup = New-Object WulUi.CardPanel
@@ -1659,9 +2011,9 @@ function Show-DataHistoryDialog {
     Set-UiButtonStyle -Button $clearBtn -Style 'Danger' -ParentColor $script:UiPalette.Surface
     $historyGroup.Controls.Add($clearBtn)
 
-    $colorInfo = [System.Drawing.Color]::FromArgb(37, 99, 235)
-    $colorWarn = [System.Drawing.Color]::FromArgb(124, 58, 237)
-    $colorError = [System.Drawing.Color]::FromArgb(180, 83, 9)
+    $colorInfo = $script:UiPalette.Accent
+    $colorWarn = $script:UiPalette.LogWarning
+    $colorError = $script:UiPalette.Warning
 
     $barInfo = New-Object System.Windows.Forms.Panel
     $barInfo.Location = New-Object System.Drawing.Point(16, 64)
@@ -1700,7 +2052,7 @@ function Show-DataHistoryDialog {
     $historyDesc.Location = New-Object System.Drawing.Point(16, 112)
     $historyDesc.AutoSize = $true
     $historyDesc.MaximumSize = New-Object System.Drawing.Size(570, 0)
-    $historyDesc.ForeColor = [System.Drawing.Color]::FromArgb(107, 114, 128)
+    $historyDesc.ForeColor = $script:UiPalette.SecondaryText
     $historyGroup.Controls.Add($historyDesc)
 
     Set-UiChildBackground -Container $locationGroup -Color $script:UiPalette.Surface
@@ -1794,6 +2146,7 @@ function Show-DataHistoryDialog {
     })
 
     Update-DataHistoryUi
+    Set-UiDialogChrome -Form $dlg
     try {
         if ($script:SettingsDialog) { [void]$dlg.ShowDialog($script:SettingsDialog) }
         else { [void]$dlg.ShowDialog($script:Form) }
@@ -1804,32 +2157,401 @@ function Show-DataHistoryDialog {
     }
 }
 
-function Invoke-LockSelfCheckFromUi {
-    if ($script:Busy -or (Test-UiModalActive)) { return }
-    $r = $null
-    try {
-        $script:Form.UseWaitCursor = $true
-        $r = Get-LockSelfCheck
-    } catch {
-        Show-UiMessage ('锁状态自检失败: ' + $_.Exception.Message) 'WinUpdateLock - 锁状态自检' 'Error'
-        return
-    } finally {
-        $script:Form.UseWaitCursor = $false
+function Get-UpdateUiStateText {
+    param([string]$State)
+    if ($State -eq 'Locked') { return '已锁定（Windows 更新已停用）' }
+    if ($State -eq 'Unlocked') { return '未锁定（Windows 更新正常运转）' }
+    return '混合状态（部分锁定，建议修复）'
+}
+
+function Get-UpdateRepairModeText {
+    param([string]$Mode)
+    switch ($Mode) {
+        'Reapply' { return '重新应用锁定并保留现有备份' }
+        'Rebuild' { return '先永久解锁恢复 Windows 默认，再重新锁定并建立新备份' }
+        'Relock' { return '重新锁定并建立新备份' }
+        default { return '无需修复' }
     }
-    if (-not $r) { return }
-    $lines = @()
-    $lines += ('当前状态: ' + $r.State)
-    if ($r.Healthy) {
-        $lines += '自检通过：服务、更新任务、策略、服务键 ACL 和备份均正常。'
+}
+
+function Format-UpdateDiscoveryReport {
+    param($Diagnostics)
+    if (-not $Diagnostics) { return '尚未诊断。' }
+    $d = $Diagnostics.Discovery
+    if (-not $d) {
+        $msg = '自动查找不可用。'
+        if ($Diagnostics.DiscoveryError) { $msg += [Environment]::NewLine + [Environment]::NewLine + [string]$Diagnostics.DiscoveryError }
+        return $msg
+    }
+    $lines = New-Object System.Collections.Generic.List[string]
+    [void]$lines.Add('自动查找已扫描 Windows 更新相关服务、计划任务和策略。')
+    [void]$lines.Add('')
+    $services = @($d.Services)
+    $extraServices = @($services | Where-Object { -not $_.IsBaseline })
+    [void]$lines.Add('服务：共 ' + $services.Count + ' 个（额外 ' + $extraServices.Count + ' 个）')
+    foreach ($s in $extraServices) { [void]$lines.Add('  额外服务：' + [string]$s.Name + '（' + [string]$s.StartType + '）') }
+    $tasks = @($d.Tasks)
+    $baselineTasks = @($tasks | Where-Object { $_.IsBaseline })
+    $extraTasks = @($tasks | Where-Object { -not $_.IsBaseline })
+    [void]$lines.Add('计划任务：共 ' + $tasks.Count + ' 个（内置 ' + $baselineTasks.Count + ' 个，额外 ' + $extraTasks.Count + ' 个）')
+    foreach ($t in $extraTasks) { [void]$lines.Add('  额外任务：' + [string]$t.TaskPath + [string]$t.TaskName + '（' + [string]$t.State + '）') }
+    $policies = @($d.Policies)
+    $extraPolicies = @($policies | Where-Object { -not $_.IsBaseline })
+    [void]$lines.Add('策略：共 ' + $policies.Count + ' 个（额外 ' + $extraPolicies.Count + ' 个；额外策略仅展示，不自动改写）')
+    foreach ($p in $extraPolicies) { [void]$lines.Add('  额外策略：' + [string]$p.Name + ' = ' + [string]$p.Value) }
+    if ($extraServices.Count -eq 0 -and $extraTasks.Count -eq 0 -and $extraPolicies.Count -eq 0) { [void]$lines.Add('没有发现额外的更新组件。') }
+    if (-not $d.Complete) {
+        [void]$lines.Add('')
+        [void]$lines.Add('注意：本次自动查找不完整。需要管理员权限，并确保服务注册表、策略树和任务计划程序目录可访问；自动修复会被禁用，锁定/更新模式会保留上一次完整查找到的目标。')
+    } elseif (-not ($d.PSObject.Properties['Saved'] -and [bool]$d.Saved)) {
+        [void]$lines.Add('')
+        [void]$lines.Add('注意：本次自动查找结果未能保存到 discovery.json；自动修复会被禁用，后续进程可能仍使用旧目标。')
+    }
+    $errors = @($d.Errors)
+    if ($errors.Count -gt 0) {
+        [void]$lines.Add('')
+        [void]$lines.Add('查找提示：')
+        foreach ($e in ($errors | Select-Object -First 5)) { [void]$lines.Add('  · ' + [string]$e) }
+    }
+    [void]$lines.Add('')
+    [void]$lines.Add('新发现的额外任务和服务会自动纳入发现后的锁定/修复目标；内置服务、任务和锁定策略仍按原规则处理。')
+    return ($lines -join [Environment]::NewLine)
+}
+
+function Format-UpdateDiagnosticsReport {
+    param($Diagnostics)
+    if (-not $Diagnostics) { return '尚未诊断。' }
+    $lines = New-Object System.Collections.Generic.List[string]
+    [void]$lines.Add('当前状态：' + (Get-UpdateUiStateText -State ([string]$Diagnostics.State)))
+    $adminText = '否'
+    if ($Diagnostics.IsAdmin) { $adminText = '是' }
+    [void]$lines.Add('管理员权限：' + $adminText)
+    $backupText = '缺失、损坏或不完整'
+    if ($Diagnostics.BackupValid) { $backupText = '完整可用' }
+    [void]$lines.Add('备份文件：' + $backupText)
+    if ($Diagnostics.UpdateMode) { [void]$lines.Add('更新模式：进行中（完成或取消更新后才能修复）') }
+    [void]$lines.Add('')
+    $sc = $Diagnostics.SelfCheck
+    if ($sc -and $sc.Healthy) {
+        [void]$lines.Add('自检结果：通过，未发现问题。')
+    } elseif ($sc) {
+        [void]$lines.Add('发现问题（' + [int]$sc.IssueCount + '）：')
+        foreach ($issue in @($sc.Issues)) { [void]$lines.Add('  · ' + [string]$issue) }
     } else {
-        $lines += ('发现 ' + [int]$r.IssueCount + ' 个问题：')
-        foreach ($issue in @($r.Issues)) { $lines += (' - ' + [string]$issue) }
-        $lines += ''
-        $lines += '如需恢复锁定，请点击主窗口的“锁定更新”；如果备份文件缺失或损坏，请先点击“永久解锁”恢复系统默认，再重新锁定。'
+        [void]$lines.Add('自检结果不可用。')
     }
+    [void]$lines.Add('')
+    if ($Diagnostics.Repairable) {
+        [void]$lines.Add('修复方式：' + (Get-UpdateRepairModeText -Mode ([string]$Diagnostics.RepairMode)) + '。')
+        [void]$lines.Add('点击“修复...”会按上述方式执行，完成后重新校验。')
+    } else {
+        [void]$lines.Add('修复提示：' + [string]$Diagnostics.RepairBlockedReason)
+    }
+    try { [void]$lines.Add('诊断时间：' + ([datetime]$Diagnostics.CheckedAt).ToString('yyyy-MM-dd HH:mm:ss')) } catch { }
+    return ($lines -join [Environment]::NewLine)
+}
+
+function Update-DiagnosticsDialogView {
+    param($Diagnostics, [string]$ErrorMessage = '')
+    $c = $script:DiagnosticsUiControls
+    if (-not $c) { return }
+    $script:DiagnosticsLast = $Diagnostics
+    if (-not $Diagnostics) {
+        $text = '诊断失败。'
+        if ($ErrorMessage) { $text = '诊断失败：' + $ErrorMessage }
+        try {
+            $c.AutoFindBox.Text = $text
+            $c.DiagnosticsBox.Text = $text
+            $c.StatusLabel.Text = '诊断失败'
+            $c.StatusLabel.ForeColor = $script:UiPalette.Danger
+            $c.StatusCard.AccentColor = $script:UiPalette.Danger
+            $c.RepairButton.Enabled = $false
+            $c.ScanButton.Enabled = $true
+        } catch { }
+        return
+    }
+    try { $c.AutoFindBox.Text = (Format-UpdateDiscoveryReport -Diagnostics $Diagnostics) } catch { $c.AutoFindBox.Text = ('格式化自动查找结果失败: ' + $_.Exception.Message) }
+    try { $c.DiagnosticsBox.Text = (Format-UpdateDiagnosticsReport -Diagnostics $Diagnostics) } catch { $c.DiagnosticsBox.Text = ('格式化诊断结果失败: ' + $_.Exception.Message) }
+    try {
+        $state = [string]$Diagnostics.State
+        $stateColor = $script:UiPalette.Danger
+        if ($state -eq 'Locked') { $stateColor = $script:UiPalette.Success }
+        elseif ($state -eq 'Unlocked') { $stateColor = $script:UiPalette.Warning }
+        $c.StatusLabel.Text = (Get-UpdateUiStateText -State $state)
+        $c.StatusLabel.ForeColor = $stateColor
+        $c.StatusCard.AccentColor = $stateColor
+        $c.RepairButton.Enabled = [bool]$Diagnostics.Repairable
+        $c.ScanButton.Enabled = $true
+        try { $c.AutoFindBox.SelectionStart = 0; $c.AutoFindBox.ScrollToCaret() } catch { }
+        try { $c.DiagnosticsBox.SelectionStart = 0; $c.DiagnosticsBox.ScrollToCaret() } catch { }
+    } catch { }
+}
+
+function Update-DiagnosticsDialogData {
+    $c = $script:DiagnosticsUiControls
+    if (-not $c) { return }
+    try {
+        $c.ScanButton.Enabled = $false
+        $c.RepairButton.Enabled = $false
+        $c.StatusLabel.Text = '正在自动查找与诊断...'
+        $c.StatusLabel.ForeColor = $script:UiPalette.Accent
+        $c.StatusCard.AccentColor = $script:UiPalette.Accent
+        $c.AutoFindBox.Text = '正在自动查找 Windows 更新相关服务、计划任务和策略...'
+        $c.DiagnosticsBox.Text = '正在检查锁定状态、策略、ACL 和备份...'
+        if ($c.Dialog) { $c.Dialog.UseWaitCursor = $true }
+    } catch { }
+    try {
+        $result = Get-UpdateDiagnostics
+        Update-DiagnosticsDialogView -Diagnostics $result
+    } catch {
+        Update-DiagnosticsDialogView -Diagnostics $null -ErrorMessage ([string]$_.Exception.Message)
+    } finally {
+        try { if ($c.Dialog) { $c.Dialog.UseWaitCursor = $false } } catch { }
+        try { $c.ScanButton.Enabled = $true } catch { }
+    }
+}
+
+function Show-DiagnosticsDialog {
+    $script:DiagnosticsResult = 'close'
+    $script:DiagnosticsLast = $null
+    $dlg = New-Object System.Windows.Forms.Form
+    $script:DiagnosticsDialog = $dlg
+    $dlg.Text = 'WinUpdateLock 诊断与修复'
+    $dlg.ClientSize = New-Object System.Drawing.Size(700, 600)
+    $dlg.StartPosition = 'CenterParent'
+    $dlg.FormBorderStyle = 'FixedDialog'
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.ShowInTaskbar = $false
+    $dlg.BackColor = $script:UiPalette.Background
+    $dlg.ForeColor = $script:UiPalette.Text
+    $dlg.Font = Get-UiFont 9.5
+    $dlg.Icon = $script:AppIcon
+    $controls = @{}
+    $controls.Dialog = $dlg
+    $script:DiagnosticsUiControls = $controls
+
+    $info = New-Object System.Windows.Forms.Label
+    $info.Text = '自动查找 Windows 更新相关服务/任务/策略，并检查锁定状态；可自动修复漂移。'
+    $info.Location = New-Object System.Drawing.Point(20, 14)
+    $info.AutoSize = $true
+    $info.ForeColor = $script:UiPalette.SecondaryText
+    $dlg.Controls.Add($info)
+
+    $statusCard = New-Object WulUi.CardPanel
+    $statusCard.Location = New-Object System.Drawing.Point(16, 42)
+    $statusCard.Size = New-Object System.Drawing.Size(668, 72)
+    $statusCard.BackColor = $script:UiPalette.Background
+    $statusCard.CardColor = $script:UiPalette.Surface
+    $statusCard.BorderColor = $script:UiPalette.Border
+    $statusCard.CornerRadius = 14
+    $statusCard.AccentWidth = 4
+    $statusCard.AccentColor = $script:UiPalette.Accent
+    $dlg.Controls.Add($statusCard)
+    $controls.StatusCard = $statusCard
+
+    $statusCaption = New-Object System.Windows.Forms.Label
+    $statusCaption.Text = '当前状态'
+    $statusCaption.Location = New-Object System.Drawing.Point(22, 10)
+    $statusCaption.AutoSize = $true
+    $statusCaption.BackColor = $script:UiPalette.Surface
+    $statusCaption.ForeColor = $script:UiPalette.Muted
+    $statusCard.Controls.Add($statusCaption)
+
+    $statusLabel = New-Object System.Windows.Forms.Label
+    $statusLabel.Text = '正在扫描...'
+    $statusLabel.Location = New-Object System.Drawing.Point(22, 28)
+    $statusLabel.AutoSize = $true
+    $statusLabel.BackColor = $script:UiPalette.Surface
+    $statusLabel.ForeColor = $script:UiPalette.Accent
+    $statusLabel.Font = Get-UiFont 13 -Bold
+    $statusCard.Controls.Add($statusLabel)
+    $controls.StatusLabel = $statusLabel
+
+    $autoCard = New-Object WulUi.CardPanel
+    $autoCard.Title = '自动查找'
+    $autoCard.Location = New-Object System.Drawing.Point(16, 124)
+    $autoCard.Size = New-Object System.Drawing.Size(668, 164)
+    $autoCard.BackColor = $script:UiPalette.Background
+    $autoCard.CardColor = $script:UiPalette.Surface
+    $autoCard.BorderColor = $script:UiPalette.Border
+    $autoCard.CornerRadius = 14
+    $autoCard.TitleColor = $script:UiPalette.Text
+    $autoCard.TitleFont = Get-UiFont 9.5 -Bold
+    $autoCard.TitleLocation = New-Object System.Drawing.Point(18, 6)
+    $dlg.Controls.Add($autoCard)
+
+    $autoBox = New-Object System.Windows.Forms.TextBox
+    $autoBox.Name = 'AutoFindBox'
+    $autoBox.Location = New-Object System.Drawing.Point(18, 32)
+    $autoBox.Size = New-Object System.Drawing.Size(632, 118)
+    $autoBox.Multiline = $true
+    $autoBox.ReadOnly = $true
+    $autoBox.ScrollBars = 'Vertical'
+    $autoBox.BorderStyle = 'None'
+    $autoBox.BackColor = $script:UiPalette.SurfaceMuted
+    $autoBox.ForeColor = $script:UiPalette.Text
+    $autoBox.Font = Get-UiFont 8.5
+    $autoBox.Text = '正在准备自动查找...'
+    $autoCard.Controls.Add($autoBox)
+    $controls.AutoFindBox = $autoBox
+
+    $diagCard = New-Object WulUi.CardPanel
+    $diagCard.Title = '诊断与修复'
+    $diagCard.Location = New-Object System.Drawing.Point(16, 298)
+    $diagCard.Size = New-Object System.Drawing.Size(668, 242)
+    $diagCard.BackColor = $script:UiPalette.Background
+    $diagCard.CardColor = $script:UiPalette.Surface
+    $diagCard.BorderColor = $script:UiPalette.Border
+    $diagCard.CornerRadius = 14
+    $diagCard.TitleColor = $script:UiPalette.Text
+    $diagCard.TitleFont = Get-UiFont 9.5 -Bold
+    $diagCard.TitleLocation = New-Object System.Drawing.Point(18, 6)
+    $dlg.Controls.Add($diagCard)
+
+    $diagBox = New-Object System.Windows.Forms.TextBox
+    $diagBox.Name = 'DiagnosticsBox'
+    $diagBox.Location = New-Object System.Drawing.Point(18, 32)
+    $diagBox.Size = New-Object System.Drawing.Size(632, 196)
+    $diagBox.Multiline = $true
+    $diagBox.ReadOnly = $true
+    $diagBox.ScrollBars = 'Vertical'
+    $diagBox.BorderStyle = 'None'
+    $diagBox.BackColor = $script:UiPalette.SurfaceMuted
+    $diagBox.ForeColor = $script:UiPalette.Text
+    $diagBox.Font = Get-UiFont 8.5
+    $diagBox.Text = '正在诊断...'
+    $diagCard.Controls.Add($diagBox)
+    $controls.DiagnosticsBox = $diagBox
+
+    $scanBtn = New-Object WulUi.FlatButton
+    $scanBtn.Name = 'DiagnosticsScan'
+    $scanBtn.Text = '重新查找并诊断'
+    $scanBtn.Location = New-Object System.Drawing.Point(16, 556)
+    $scanBtn.Size = New-Object System.Drawing.Size(152, 34)
+    $scanBtn.Add_Click({ Update-DiagnosticsDialogData })
+    Set-UiButtonStyle -Button $scanBtn -Style 'Secondary'
+    $dlg.Controls.Add($scanBtn)
+    $controls.ScanButton = $scanBtn
+
+    $repairBtn = New-Object WulUi.FlatButton
+    $repairBtn.Name = 'DiagnosticsRepair'
+    $repairBtn.Text = '修复...'
+    $repairBtn.Location = New-Object System.Drawing.Point(476, 556)
+    $repairBtn.Size = New-Object System.Drawing.Size(100, 34)
+    $repairBtn.Enabled = $false
+    $repairBtn.Add_Click({
+        $last = $script:DiagnosticsLast
+        if (-not $last -or -not $last.Repairable) { return }
+        $modeText = Get-UpdateRepairModeText -Mode ([string]$last.RepairMode)
+        $msg = '修复方式：' + $modeText + '。' + [Environment]::NewLine + [Environment]::NewLine + '自动发现的额外更新任务/服务也会纳入修复后的锁定。是否继续？'
+        $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'WinUpdateLock - 修复', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        $script:DiagnosticsResult = 'repair'
+        if ($script:DiagnosticsDialog) {
+            $script:DiagnosticsDialog.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $script:DiagnosticsDialog.Close()
+        }
+    })
+    Set-UiButtonStyle -Button $repairBtn -Style 'Primary'
+    $dlg.Controls.Add($repairBtn)
+    $controls.RepairButton = $repairBtn
+
+    $closeBtn = New-Object WulUi.FlatButton
+    $closeBtn.Name = 'DiagnosticsClose'
+    $closeBtn.Text = '关闭'
+    $closeBtn.Location = New-Object System.Drawing.Point(584, 556)
+    $closeBtn.Size = New-Object System.Drawing.Size(100, 34)
+    $closeBtn.Add_Click({
+        $script:DiagnosticsResult = 'close'
+        if ($script:DiagnosticsDialog) {
+            $script:DiagnosticsDialog.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+            $script:DiagnosticsDialog.Close()
+        }
+    })
+    Set-UiButtonStyle -Button $closeBtn -Style 'Secondary'
+    $dlg.Controls.Add($closeBtn)
+    $controls.CloseButton = $closeBtn
+    $dlg.CancelButton = $closeBtn
+
+    $dlg.Add_FormClosing({
+        param($sender, $e)
+        if ($script:DiagnosticsDialog -and $script:DiagnosticsDialog.DialogResult -eq [System.Windows.Forms.DialogResult]::None) {
+            $script:DiagnosticsResult = 'close'
+        }
+    })
+    Set-UiDialogChrome -Form $dlg
+    $dlg.Add_Shown({ Update-DiagnosticsDialogData })
+    [void]$dlg.ShowDialog($script:Form)
+    $result = $script:DiagnosticsResult
+    try { $dlg.Dispose() } catch { }
+    $script:DiagnosticsDialog = $null
+    $script:DiagnosticsUiControls = $null
+    $script:DiagnosticsLast = $null
+    return $result
+}
+
+function Invoke-DiagnosticsFromUi {
+    if ($script:Busy -or (Test-UiModalActive)) { return }
+    $action = 'close'
+    try { $action = Show-DiagnosticsDialog }
+    catch { Show-UiMessage ('打开诊断窗口失败: ' + $_.Exception.Message) 'WinUpdateLock - 诊断与修复' 'Error'; return }
+    try { Update-UiState } catch { }
+    if ($action -eq 'repair') { Start-UpdateRepairFromUi }
+}
+
+function Start-UpdateRepairFromUi {
+    if ($script:Busy -or (Test-UiModalActive)) { return }
+    Initialize-AppData
+    Remove-Item -LiteralPath $script:RepairFile -Force -ErrorAction SilentlyContinue
+    Start-UiJob -Kind 'repair' -BusyText '正在修复 Windows 更新锁定...' -Arguments @($script:CorePath, $script:JobStatusFile, $script:RepairFile) -JobScript {
+        param($corePath, $statusFile, $repairFile)
+        $err = ''
+        $ok = $false
+        try {
+            . $corePath
+            $result = Invoke-UpdateRepair
+            $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $repairFile -Encoding UTF8
+            $ok = $true
+        } catch { $err = [string]$_.Exception.Message }
+        [ordered]@{ Ok = $ok; Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
+    }
+}
+
+function Show-UpdateRepairResult {
+    $result = $null
+    if (Test-Path -LiteralPath $script:RepairFile) {
+        try { $result = Get-Content -LiteralPath $script:RepairFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+    }
+    if (-not $result) {
+        Show-UiMessage '修复任务已结束，但没有读取到修复结果。请打开日志查看详情。' 'WinUpdateLock - 修复结果' 'Warning'
+        return
+    }
+    $lines = New-Object System.Collections.Generic.List[string]
+    if ($result.Success) { [void]$lines.Add('修复完成。') } else { [void]$lines.Add('修复未完全成功。') }
+    if ($result.Message) { [void]$lines.Add([string]$result.Message) }
+    if ($result.Mode -and $result.Mode -ne 'None') { [void]$lines.Add('修复方式：' + (Get-UpdateRepairModeText -Mode ([string]$result.Mode)) + '。') }
+    if ($result.StateBefore -or $result.StateAfter) {
+        $beforeText = Get-UpdateUiStateText -State ([string]$result.StateBefore)
+        $afterText = Get-UpdateUiStateText -State ([string]$result.StateAfter)
+        [void]$lines.Add('状态变化：' + $beforeText + ' → ' + $afterText)
+    }
+    $actions = @($result.Actions)
+    if ($actions.Count -gt 0) {
+        [void]$lines.Add('')
+        [void]$lines.Add('已执行：')
+        foreach ($a in $actions) { [void]$lines.Add('  · ' + [string]$a) }
+    }
+    $remaining = @($result.RemainingIssues)
+    if ($remaining.Count -gt 0) {
+        [void]$lines.Add('')
+        [void]$lines.Add('仍存在的问题（' + $remaining.Count + ' 个）：')
+        foreach ($issue in $remaining) { [void]$lines.Add('  · ' + [string]$issue) }
+    }
+    Remove-Item -LiteralPath $script:RepairFile -Force -ErrorAction SilentlyContinue
     $icon = 'Information'
-    if (-not $r.Healthy) { $icon = 'Warning' }
-    Show-UiMessage ($lines -join [Environment]::NewLine) 'WinUpdateLock - 锁状态自检' $icon
+    if (-not $result.Success -or $remaining.Count -gt 0) { $icon = 'Warning' }
+    Show-UiMessage ($lines -join [Environment]::NewLine) 'WinUpdateLock - 修复结果' $icon
 }
 
 function Invoke-ToggleReminderFromUi {
@@ -1883,8 +2605,9 @@ function Show-MoreMenu {
     $settingsItem.Add_Click({ Open-SettingsDialog })
     [void]$script:MoreMenu.Items.Add($settingsItem)
     $selfCheckItem = New-Object System.Windows.Forms.ToolStripMenuItem
-    $selfCheckItem.Text = '锁状态自检'
-    $selfCheckItem.Add_Click({ Invoke-LockSelfCheckFromUi })
+    $selfCheckItem.Text = '诊断与修复...'
+    $selfCheckItem.ShortcutKeyDisplayString = 'F6'
+    $selfCheckItem.Add_Click({ Invoke-DiagnosticsFromUi })
     [void]$script:MoreMenu.Items.Add($selfCheckItem)
     $reminderEnabled = $false
     try { $reminderEnabled = Test-UpdateReminderEnabled } catch { }
@@ -2041,6 +2764,7 @@ function Show-AppUpdateNotice {
         $dlg.Controls.Add($closeButton)
         $dlg.CancelButton = $closeButton
     }
+    Set-UiDialogChrome -Form $dlg
     [void]$dlg.ShowDialog($script:Form)
     $result = $script:UpdateNoticeResult
     try { $dlg.Dispose() } catch { }
@@ -2182,6 +2906,11 @@ function Invoke-UninstallFromUi {
 }
 
 # ---------------- main window ----------------
+try { [void](Update-UiTheme -Force) } catch { }
+if (-not $script:UiPalette) {
+    $script:UiPalette = Get-UiThemePalette -EffectiveTheme 'light'
+    $script:EffectiveUiTheme = 'light'
+}
 $script:Form = New-Object System.Windows.Forms.Form
 $script:Form.Text = 'WinUpdateLock'
 $script:Form.ClientSize = New-Object System.Drawing.Size(760, 632)
@@ -2189,6 +2918,7 @@ $script:Form.StartPosition = 'CenterScreen'
 $script:Form.FormBorderStyle = 'FixedSingle'
 $script:Form.MaximizeBox = $false
 $script:Form.BackColor = $script:UiPalette.Background
+$script:Form.ForeColor = $script:UiPalette.Text
 $script:Form.Font = Get-UiFont 9.5
 $script:Form.Icon = $script:AppIcon
 $script:Form.KeyPreview = $true
@@ -2364,7 +3094,7 @@ $script:BusyLabel = New-Object System.Windows.Forms.Label
 $script:BusyLabel.Location = New-Object System.Drawing.Point(20, 332)
 $script:BusyLabel.Size = New-Object System.Drawing.Size(600, 20)
 $script:BusyLabel.Font = Get-UiFont 9
-$script:BusyLabel.ForeColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$script:BusyLabel.ForeColor = $script:UiPalette.Accent
 $script:BusyLabel.Visible = $false
 $script:Form.Controls.Add($script:BusyLabel)
 
@@ -2512,7 +3242,7 @@ $script:Form.Add_KeyDown({
         return
     } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::F6) {
         $e.Handled = $true; $e.SuppressKeyPress = $true
-        Invoke-LockSelfCheckFromUi
+        Invoke-DiagnosticsFromUi
         return
     } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::F7) {
         $e.Handled = $true; $e.SuppressKeyPress = $true
@@ -2534,6 +3264,9 @@ $script:UiTimer.Interval = 1000
 $script:UiTimer.Add_Tick({
     if ($script:ShowEvent) {
         try { if ($script:ShowEvent.WaitOne(0)) { Show-MainWindow } } catch { }
+    }
+    if (-not (Test-UiModalActive)) {
+        try { [void](Update-UiTheme) } catch { }
     }
     Check-UiJob
 })
@@ -2608,6 +3341,7 @@ $script:Tray.Visible = $true
 
 $script:Form.Add_Shown({
     try { [WulUi.Native]::UseDarkTitleBar($script:Form) } catch { }
+    try { Update-UiControlWindowThemes -Control $script:Form -Dark ($script:EffectiveUiTheme -eq 'dark') } catch { }
     if ($script:LogSearchBox) { try { [WulUi.Native]::SetCueBanner($script:LogSearchBox, '筛选日志 (Ctrl+F)') } catch { } }
     Update-UiState
     if ($script:UiTimer) { $script:UiTimer.Start() }
