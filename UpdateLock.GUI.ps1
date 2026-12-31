@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.6.5)
+    WinUpdateLock GUI (v0.6.6)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -63,6 +63,9 @@ $script:SelShownIndices = @()
 $script:SelFeatureCheck = $null
 $script:SelTimedOut = $false
 $script:SelTimer = $null
+$script:SelAutoRestart = $false
+$script:SelAutoRestartCheck = $null
+$script:PendingAutoRestart = $false
 $script:IconPath = Join-Path $PSScriptRoot 'assets\win-updatelock.ico'
 $script:AppIcon = $null
 try {
@@ -261,6 +264,8 @@ function Show-UpdateSelection {
     $script:SelFeatureCheck = $null
     $script:SelTimedOut = $false
     $script:SelTimer = $null
+    $script:SelAutoRestart = $false
+    $script:SelAutoRestartCheck = $null
     $script:SelDialog = New-Object System.Windows.Forms.Form
     $script:SelDialog.Text = '选择要安装的更新'
     $script:SelDialog.ClientSize = New-Object System.Drawing.Size(620, 430)
@@ -285,7 +290,11 @@ function Show-UpdateSelection {
     if ($FeatureCount -gt 0) {
         $noteHeight = 110
         $listY = 154
-        $listHeight = 208
+        $listHeight = 176
+    } else {
+        $noteHeight = 72
+        $listY = 88
+        $listHeight = 242
     }
     $lbl.Size = New-Object System.Drawing.Size(588, $noteHeight)
     $lbl.ForeColor = [System.Drawing.Color]::FromArgb(75, 85, 99)
@@ -307,6 +316,12 @@ function Show-UpdateSelection {
     $script:SelList.IntegralHeight = $false
     $script:SelDialog.Controls.Add($script:SelList)
     Update-UpdateSelectionList
+
+    $script:SelAutoRestartCheck = New-Object System.Windows.Forms.CheckBox
+    $script:SelAutoRestartCheck.Text = '更新完成后如需重启，60 秒后自动重启（可用 shutdown /a 取消）'
+    $script:SelAutoRestartCheck.Location = New-Object System.Drawing.Point(16, 336)
+    $script:SelAutoRestartCheck.AutoSize = $true
+    $script:SelDialog.Controls.Add($script:SelAutoRestartCheck)
 
     $btnAll = New-Object System.Windows.Forms.Button
     $btnAll.Text = '全选'
@@ -417,9 +432,12 @@ function Show-UpdateSelection {
 
     [void]$script:SelDialog.ShowDialog($script:Form)
     $result = $script:SelResult
+    $script:SelAutoRestart = $false
+    if ($script:SelAutoRestartCheck) { $script:SelAutoRestart = [bool]$script:SelAutoRestartCheck.Checked }
     $script:SelDialog.Dispose()
     $script:SelDialog = $null
     $script:SelFeatureCheck = $null
+    $script:SelAutoRestartCheck = $null
     if ($script:SelTimer) {
         try { $script:SelTimer.Stop(); $script:SelTimer.Dispose() } catch { }
         $script:SelTimer = $null
@@ -453,6 +471,8 @@ function Invoke-UpdateQueryResult {
     }
     if ($null -eq $indices) { $indices = @() }
     $indices = @($indices)
+    $script:PendingAutoRestart = $false
+    if ($indices.Count -gt 0) { $script:PendingAutoRestart = [bool]$script:SelAutoRestart }
     if ($indices.Count -eq 0) {
         Start-UiJob -Kind 'relock' -BusyText '正在重新上锁...' -Arguments @($script:CorePath, $script:JobStatusFile, 'relock') -JobScript {
             param($corePath, $statusFile, $action)
@@ -497,6 +517,8 @@ function Invoke-UpdateQueryResult {
 }
 
 function Show-InstallResult {
+    $pendingAutoRestart = [bool]$script:PendingAutoRestart
+    $script:PendingAutoRestart = $false
     if (-not (Test-Path -LiteralPath $script:InstallFile)) {
         Show-UiMessage '安装结果文件不存在。' 'WinUpdateLock' 'Error'
         return
@@ -518,6 +540,22 @@ function Show-InstallResult {
     }
     foreach ($d in @($r.Details)) {
         if ($d) { $lines += ([string]$d.Title + ' -> ' + [string]$d.Text) }
+    }
+    if ($pendingAutoRestart) {
+        $lockState = ''
+        try { $lockState = Get-OverallState } catch { }
+        if (Test-UpdateAutoRestartNeeded -InstallResult $r -Requested $true -LockState $lockState) {
+            try {
+                Start-Process -FilePath 'shutdown.exe' -ArgumentList (Get-UpdateAutoRestartArguments) -WindowStyle Hidden -ErrorAction Stop
+                $lines += '已计划在 60 秒后自动重启（需要取消时，请在命令行运行 shutdown /a）。'
+                Write-AppLog '已安排 60 秒后自动重启。'
+            } catch {
+                $lines += ('自动重启安排失败: ' + $_.Exception.Message)
+                Write-AppLog ('自动重启安排失败: ' + $_.Exception.Message) 'ERROR'
+            }
+        } elseif ($r.RebootRequired) {
+            $lines += '已勾选自动重启，但本次未自动重启（需要安装完全成功且系统已重新上锁）。'
+        }
     }
     Show-UiMessage ($lines -join [Environment]::NewLine) '更新结果'
 }
@@ -543,6 +581,7 @@ function Check-UiJob {
             $msg = '后台任务失败。'
             if ($status -and $status.Error) { $msg = [string]$status.Error }
             elseif ($jobErrors.Count -gt 0) { $msg = [string]$jobErrors[0] }
+            $script:PendingAutoRestart = $false
             Show-UiMessage $msg 'WinUpdateLock' 'Error'
             return
         }
@@ -565,6 +604,7 @@ function Check-UiJob {
 }
 
 function Start-UpdateQuery {
+    $script:PendingAutoRestart = $false
     Remove-Item -LiteralPath $script:QueryFile -Force -ErrorAction SilentlyContinue
     Start-UiJob -Kind 'query' -BusyText '正在解锁并查询 Windows 更新，请稍候...' -Arguments @($script:CorePath, $script:JobStatusFile, $script:QueryFile) -JobScript {
         param($corePath, $statusFile, $queryFile)

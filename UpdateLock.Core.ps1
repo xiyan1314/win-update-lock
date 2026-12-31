@@ -10,7 +10,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.6.5'
+$script:Version = '0.6.6'
 $script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
@@ -1009,6 +1009,25 @@ function Test-UpdateIsSecurity {
         if ([string]$c -match 'Security|Critical|Definition|安全|关键|定义') { return $true }
     }
     return $false
+}
+
+function Test-UpdateAutoRestartNeeded {
+    param($InstallResult, [bool]$Requested, [string]$LockState)
+    if (-not $Requested) { return $false }
+    if (-not $InstallResult) { return $false }
+    if ($InstallResult.Error) { return $false }
+    $installCode = -1
+    try { $installCode = [int]$InstallResult.InstallCode } catch { }
+    if ($installCode -ne 2) { return $false }
+    $reboot = $false
+    try { $reboot = [bool]$InstallResult.RebootRequired } catch { }
+    if (-not $reboot) { return $false }
+    if ($LockState -ne 'Locked') { return $false }
+    return $true
+}
+
+function Get-UpdateAutoRestartArguments {
+    return @('/r', '/t', '60', '/c', 'WinUpdateLock: Windows 更新需要重启，60 秒后自动重启。可用 shutdown /a 取消。')
 }
 
 function Get-PendingUpdateInfo {
