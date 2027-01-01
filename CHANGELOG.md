@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.10.0（未发布，2027-01-01）
+
+### 新增
+
+- 自定义程序数据目录：
+  - “设置 → 数据与历史...”新增“程序数据目录”卡片，显示当前路径，提供“打开”“更改...”“恢复默认”；默认仍为 C:\ProgramData\WinUpdateLock。
+  - 可把整个数据目录迁移到其他本地固定磁盘上的 NTFS/ReFS 空文件夹，或恢复默认。迁移包含备份、设置、自动查找缓存、应用更新备份、任务临时文件、启动器图标、操作日志与 GUI 后台任务文件；日志若在数据目录内一起迁移，若已单独存放则保持不变。
+  - 目标校验：绝对路径、本地固定盘、NTFS/ReFS、非磁盘根、非系统目录/程序目录、与当前目录互不包含、空文件夹（恢复默认时允许仅含指针）、容量检查、拒绝符号链接/目录联接、路径长度上限；恢复默认时拒绝源目录中的 data-dir.json 名称冲突。
+  - 迁移流程：设置新目录 ACL（仅 Administrators/SYSTEM 完全控制、Users 读取执行，owner=Administrators）；逐项复制并校验文件清单、非日志文件大小及 backup/settings/discovery 关键文件 SHA256；更新 settings.json 的 LogDir；最后原子写入 C:\ProgramData\WinUpdateLock\data-dir.json，再切换运行时路径并清理旧目录。迁移前失败会清理已复制内容（新建目标目录会移除；预先存在的空目录保留，可能保持收紧后的 ACL）；旧目录清理失败、启动器图标更新失败时保留旧数据并返回警告。
+  - 引导指针：Core 导入时读取 data-dir.json；相对路径/UNC/损坏 JSON 会回退默认并记录警告；自定义目录不可用时保留配置路径，Initialize-AppData 明确报错，自检加入对应问题，不会悄悄改用默认目录。
+  - GUI 迁移成功后同步更新 Core/运行时路径、设置文件路径、数据与历史界面、日志路径页脚、桌面启动器图标，以及 GUI 的 job/query/selection/repair 等后台文件路径。
+  - 卸载：自定义数据目录会被删除，data-dir.json 指针会被删除，只有指针的默认数据目录会在为空时移除；-DataPath 测试覆盖不触碰真实指针。
+  - “恢复默认”日志按钮现在在 LogDir 已等于当前数据目录时禁用；日志卡片改名“日志保存位置”。
+- 版本号升至 0.10.0；核心锁定/解锁策略未变。
+
+### 验证
+
+- T91–T95（详见 docs/TESTING.md）：指针解析/回退/缺失目录保护、非法目标拒绝、非管理员函数替换下的迁移边界与回滚、UAC 临时 ProgramData→E 盘真实迁移与恢复默认（ACL、owner、备份哈希、非管理员写入拒绝）、自定义数据目录卸载清理、浅/深色与自定义数据状态的 UI 截图。
+- UAC 真实迁移的目标 ACL：SYSTEM/Administrators 完全控制、Users 只读执行，owner=Administrators；迁移前后 backup SHA256 一致。最终小幅修改后的 UAC 复测请求被取消，未再次执行。
+
+### 未覆盖与已知限制
+
+- 没有把真实 C:\ProgramData\WinUpdateLock 迁移到其他盘；没有在最终代码上再次运行 UAC 真实迁移；UI 迁移未用真实鼠标操作文件夹选择器完成（Core 迁移路径已用管理员 UAC 与函数替换分别验证）。
+- 自定义数据目录不可用时，程序相关操作会报错；需要恢复磁盘/目录，或手动删除 C:\ProgramData\WinUpdateLock\data-dir.json 后回到默认目录。自定义目录要求本地固定盘并在登录前/计划任务运行时可用。
+- 数据目录迁移为同步操作，无取消/进度；迁移期间不要同时运行更新/锁定/另一个操作端。目标须为空文件夹，权限继承收紧为管理员/SYSTEM 写、Users 只读执行；默认 ProgramData 位置沿用 Windows 继承权限。
+- 启动器图标更新失败时旧数据目录会保留并提示，下一次重试/重新保存启动器设置可修正；不会重新尝试自动回滚整个迁移。
+- 软件自身更新不迁移或重置程序数据目录；自定义路径仍由 ProgramData 下的 data-dir.json 指向。备份/恢复或重装时请同时保留该指针与自定义数据目录。
+
 ## 发布后补测 - 2027-01-01
 
 - T90 真实 Reapply 活动修复（用户选择 A，不整体解锁）：真实 C:\ProgramData\WinUpdateLock 数据、管理员权限；把额外发现的 \Microsoft\Windows\WaaSMedic\DeferredWork 从 Disabled 改为 Ready 制造 Mixed，自动查找 Complete/Saved、16 个更新任务（13 内置 + 3 额外）；诊断 Repairable=True、Mode=Reapply；Invoke-UpdateRepair 成功（Actions=1、RemainingIssues=0），状态 Mixed→Locked。最终自检 Healthy、三服务 Stopped/Disabled、备份有效且 13→16 个任务、真实 discovery.json 生成（Complete=True）、无临时 WinUpdateLock 计划任务；未调用 Invoke-Unlock。修复前备份副本：C:\Users\29179\AppData\Local\Temp\wul-real-backup-before-repair.json。

@@ -10,8 +10,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.9.0**（图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
+当前版本：**v0.10.0**（图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
 
+> v0.10.0：在“设置 → 数据与历史...”中新增 **程序数据目录**。默认数据目录仍是 `C:\ProgramData\WinUpdateLock`，现在可以打开、读取路径，或整体迁移到其他**本地固定 NTFS/ReFS 盘上的空文件夹**，并可一键恢复默认。迁移会携带备份、设置、自动查找缓存、应用更新备份、任务临时文件、启动器图标和日志；日志若在数据目录内会一起移动，若已单独存放则保持不变。新目录使用仅 Administrators/SYSTEM 可写、Users 读取执行的 ACL；会校验磁盘类型、路径、空目录和容量，核对文件清单与大小并校验关键文件哈希。引导指针保存在 `C:\ProgramData\WinUpdateLock\data-dir.json`（无论数据放在哪里，这个很小的指针文件都保留在 ProgramData）；卸载会清理自定义数据目录和指针。桌面启动器图标在迁移后刷新；若图标更新失败或旧目录清理失败，程序会保留旧目录并在界面提示。
+>
 > v0.9.0：新增自动查找 Windows 更新相关服务、计划任务和策略：额外发现的服务/任务会自动纳入锁定与备份目标，额外策略只展示、不自动改写。新增诊断与修复（F6、“更多...”或设置底部“诊断与修复...”）：显示自动查找结果、自检问题和修复方式，支持重新应用锁定、在备份不可用时先永久解锁再重新锁定、或在未锁定时重新锁定，并在修复后重新校验。设置新增主题（跟随系统 / 浅色 / 深色），主窗口、设置、数据、更新选择和通知窗口同步换肤，标题栏跟随主题（主窗口品牌头部保留深色）；设置新增诊断入口，提醒时间改为主题化的时/分选择器。修复 Windows PowerShell 5.1 下设置、备份和查找缓存原子保存时 File.Replace 第三个参数不能为 $null 导致保存失败的问题。
 >
 > v0.8.0：界面重做为浅色卡片风格，配深色头部、状态卡、服务状态点与汇总信息、圆角按钮和悬停反馈，设置/数据页与更新选择/更新通知窗口同步换肤；日志支持 Ctrl+F 筛选，托盘图标按锁定状态着色。计划任务读取改用 Task Scheduler COM，耗时从约 0.8–1.0 秒降至数毫秒，锁状态自检和打开设置不再因为首次加载 ScheduledTasks 模块而卡住；软件更新检查与下载移到后台任务，空闲 UI 轮询降频。修复更新任务或 NoAutoUpdate 异常时仍显示“已锁定”、混合状态重新锁定时覆盖原备份、备份/设置写入非原子、日志目录变更顺序不一致、Ctrl+E 在忙碌时清掉自动重启、系统 ICO 大尺寸帧导致 .NET 读取花屏等问题。界面层级参考 Argus 的卡片/数据布局与 Pavise 的状态优先视觉，未复用其代码。
@@ -56,7 +58,8 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **诊断与修复**：F6、“更多...”或设置底部“诊断与修复...”打开诊断窗口，显示自动查找结果、自检问题、备份状态与可用的修复方式；可在确认后重新应用锁定、在备份不可用时先永久解锁再重新锁定，或在未锁定时重新锁定，并重新校验。修复会先重新自动查找，只有查找完整且结果已保存时才可用；命令行 `-Action selfcheck` 保留只读自检
 - **主题**：设置中选择跟随系统 / 浅色 / 深色；主窗口、设置、数据与历史、更新选择和通知窗口同步换肤，标题栏跟随主题（主窗口深色品牌头部在两个主题下保持深色）。跟随系统读取 Windows 应用主题（AppsUseLightTheme）并在运行中轮询切换
 - **每月更新提醒（可选）**：F7 或“更多...”菜单开启/关闭；默认关闭。开启后由 Windows 计划任务“WinUpdateLock-Reminder”运行提醒窗口（默认每月 1 日 10:00，可在设置中改为 1-28 日的任意时间），窗口会显示当天的锁状态自检结果，并可打开 WinUpdateLock 主界面
-- **设置、桌面启动器与数据**：“设置...”链接 / F8 / 更多...菜单打开设置窗口；可切换登录时启动到托盘、关闭到托盘、桌面启动器位置（当前用户桌面 / 公共桌面 / 不创建）、主题和提醒时间；其中的“诊断与修复...”会关闭设置并打开诊断窗口（未保存设置会提示丢失），“数据与历史...”可管理操作日志保存位置、分类统计与清除
+- **设置、桌面启动器与数据**：“设置...”链接 / F8 / 更多...菜单打开设置窗口；可切换登录时启动到托盘、关闭到托盘、桌面启动器位置（当前用户桌面 / 公共桌面 / 不创建）、主题和提醒时间；其中的“诊断与修复...”会关闭设置并打开诊断窗口（未保存设置会提示丢失），“数据与历史...”可管理程序数据目录、操作日志保存位置、分类统计与清除
+- **自定义程序数据目录**：在“设置 → 数据与历史...”中把整个程序数据目录迁移到其他本地固定 NTFS/ReFS 磁盘的空文件夹，或恢复默认。目标必须是本地固定磁盘上的空文件夹，不能是网络盘、移动盘、系统目录或程序目录；程序会设置仅 Administrators/SYSTEM 可写的 ACL，并迁移、校验全部数据后清理旧目录。引导指针在 ProgramData 下，卸载会一并清理
 - **可回滚**：全部通过 Windows 自带机制（服务、计划任务、策略、注册表权限）实现，没有内核驱动
 
 ## 快速开始
@@ -167,7 +170,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 ![诊断与修复窗口](docs/screenshot-diagnostics.png)
 
 - 入口：主窗口 F6、“更多...” → “诊断与修复...”、设置底部“诊断与修复...”，或命令行 `-Action selfcheck`（仅只读自检）
-- 自动查找：扫描 Windows 更新相关服务、更新任务和策略。内置目标（wuauserv / UsoSvc / WaaSMedicSvc；UpdateOrchestrator / WindowsUpdate 任务；DisableWindowsUpdateAccess / SetDisableUXWUAccess / NoAutoUpdate 策略）之外的额外项目会显示在诊断窗口中；查找结果保存在 C:\ProgramData\WinUpdateLock\discovery.json。
+- 自动查找：扫描 Windows 更新相关服务、更新任务和策略。内置目标（wuauserv / UsoSvc / WaaSMedicSvc；UpdateOrchestrator / WindowsUpdate 任务；DisableWindowsUpdateAccess / SetDisableUXWUAccess / NoAutoUpdate 策略）之外的额外项目会显示在诊断窗口中；查找结果保存在程序数据目录下的 discovery.json（默认 C:\ProgramData\WinUpdateLock；可随数据目录整体迁移）。
 - 纳入范围：额外服务/任务会纳入后续锁定时的状态判断、服务控制和备份；在锁定/重新锁定以及进入更新模式时，已有有效备份会补齐这些额外服务/任务（更新模式不会用中间状态覆盖备份）。额外策略只展示，不会自动写入。
 - 查找完整性：自动查找需要管理员权限，并能在当前安全上下文读取服务注册表、Windows Update 策略树、任务目录和任务 XML；任务计划程序连接/目录枚举失败也会视为不完整。只有完整结果才会更新 discovery.json；不完整时会提示，保留上一次完整查找到的目标，并与当前扫描结果一起用于状态判断、锁定和更新模式（自动修复会被禁用）。discovery.json 保存失败同样会禁用自动修复。如果当前未锁定且上次有有效备份，不完整查找不会覆盖该备份。
 - 诊断（F6/菜单/设置）：显示当前状态、管理员权限、备份是否完整、自检问题、可用的修复方式和诊断时间；自动查找结果也显示在同一窗口。点击“重新查找并诊断”会重新扫描并刷新。
@@ -204,14 +207,14 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 ![数据与历史窗口](docs/screenshot-data-history.png)
 
 - 打开方式：窗口顶部的“设置...”按钮、F8，或“更多...” → “设置...”；保存后立即生效
-- 设置文件：C:\ProgramData\WinUpdateLock\settings.json；字段包括 CloseToTray、ReminderDay、ReminderTime、LogDir、Theme；写入时先写临时文件再替换，读取失败时备份为 settings.json.bad 并使用默认值
+- 设置文件：程序数据目录下的 settings.json（默认 C:\ProgramData\WinUpdateLock；可在“数据与历史”中整体迁移）；字段包括 CloseToTray、ReminderDay、ReminderTime、LogDir、Theme；写入时先写临时文件再替换，读取失败时备份为 settings.json.bad 并使用默认值
 - 外观/主题：窗口顶部选择跟随系统 / 浅色 / 深色。跟随系统读取注册表 HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize 的 AppsUseLightTheme，并在运行中轮询切换；保存后主窗口、设置、数据与历史、更新选择和软件更新通知立即换肤，标题栏跟随主题（主窗口深色品牌头部在两个主题下保持深色）。Theme 取 system / light / dark，默认 system
 - 启动与后台：
   - “登录 Windows 时启动到托盘”：创建计划任务 WinUpdateLock-Startup，在登录时以隐藏窗口启动图形界面；需要当前用户登录；取消勾选并保存会删除该任务
   - “关闭主窗口时最小化到托盘”：开启后点 X / Alt+F4 会隐藏到托盘；主窗口“退出”按钮或托盘“退出”仍会完全退出；默认关闭
 - 桌面启动器：
   - 可选：不创建 / 当前用户桌面 / 公共桌面（所有用户）
-  - 快捷方式名称 Windows更新开关.lnk；目标为 Windows PowerShell，参数启动 UpdateLock.GUI.ps1 并隐藏控制台；图标使用 assets\win-updatelock.ico，并在创建/更新快捷方式时复制到 C:\ProgramData\WinUpdateLock\win-updatelock.ico 后引用（避开含空格的仓库路径导致资源管理器不显示自定义图标的问题）
+  - 快捷方式名称 Windows更新开关.lnk；目标为 Windows PowerShell，参数启动 UpdateLock.GUI.ps1 并隐藏控制台；图标使用 assets\win-updatelock.ico，并在创建/更新快捷方式时复制到当前程序数据目录的 win-updatelock.ico 后引用（避开含空格的仓库路径导致资源管理器不显示自定义图标的问题）
   - 切换位置或选择“不创建”时，会删除另一个位置由本程序创建的快捷方式；本程序不会把其他程序的同名快捷方式当作自己的
   - 启动器仍需管理员权限，双击后会按程序的 UAC 流程请求提升
 - 每月更新提醒：
@@ -219,13 +222,18 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
   - 该日期/时间也会用于 F7 快捷开关
 - 诊断与修复：设置窗口底部的“诊断与修复...”会先关闭设置并打开诊断窗口；如有未保存更改会提示不会保留。等同于 F6 / “更多... → 诊断与修复...”
 - 数据与历史（页面内操作立即生效）：
-  - **保存位置**：显示并管理操作日志 `update-lock.log` 的目录；提供“打开”“更改...”“恢复默认”
-  - 更改保存位置时会把现有日志移动到新目录；新目录里已有同名日志时合并，避免丢失记录。恢复默认会移回 `C:\ProgramData\WinUpdateLock`
-  - 日志目录保存在 settings.json 的 `LogDir` 中；命令行、提醒任务和后台任务在新进程中读取该字段，因此更改后后续日志也会写到新位置
+  - **程序数据目录**：显示当前目录；提供“打开”“更改...”“恢复默认”。默认位置是 `C:\ProgramData\WinUpdateLock`；可迁移到其他本地固定 NTFS/ReFS 盘上的空文件夹。
+  - 更改会整体移动备份、设置、自动查找缓存、应用更新备份、任务临时文件、启动器图标和日志（日志若在数据目录内；若已单独存放则保持不变）。迁移前检查磁盘类型、路径、空目录、容量等，复制后校验关键文件和文件清单，成功后才写入引导指针并清理旧目录。新目录 ACL 只允许 Administrators/SYSTEM 写入、Users 读取执行。
+  - 引导指针固定为 `C:\ProgramData\WinUpdateLock\data-dir.json`，其中记录当前自定义数据目录；ProgramData 下只保留这个很小的指针（以及旧目录清理失败时的数据）。恢复默认会移除指针。
+  - 迁移完成后会更新桌面启动器图标；如果启动器图标更新失败或旧目录清理失败，程序会保留旧数据目录并在界面提示，避免把桌面图标或数据弄丢。
+  - 目标磁盘必须是始终可用的本地固定磁盘；网络盘、移动盘、FAT/exFAT、系统目录和程序目录会被拒绝。自定义目录不存在/不可访问时，相关操作会报出明确错误；此时可恢复该磁盘/目录，或手动移除 `data-dir.json` 后回到默认数据目录。
+  - **日志保存位置**：显示并管理操作日志 `update-lock.log` 的目录；提供“打开”“更改...”“恢复默认”。默认日志目录就是当前程序数据目录；可单独放到其他可写目录。
+  - 更改日志保存位置时会把现有日志移动到新目录；新目录里已有同名日志时合并，避免丢失记录。恢复默认会移回当前程序数据目录（若数据目录后来迁移，会随数据目录更新）。
+  - 日志目录保存在 settings.json 的 `LogDir` 中；命令行、提醒任务和后台任务在新进程中读取该字段，因此更改后后续日志也会写到新位置。
   - **已保存的历史**：显示日志占用空间、最早记录时间，以及信息/警告/错误三类日志的占用和比例条
   - **清除**：确认后只删除当前日志文件，不会动 `backup.json`、`settings.json`、Windows 更新锁定状态或 `app-backups`
-  - 这两组控件参考了 Argus 的设置页“数据与历史”信息结构；没有复制其代码
-- 参考：Argus（https://github.com/Ray-lea/Argus）的卡片布局、设置/数据层次，以及 Pavise（https://github.com/dulaiduwang003/Pavise-Game）的状态优先界面；v0.8.0 / v0.9.0 只借鉴界面与交互思路，没有复制其代码。
+  - 这些控件参考了 Argus 的设置页“数据与历史”信息结构；没有复制其代码
+- 参考：Argus（https://github.com/Ray-lea/Argus）的卡片布局、设置/数据层次，以及 Pavise（https://github.com/dulaiduwang003/Pavise-Game）的状态优先界面；v0.8.0 / v0.9.0 / v0.10.0 只借鉴界面与交互思路，没有复制其代码。
 
 ## “上锁”做了什么
 
@@ -258,8 +266,8 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
   - 手动下载地址：https://github.com/xiyan1314/win-update-lock
   - 检查和下载在后台任务中执行；检查期间可以看到进度且窗口保持可操作，确认后才开始下载/安装
 - **命令行**：-Action checkupdate 只检查；-Action updateapp 下载并安装；发现新版本时会打印更新说明，失败时会打印手动下载地址
-- 更新来源是仓库的版本标签（tags，例如 v0.9.0），下载该标签的源码压缩包
-- 安装前会校验版本号和 PowerShell 语法，并把当前程序文件备份到 C:\ProgramData\WinUpdateLock\app-backups\<时间>-<旧版本>
+- 更新来源是仓库的版本标签（tags，例如 v0.10.0），下载该标签的源码压缩包
+- 安装前会校验版本号和 PowerShell 语法，并把当前程序文件备份到当前程序数据目录的 app-backups\<时间>-<旧版本>
 - 更新完成后需要关闭并重新打开程序；Windows 更新的锁定状态不受影响
 - Windows 更新会话进行中不能安装软件更新
 - 需要能访问 GitHub；如果你使用 git clone，.git 目录不会被覆盖
@@ -268,19 +276,23 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 
 - **GUI**：“更多...” → “卸载 WinUpdateLock...”，确认后程序会启动卸载脚本并退出
 - **命令行**：运行 Uninstall.cmd，或管理员 PowerShell 运行 Uninstall.ps1；默认需要输入 UNINSTALL 确认（-Force 可跳过）
-- 卸载会永久恢复 Windows 更新，并删除 WinUpdateLock 计划任务、指向本程序的快捷方式、数据目录和程序目录；如果通过“数据与历史”把日志移到了自定义位置，还会删除该位置里的 `update-lock.log`（不会清空该目录中的其他文件）
+- 卸载会永久恢复 Windows 更新，并删除 WinUpdateLock 计划任务、指向本程序的快捷方式、数据目录和程序目录；数据目录可以是默认的 ProgramData 位置，也可以是自定义位置。若数据目录已迁移，卸载会删除自定义数据目录、`C:\ProgramData\WinUpdateLock\data-dir.json` 指针，并在默认目录只剩指针时移除该目录。如果通过“数据与历史”把日志移到了其他位置，还会删除该位置里的 `update-lock.log`（不会清空该目录中的其他文件）
 - 如果恢复 Windows 更新失败，卸载会停止，不删除数据和程序文件
 - -KeepData 可保留数据目录；-KeepFiles 可保留程序文件（用于维护/测试）
 - 卸载后本程序将不能再锁定 Windows 更新
 
 ## 备份与日志
 
-- 备份：C:\ProgramData\WinUpdateLock\backup.json（仅当前状态为未锁定时重新锁定会建立新基线；更新模式和混合状态保留现有备份）
-- 设置：C:\ProgramData\WinUpdateLock\settings.json（读取失败时原文件备份为 settings.json.bad）
-- 日志：默认为 C:\ProgramData\WinUpdateLock\update-lock.log；可在“设置 → 数据与历史”中更改保存位置（日志目录记录在 settings.json 的 LogDir 中）
-- 自动查找缓存：C:\ProgramData\WinUpdateLock\discovery.json（仅在查找完整时更新；额外服务/任务目标来自这里）
-- 诊断/修复的后台临时结果：C:\ProgramData\WinUpdateLock\gui-repair.json（下一次修复前覆盖/清除）
-- 旧程序文件备份（软件更新时）：C:\ProgramData\WinUpdateLock\app-backups\
+以下文件位于**程序数据目录**。默认是 `C:\ProgramData\WinUpdateLock`；数据目录可在“设置 → 数据与历史 → 程序数据目录”中整体迁移到其他本地固定盘。迁移后，下列数据文件都在新目录；只有引导指针 `C:\ProgramData\WinUpdateLock\data-dir.json` 留在 ProgramData。
+
+- 备份：`backup.json`（仅当前状态为未锁定时重新锁定会建立新基线；更新模式和混合状态保留现有备份）
+- 设置：`settings.json`（读取失败时原文件备份为 settings.json.bad）
+- 日志：默认是数据目录下的 `update-lock.log`；可在“设置 → 数据与历史”中更改保存位置（日志目录记录在 settings.json 的 LogDir 中）
+- 自动查找缓存：`discovery.json`（仅在查找完整时更新；额外服务/任务目标来自这里）
+- 诊断/修复的后台临时结果与 GUI 后台任务文件：`gui-repair.json` 等（下一次操作前覆盖/清除，随数据目录整体迁移）
+- 旧程序文件备份（软件更新时）：`app-backups\`
+- 引导指针（仅当数据目录自定义时）：`C:\ProgramData\WinUpdateLock\data-dir.json`，记录数据目录绝对路径
+- 自定义数据目录的 ACL：仅 Administrators / SYSTEM 可写，Users 读取执行（默认 ProgramData 目录沿用 Windows 继承权限）
 - 工具不安装服务、不写注册表自启动；可选的登录启动和每月提醒使用 Windows 计划任务；卸载请使用“卸载程序”章节
 
 ## 文件
@@ -321,15 +333,16 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - 每月更新提醒是 Windows 计划任务：仅在当前用户登录 Windows 时运行；它只提醒并显示自检结果，不会自动安装更新或自动重新锁定。日期限 1-28 日、时间使用本机时区。任务依赖仓库中的 UpdateLock.Reminder.ps1 路径，移动仓库后需要重新开关提醒。
 - 登录启动任务 WinUpdateLock-Startup 在用户登录时以最高权限隐藏启动图形界面；卸载会删除该任务；计划任务中的脚本路径固定指向当前仓库，移动仓库后需重新开关登录启动。
 - 登录启动和每月提醒任务都以最高权限运行仓库中的脚本；请确保仓库目录只有管理员可写（不要把仓库放在所有标准用户都可写的位置），或不要开启这些计划任务。
-- 设置保存在 ProgramData，对这台电脑的所有用户生效；登录启动任务和提醒任务只对开启设置时的当前 Windows 用户生效；公共桌面启动器对所有用户可见。
-- 桌面启动器直接启动图形界面但仍需要管理员权限，双击时会出现程序的 UAC 提权流程；启动器依赖仓库中的 PowerShell 脚本路径，移动仓库后需要重新保存设置中的桌面启动器位置。图标会被复制到 C:\ProgramData\WinUpdateLock\win-updatelock.ico，若只删除该文件而保留快捷方式，图标会丢失，重新保存设置即可恢复。
-- “数据与历史”中的打开、更改、恢复默认和清除会立即生效，不受设置窗口“保存/取消”控制；更改位置会移动现有日志；清除只删除当前日志文件。保存位置可以是任意可写目录，卸载只清理该目录里的 `update-lock.log`。
+- 设置保存在程序数据目录（默认 ProgramData，可在“数据与历史”中迁移），对这台电脑的所有用户生效；登录启动任务和提醒任务只对开启设置时的当前 Windows 用户生效；公共桌面启动器对所有用户可见。
+- 桌面启动器直接启动图形界面但仍需要管理员权限，双击时会出现程序的 UAC 提权流程；启动器依赖仓库中的 PowerShell 脚本路径，移动仓库后需要重新保存设置中的桌面启动器位置。图标会被复制到当前程序数据目录的 win-updatelock.ico；迁移数据目录时会刷新启动器图标，若只删除该文件而保留快捷方式，图标会丢失，重新保存设置即可恢复。
+- “数据与历史”中的程序数据目录、日志保存位置、打开、更改、恢复默认和清除都会立即生效，不受设置窗口“保存/取消”控制；程序数据目录迁移会移动数据并在成功后清理旧目录（图标更新或旧目录清理失败时会保留并提示），日志更改只移动日志；清除只删除当前日志文件。自定义数据目录受本地固定磁盘/ACL 限制；日志仍可放在任意可写目录，卸载只清理该目录里的 `update-lock.log`。
+- 程序数据目录迁移（v0.10.0）：目标必须是本地固定磁盘上的 NTFS/ReFS 空文件夹，不能是网络盘、移动盘、FAT/exFAT、系统目录或程序目录；目标盘需要有足够空间，迁移期间不要同时进行更新/锁定。自定义目录的 ACL 仅允许 Administrators/SYSTEM 写入、Users 读取执行；ProgramData 下会保留很小的 data-dir.json 指针（内容为自定义路径）。目标盘必须在登录前及计划任务运行时可用；自定义目录不可用时相关操作会报错，而不是悄悄改用默认目录。若目录丢失，可恢复磁盘/目录，或手动删除 `C:\ProgramData\WinUpdateLock\data-dir.json` 后回到默认目录。迁移会复制并校验数据，成功后清理旧目录；桌面图标更新失败或旧目录清理失败时会保留旧目录并在界面提示。
 - 程序需要管理员权限：UAC 开启时，启动或执行需要提权的操作会出现 UAC 弹窗（本次重启后已由用户确认公共快捷方式的 UAC 弹窗路径覆盖）；UAC 关闭时会直接以管理员权限运行。与 UAC 直接相关的后台组件只有 Windows 自带的 Appinfo 手动服务，实测空闲 15 秒 CPU 增量为 0、工作集约 3.2 MB、空闲时没有常驻 consent.exe，开销可忽略。
 - 诊断与修复在管理员、非更新模式、自动查找完整且结果已保存时才可用；修复前会重新自动查找，Rebuild 期间会短暂恢复 Windows 更新可用性；修复只处理本工具的锁定/备份漂移，不负责修复损坏的 Windows 更新组件。
 - 命令行锁状态自检（`-Action selfcheck`）只读；GUI 诊断中的修复按钮会改变系统配置。如果选择了“永久解锁”，诊断会显示未锁定并提示 Relock，这是预期状态。
 - 自动查找基于已知的 ServiceDll/服务显示名、任务 XML/命令和 Windows Update 策略位置，不保证覆盖所有 Windows 版本或第三方更新工具；无法识别的项目不会自动纳入锁定，需要手动处理。额外策略只展示、不自动修改；查找不完整或结果未能保存时不会更新 discovery.json，并会禁用自动修复；锁定/更新模式会使用当前扫描结果并保留上一次完整查找到的目标，且记录警告；当前未锁定且已有有效备份时不会用不完整结果覆盖备份。
 - 主题使用自定义浅色/深色调色板并在运行中切换到原生标题栏；主窗口品牌头部在两个主题下都保持深色，MessageBox、文件夹选择器等系统对话框仍由 Windows 自身绘制。
-- 不同 Windows 版本的更新服务/任务名称可能变化；v0.9.0 仅在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
+- 不同 Windows 版本的更新服务/任务名称可能变化；v0.10.0 未改变核心锁定/解锁策略，新增的是程序数据目录迁移及相关校验、UI 与卸载清理；当前在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
 - 后台作业（锁定、解锁、Windows 更新查询/安装、软件更新检查/下载、诊断修复）没有界面取消按钮或超时终止机制；极端情况下系统更新 COM 调用长时间不返回时，窗口可能保持忙碌状态。Windows 更新守护任务仍会在超时后重新上锁。
 - 设置文件、备份、系统任务请求/结果、软件更新结果以及固定名称的计划任务都是全机共享的；同一会话内 GUI 是单实例，但多个 Windows 用户会话、CLI 与计划任务并发操作时可能互相覆盖。建议不要在更新/锁定进行中同时启动第二个操作端。
 - 当前 GUI 由 Windows PowerShell 5.1 与 WinForms 托管，未启用进程级 DPI 感知；在 125%/150% 缩放下由系统进行位图缩放，字体可能略软。启用 DPI 感知需要同时重做各窗口的缩放布局，本轮未改动，归入后续适配。
@@ -354,7 +367,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - [x] 超时后自动关闭仍然打开的选择窗口
 - [x] 计划提醒与锁状态自检
 - [x] 设置窗口（主题、启动与后台、桌面启动器、提醒时间，参考 Argus）
-- [x] 数据与历史（日志保存位置、占用与分类统计、清除）
+- [x] 数据与历史（程序数据目录迁移/恢复默认、日志保存位置、占用与分类统计、清除）
 - [x] 现代卡片界面、状态汇总、日志 Ctrl+F 筛选与托盘状态着色
 - [x] Task Scheduler COM 读取、后台软件更新检查/下载
 - [x] 自动查找 Windows 更新相关服务、计划任务和策略
@@ -376,3 +389,5 @@ MIT。见 LICENSE。
 v0.8.0 redesigns the UI with rounded cards, a dark header, state summary chips, styled dialogs and log filtering (Ctrl+F); tray icons are color-coded by lock state. Task reads now use the Task Scheduler COM API (roughly 0.8–1.0 s down to a few milliseconds), avoiding the ScheduledTasks module load on self-check and settings, and software-update checks/downloads run in background jobs. It also fixes false 'locked' states when update tasks or NoAutoUpdate are not actually locked, preserves the original backup when relocking from a mixed state, makes backup/settings writes atomic and log-dir changes rollback-safe, and rebuilds the ICO frames so large/tray icons display correctly.
 
 v0.9.0 adds automatic discovery of Windows Update-related services, scheduled tasks, and policies; newly discovered services/tasks become part of the state, lock, and backup targets, while extra policies are reported but not modified. A Diagnostics & Repair window (F6, More menu, or Settings) shows discovery results, self-check findings, and backup status, and can reapply the lock, unlock-then-relock when the backup is unusable, or lock and recreate a backup when unlocked, then revalidate. Settings now offers System / Light / Dark themes for the main window, settings, data, update selection, and update notice, with the title bar following the theme (the main dark brand header intentionally stays dark); the time selector and Settings diagnostics link are also new. v0.9.0 fixes File.Replace calls with a null backup path that broke atomic settings/backup saves on Windows PowerShell 5.1.
+
+v0.10.0 adds a configurable program data directory. The default remains C:\ProgramData\WinUpdateLock, but Data & History can migrate backups, settings, the discovery cache, app-update backups, task/GUI temporary files, the launcher icon, and logs to an empty folder on another local fixed NTFS/ReFS drive, or restore the default. The target is validated and ACL-hardened (Administrators/SYSTEM write, Users read/execute), files are verified, and the old directory is removed after the pointer switch. A small data-dir.json pointer remains in ProgramData; the uninstaller removes it and the custom data directory. The desktop launcher icon is refreshed; if icon update or old-directory cleanup fails, the old directory is kept and a warning is shown.

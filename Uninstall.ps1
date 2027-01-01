@@ -2,10 +2,10 @@
 <#
     WinUpdateLock uninstaller.
     - Permanently unlocks Windows Update (unless -SkipWindowsUpdateRestore is used for testing)
-    - Removes WinUpdateLock scheduled tasks, desktop shortcuts, app data and program files
+    - Removes WinUpdateLock scheduled tasks, desktop shortcuts, app data (default or custom data directory) and program files
     Optional parameters:
       -Force                      skip the confirmation prompt
-      -KeepData                   do not delete ProgramData\WinUpdateLock
+      -KeepData                   do not delete the program data directory (default or custom)
       -KeepFiles                  do not delete the program folder
       -SkipWindowsUpdateRestore   test/maintenance: skip invoking Windows Update unlock
       -WaitForPid <pid>           wait for a process (for example the GUI) to exit first
@@ -56,7 +56,10 @@ if ($WaitForPid -gt 0) {
     }
 }
 
+$usingDataPathOverride = $false
 if ($DataPath) {
+    $usingDataPathOverride = $true
+    $script:DataDirIsCustom = $false
     $script:DataDir = $DataPath
     $script:BackupFile = Join-Path $DataPath 'backup.json'
     $script:LogDir = $DataPath
@@ -66,6 +69,7 @@ if ($DataPath) {
     $script:TaskRequest = Join-Path $DataPath 'task-request.json'
     $script:TaskResult = Join-Path $DataPath 'task-result.json'
     $script:UpdateModeMarker = Join-Path $DataPath 'update-mode.json'
+    $script:DiscoveryFile = Join-Path $DataPath 'discovery.json'
     try {
         $uninstallSettings = Read-AppSettings
         if ($uninstallSettings -and $uninstallSettings.LogDir) {
@@ -93,7 +97,7 @@ if (-not $Force) {
     Write-Host '  1. 永久恢复 Windows 更新（关闭本工具的锁定）'
     Write-Host '  2. 删除 WinUpdateLock 的 Windows 计划任务'
     Write-Host '  3. 删除桌面上指向本程序的快捷方式'
-    if (-not $KeepData) { Write-Host '  4. 删除备份和日志数据目录' }
+    if (-not $KeepData) { Write-Host '  4. 删除程序数据目录（含备份；自定义数据目录与 data-dir.json 指针也会清理）' }
     if (-not $KeepFiles) { Write-Host '  5. 删除程序文件夹（本目录）' }
     Write-Host ''
     $answer = Read-Host '如果确定继续，请输入 UNINSTALL'
@@ -157,12 +161,37 @@ foreach ($folder in $shortcutFolders) {
 }
 
 if (-not $KeepData) {
+    $dataDeleted = $true
     if (Test-Path -LiteralPath $script:DataDir) {
         try {
             Remove-Item -LiteralPath $script:DataDir -Recurse -Force -ErrorAction Stop
             Write-Host ('已删除数据目录: ' + $script:DataDir)
         } catch {
+            $dataDeleted = $false
             Write-Host ('无法删除数据目录 ' + $script:DataDir + ': ' + $_.Exception.Message)
+        }
+    }
+    if (-not $usingDataPathOverride -and $script:DataDirIsCustom) {
+        if ($dataDeleted) {
+            try {
+                if (Test-Path -LiteralPath $script:DataDirPointerFile -PathType Leaf) {
+                    Remove-Item -LiteralPath $script:DataDirPointerFile -Force -ErrorAction Stop
+                    Write-Host ('已删除数据目录指针: ' + $script:DataDirPointerFile)
+                }
+                if (Test-Path -LiteralPath $script:DefaultDataDir -PathType Container) {
+                    $remaining = @(Get-ChildItem -LiteralPath $script:DefaultDataDir -Force -ErrorAction SilentlyContinue)
+                    if ($remaining.Count -eq 0) {
+                        Remove-Item -LiteralPath $script:DefaultDataDir -Force -ErrorAction Stop
+                        Write-Host ('已删除空的默认数据目录: ' + $script:DefaultDataDir)
+                    } else {
+                        Write-Host ('默认数据目录中仍有其他内容，已保留: ' + $script:DefaultDataDir)
+                    }
+                }
+            } catch {
+                Write-Host ('无法清理数据目录指针: ' + $_.Exception.Message)
+            }
+        } else {
+            Write-Host '自定义数据目录未完全删除，已保留 data-dir.json 指针；请手动处理该目录。'
         }
     }
     if ($customLogFile -and (Test-Path -LiteralPath $customLogFile -PathType Leaf)) {

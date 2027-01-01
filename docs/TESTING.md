@@ -1,5 +1,23 @@
 # 测试记录
 
+## v0.10.0（未发布，2027-01-01）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T91 | 自定义数据目录：指针解析、校验与失败保护 | 非管理员、临时 ProgramData：无指针时 DataDir 为默认路径；写入指向已存在自定义目录的 data-dir.json 后，新 PowerShell 5.1 进程解析 DataDir=自定义目录、IsCustom=True、无警告；相对路径指针被忽略并回退默认（输出 WARN）；指向不存在目录的指针保留自定义路径并警告“自定义数据目录不可用”，此时 Initialize-AppData 抛出含目录和 data-dir.json 恢复说明的错误。非管理员、临时 ProgramData、无效指针回退默认时，Get-LockSelfCheck 返回的问题中包含“数据目录引导异常”一项。临时目录测试的 10 类非法目标全部被拒绝：相对路径、UNC、磁盘根目录（被“包含当前数据目录”保护拒绝）、与当前相同、当前子目录、当前父目录、程序目录子路径、Windows 目录子路径、非空目录、文件路径；指针写入/原子替换/删除成功。 |
+| T92 | 管理员 UAC：真实迁移到 E 盘并恢复默认 | 管理员 UAC、临时 ProgramData（不触碰真实数据）：默认目录含 backup/settings/discovery/logs（settings.LogDir 为数据目录内子目录）/app-backups/空目录/隐藏文件。迁移到一个不存在的 E 盘目标后：成功创建目标，旧默认目录仅剩 data-dir.json；目标包含全部文件；settings.LogDir 改为目标\logs；backup.json SHA256 前后同为 715DC3377EF91860BE13F198DDB7C76D78455DD9A8E78CFD18B3CE772B9B75C6；目标 ACL 为 SYSTEM/Administrators Full、Users RX，owner=BUILTIN\Administrators；非管理员向目标根、logs、backup.json 写入均被拒绝；新进程通过指针读到 DataDir=E 目标、IsCustom=True、LogDir=E 目标\logs、Theme=dark。随后另一次 UAC 恢复默认：指针移除、E 目标删除、默认目录恢复数据、backup SHA256 与迁移前一致、嵌套日志与设置回到默认目录。后续最终小幅修改（data-dir.json 冲突校验、GUI 派生路径/按钮状态、自检数据目录问题）后的 UAC 复测申请被用户取消，未再次执行；这些修改由 T91/T93/T95 的非管理员测试与管理面代码检查覆盖。 |
+| T93 | 自定义数据目录：迁移边界、回滚与启动器 | 用函数替换（Test-IsAdministrator 通过、ACL/启动器函数存根；临时 ProgramData）：①外部日志目录保持不变（LogDir 不移动）；②默认→自定义→另一个自定义→恢复默认全流程成功，旧目录在成功后删除，指针随之更新/移除；③在 ACL 设置函数抛出模拟错误时迁移失败，目标未残留、旧默认不变；④启动器检测为 currentUser 且更新函数抛错时，新旧数据目录同时保留，结果 OldDataRemoved=False 并记录 WARN，指针指向新目录；⑤启动器更新成功时结果 LauncherUpdated=True、OldDataRemoved=True，并确认启动器函数被调用时 DataDir 已是新目录；⑥恢复默认时若源数据目录含 data-dir.json，迁移被明确拒绝（文件冲突提示），默认目录和源文件均未改动。缺失自定义目录的启动保护已由 T91 覆盖。 |
+| T94 | 卸载：自定义数据目录与指针清理 | 将产品脚本复制到临时程序目录，用存根替换管理员检查与计划任务查询（不改真实计划任务/快捷方式），以 `-SkipWindowsUpdateRestore -KeepFiles -Force` 运行卸载：自定义数据目录被删除、data-dir.json 被删除、仅含指针的默认数据目录被移除、临时程序目录保留，退出码 0；未调用 Windows 更新恢复。 |
+| T95 | 数据与历史/主窗口 UI 与文档截图 | 浅色/深色主窗口使用真实数据重新截图，版本为 v0.10.0；数据与历史使用真实数据重截（新增“程序数据目录”卡片、日志卡片改名“日志保存位置”、两类恢复默认按钮状态正确）。另一在临时 ProgramData 下指向自定义数据目录的 GUI 截图确认：程序数据目录显示自定义路径、程序数据目录“恢复默认”启用、日志“恢复默认”在 LogDir 等于 DataDir 时禁用。重新生成 docs/screenshot-gui.png、screenshot-gui-dark.png、screenshot-data-history.png。未通过真实鼠标操作文件夹选择器完成迁移；按钮调用的 Core 迁移路径由 T92/T93 覆盖。 |
+
+### 备注（v0.10.0）
+
+- 本轮没有把真实 C:\ProgramData\WinUpdateLock 迁移到其他盘，也没有改动真实数据目录/指针；所有迁移、写入 ACL 和卸载测试使用临时 ProgramData 与临时目标。真实系统仅做了主窗口/数据与历史的只读截图，且截图时未修改真实 settings.json 或 backup.json。
+- 本次修改的 UpdateLock.Core.ps1、UpdateLock.GUI.ps1、Uninstall.ps1 以 UTF-8 with BOM 保存，Windows PowerShell 5.1 Parser 复核 0 错误；编辑后再次用 BOM 恢复+解析确认。SystemTaskAction.ps1 保持原有编码未改。
+- 自定义数据目录迁移为同步操作（复制、校验、清理），没有取消/后台进度；迁移期间不要同时运行更新/锁定/另一个操作端。目标目录 ACL 会移除继承 ACE，仅保留 Administrators/SYSTEM 完全控制和 Users 读取执行；默认 ProgramData 位置沿用 Windows 继承权限。
+- 引导指针固定为 C:\ProgramData\WinUpdateLock\data-dir.json。目标磁盘在登录前及计划任务运行时必须可用；自定义目录丢失时会报错而不会静默改用默认目录，可恢复目录或删除指针后回到默认。
+- 最终 UAC 迁移复测被取消，因此没有在最终代码上再次验证“新目标目录真实 ACL + 迁移 + 恢复默认”全链路；此前同一迁移实现已通过 T92，之后改动不涉及复制/ACL 代码路径，T93 覆盖了相关分支。
+
 ## v0.9.0（2027-01-01）
 
 | 编号 | 测试 | 结果 |

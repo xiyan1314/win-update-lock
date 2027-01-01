@@ -10,8 +10,40 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.9.0'
-$script:DataDir = Join-Path $env:ProgramData 'WinUpdateLock'
+$script:Version = '0.10.0'
+$defaultDataDir = [IO.Path]::GetFullPath((Join-Path $env:ProgramData 'WinUpdateLock'))
+if ($defaultDataDir.Length -gt 3) { $defaultDataDir = $defaultDataDir.TrimEnd('\') }
+$script:DefaultDataDir = $defaultDataDir
+$script:DataDirPointerFile = Join-Path $script:DefaultDataDir 'data-dir.json'
+$script:DataDir = $script:DefaultDataDir
+$script:DataDirIsCustom = $false
+$script:DataDirResolutionWarning = ''
+if (Test-Path -LiteralPath $script:DataDirPointerFile -PathType Leaf) {
+    try {
+        $pointerRaw = Get-Content -LiteralPath $script:DataDirPointerFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $pointerDir = ''
+        if ($pointerRaw -and $pointerRaw.PSObject.Properties['DataDir']) { $pointerDir = ([string]$pointerRaw.DataDir).Trim() }
+        if (-not $pointerDir) {
+            $script:DataDirResolutionWarning = 'data-dir.json 缺少 DataDir'
+        } elseif ($pointerDir -match '^[\\/]{2}') {
+            $script:DataDirResolutionWarning = 'data-dir.json 的 DataDir 是 UNC/网络路径，已忽略'
+        } elseif (-not [IO.Path]::IsPathRooted($pointerDir)) {
+            $script:DataDirResolutionWarning = 'data-dir.json 的 DataDir 不是绝对路径，已忽略'
+        } else {
+            $pointerFull = [IO.Path]::GetFullPath($pointerDir)
+            if ($pointerFull.Length -gt 3) { $pointerFull = $pointerFull.TrimEnd('\') }
+            if (-not $pointerFull.Equals($script:DefaultDataDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $script:DataDir = $pointerFull
+                $script:DataDirIsCustom = $true
+                if (-not (Test-Path -LiteralPath $pointerFull -PathType Container)) {
+                    $script:DataDirResolutionWarning = '自定义数据目录不可用: ' + $pointerFull
+                }
+            }
+        }
+    } catch {
+        $script:DataDirResolutionWarning = '读取 data-dir.json 失败: ' + $_.Exception.Message
+    }
+}
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
 $script:LogDir = $script:DataDir
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
@@ -62,7 +94,10 @@ function Test-IsAdministrator {
 }
 
 function Initialize-AppData {
-    if (-not (Test-Path -LiteralPath $script:DataDir)) {
+    if (-not (Test-Path -LiteralPath $script:DataDir -PathType Container)) {
+        if ($script:DataDirIsCustom) {
+            throw ('自定义数据目录不存在或不可访问: ' + $script:DataDir + '。请恢复该磁盘/目录，或删除 ' + $script:DataDirPointerFile + ' 后恢复默认数据目录。')
+        }
         New-Item -ItemType Directory -Force -Path $script:DataDir | Out-Null
     }
 }
@@ -981,6 +1016,8 @@ function Get-LockSelfCheck {
     param($Discovery = $null)
     $issues = New-Object System.Collections.Generic.List[string]
     if (-not (Test-IsAdministrator)) { $issues.Add('当前进程未以管理员身份运行，无法完整检查或管理系统级配置') }
+    if ($script:DataDirResolutionWarning) { $issues.Add('数据目录引导异常: ' + $script:DataDirResolutionWarning) }
+    elseif ($script:DataDirIsCustom -and -not (Test-Path -LiteralPath $script:DataDir -PathType Container)) { $issues.Add('自定义数据目录不可用: ' + $script:DataDir) }
     $state = Get-OverallState -Discovery $Discovery
     if ($state -ne 'Locked') { $issues.Add('总体状态不是已锁定: ' + $state) }
     $serviceNames = @(Get-UpdateServiceTargets -Discovery $Discovery)
@@ -1173,6 +1210,307 @@ function Set-UpdateLogDirectory {
     $script:LogDir = $saved.LogDir
     $script:LogFile = Join-Path $script:LogDir 'update-lock.log'
     return $saved
+}
+
+function Test-UpdatePathUnder {
+    param([string]$Path, [string]$Root)
+    if (-not $Path -or -not $Root) { return $false }
+    try {
+        $p = [IO.Path]::GetFullPath($Path)
+        $r = [IO.Path]::GetFullPath($Root)
+        if ($p.Length -gt 3) { $p = $p.TrimEnd('\') }
+        if ($r.Length -gt 3) { $r = $r.TrimEnd('\') }
+        if ($p.Equals($r, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+        $prefix = $r
+        if (-not $prefix.EndsWith('\')) { $prefix += '\' }
+        return $p.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)
+    } catch { return $false }
+}
+
+function Get-UpdateDataDirectoryInfo {
+    return [pscustomobject]@{
+        DataDir = $script:DataDir
+        DefaultDataDir = $script:DefaultDataDir
+        IsCustom = [bool]$script:DataDirIsCustom
+        PointerFile = $script:DataDirPointerFile
+        PointerExists = [bool](Test-Path -LiteralPath $script:DataDirPointerFile -PathType Leaf)
+    }
+}
+
+function Write-UpdateDataDirectoryPointer {
+    param([string]$DataDir)
+    $target = Normalize-AppDirectoryPath -Path $DataDir
+    $default = Normalize-AppDirectoryPath -Path $script:DefaultDataDir
+    if ($target.Equals($default, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Remove-UpdateDataDirectoryPointer
+        return
+    }
+    if (-not (Test-Path -LiteralPath $script:DefaultDataDir)) {
+        New-Item -ItemType Directory -Force -Path $script:DefaultDataDir | Out-Null
+    }
+    $json = ([ordered]@{
+        Version = 1
+        DataDir = $target
+        UpdatedAt = (Get-Date).ToString('o')
+    } | ConvertTo-Json -Depth 3)
+    $temp = $script:DataDirPointerFile + '.tmp-' + [guid]::NewGuid().ToString('N')
+    $backupTemp = $script:DataDirPointerFile + '.bak-' + [guid]::NewGuid().ToString('N')
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    try {
+        [IO.File]::WriteAllText($temp, $json, $utf8)
+        if (Test-Path -LiteralPath $script:DataDirPointerFile) {
+            [IO.File]::Replace($temp, $script:DataDirPointerFile, $backupTemp)
+        } else {
+            [IO.File]::Move($temp, $script:DataDirPointerFile)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $backupTemp) { Remove-Item -LiteralPath $backupTemp -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Remove-UpdateDataDirectoryPointer {
+    if (Test-Path -LiteralPath $script:DataDirPointerFile -PathType Leaf) {
+        Remove-Item -LiteralPath $script:DataDirPointerFile -Force -ErrorAction Stop
+    }
+}
+
+function Set-UpdateDataDirectoryAcl {
+    param([string]$Path)
+    $target = Normalize-AppDirectoryPath -Path $Path
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $inherit = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+    $prop = [System.Security.AccessControl.PropagationFlags]::None
+    $systemSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')
+    $adminSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
+    $userSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-545')
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($systemSid, [System.Security.AccessControl.FileSystemRights]::FullControl, $inherit, $prop, [System.Security.AccessControl.AccessControlType]::Allow)))
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($adminSid, [System.Security.AccessControl.FileSystemRights]::FullControl, $inherit, $prop, [System.Security.AccessControl.AccessControlType]::Allow)))
+    $userRights = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute -bor [System.Security.AccessControl.FileSystemRights]::Synchronize
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($userSid, $userRights, $inherit, $prop, [System.Security.AccessControl.AccessControlType]::Allow)))
+    $acl.SetOwner($adminSid)
+    Set-Acl -LiteralPath $target -AclObject $acl -ErrorAction Stop
+}
+
+function Update-UpdateDataDirectoryRuntime {
+    param([string]$DataDir, [string]$LogDir)
+    $normalized = Normalize-AppDirectoryPath -Path $DataDir
+    $script:DataDir = $normalized
+    $script:DataDirIsCustom = -not $normalized.Equals((Normalize-AppDirectoryPath -Path $script:DefaultDataDir), [System.StringComparison]::OrdinalIgnoreCase)
+    $script:BackupFile = Join-Path $script:DataDir 'backup.json'
+    $script:SettingsFile = Join-Path $script:DataDir 'settings.json'
+    $script:HelperCopy = Join-Path $script:DataDir 'SystemTaskAction.ps1'
+    $script:TaskRequest = Join-Path $script:DataDir 'task-request.json'
+    $script:TaskResult = Join-Path $script:DataDir 'task-result.json'
+    $script:UpdateModeMarker = Join-Path $script:DataDir 'update-mode.json'
+    $script:DiscoveryFile = Join-Path $script:DataDir 'discovery.json'
+    $script:DiscoveryCache = $null
+    $script:DiscoveryCacheStamp = $null
+    $script:DiscoveryCacheLoaded = $false
+    if ($LogDir) {
+        $script:LogDir = Normalize-AppDirectoryPath -Path $LogDir
+        $script:LogFile = Join-Path $script:LogDir 'update-lock.log'
+    }
+}
+
+function Set-UpdateDataDirectory {
+    param([string]$NewDir)
+    if (-not (Test-IsAdministrator)) { throw '需要管理员权限才能更改程序数据目录。' }
+    if ([string]::IsNullOrWhiteSpace($NewDir)) { throw '数据目录不能为空。' }
+    $requested = $NewDir.Trim()
+    if ($requested -notmatch '^[A-Za-z]:[\\/]') { throw '数据目录必须是本地固定磁盘上的绝对路径。' }
+    $oldDataDir = Normalize-AppDirectoryPath -Path $script:DataDir
+    $target = Normalize-AppDirectoryPath -Path $requested
+    $defaultDir = Normalize-AppDirectoryPath -Path $script:DefaultDataDir
+    $oldIsDefault = $oldDataDir.Equals($defaultDir, [System.StringComparison]::OrdinalIgnoreCase)
+    $targetIsDefault = $target.Equals($defaultDir, [System.StringComparison]::OrdinalIgnoreCase)
+    if ($target.Equals($oldDataDir, [System.StringComparison]::OrdinalIgnoreCase)) { throw '新目录与当前程序数据目录相同。' }
+    if ($target.Length -gt 200) { throw '数据目录路径过长，请使用更短的本机路径。' }
+    if (-not (Test-Path -LiteralPath $oldDataDir -PathType Container)) { throw ('当前程序数据目录不存在: ' + $oldDataDir) }
+    if ((Test-UpdatePathUnder -Path $target -Root $oldDataDir) -or (Test-UpdatePathUnder -Path $oldDataDir -Root $target)) { throw '新目录不能位于当前数据目录内，也不能包含当前数据目录。' }
+    foreach ($forbidden in @($env:SystemRoot, $env:ProgramFiles, [Environment]::GetEnvironmentVariable('ProgramFiles(x86)'), $script:AppRoot)) {
+        if ($forbidden -and (Test-UpdatePathUnder -Path $target -Root $forbidden)) { throw ('不能把数据目录放在系统或程序目录内: ' + $forbidden) }
+    }
+    $targetRoot = [IO.Path]::GetPathRoot($target)
+    if (-not $targetRoot -or $targetRoot.Equals($target, [System.StringComparison]::OrdinalIgnoreCase)) { throw '不能把磁盘根目录本身作为数据目录，请选择一个文件夹。' }
+    try {
+        $targetDrive = New-Object System.IO.DriveInfo($targetRoot)
+    } catch {
+        throw ('无法读取目标磁盘信息: ' + $_.Exception.Message)
+    }
+    if ($targetDrive.DriveType -ne [System.IO.DriveType]::Fixed) { throw '数据目录只能放在本地固定磁盘上（不能是网络盘、移动盘或光盘）。' }
+    if (@('NTFS', 'ReFS') -notcontains $targetDrive.DriveFormat) { throw ('目标磁盘文件系统必须是 NTFS 或 ReFS，当前为 ' + $targetDrive.DriveFormat) }
+    $targetExists = Test-Path -LiteralPath $target
+    $targetWasCreated = $false
+    if ($targetExists) {
+        $existingTarget = Get-Item -LiteralPath $target -Force -ErrorAction Stop
+        if (-not $existingTarget.PSIsContainer) { throw ('目标路径不是文件夹: ' + $target) }
+        if (($existingTarget.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw '目标文件夹不能是符号链接或目录联接。' }
+        $entries = @(Get-ChildItem -LiteralPath $target -Force -ErrorAction Stop)
+        if ($targetIsDefault) {
+            $pointerLeaf = Split-Path -Leaf $script:DataDirPointerFile
+            $unexpected = @($entries | Where-Object { -not ((-not $_.PSIsContainer) -and $_.Name.Equals($pointerLeaf, [System.StringComparison]::OrdinalIgnoreCase)) })
+            if ($unexpected.Count -gt 0) { throw '默认数据目录中仍有其他文件，无法恢复默认数据目录；请先手动清理旧数据。' }
+        } elseif ($entries.Count -gt 0) {
+            throw '目标文件夹必须为空，请新建一个空文件夹后再选择。'
+        }
+    }
+    $sourceItems = @(Get-ChildItem -LiteralPath $oldDataDir -Force -ErrorAction Stop)
+    $sourceEntries = New-Object System.Collections.ArrayList
+    foreach ($item in $sourceItems) {
+        if ((-not $item.PSIsContainer) -and $item.FullName.Equals($script:DataDirPointerFile, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        [void]$sourceEntries.Add($item)
+        if ($item.PSIsContainer) {
+            foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop)) { [void]$sourceEntries.Add($child) }
+        }
+    }
+    if ($targetIsDefault -and -not $oldIsDefault) {
+        $nameConflict = @($sourceItems | Where-Object { $_.Name.Equals((Split-Path -Leaf $script:DataDirPointerFile), [System.StringComparison]::OrdinalIgnoreCase) })
+        if ($nameConflict.Count -gt 0) { throw '当前数据目录中有名为 data-dir.json 的文件或文件夹，与默认位置的引导指针文件冲突；请先重命名后再恢复默认目录。' }
+    }
+    $sourceBytes = [long]0
+    foreach ($entry in $sourceEntries) { if (-not $entry.PSIsContainer) { $sourceBytes += [long]$entry.Length } }
+    if ($targetDrive.AvailableFreeSpace -lt ($sourceBytes + 16MB)) { throw '目标磁盘剩余空间不足，无法完整复制数据目录。' }
+
+    $currentSettings = Read-AppSettings
+    $oldLogDir = $oldDataDir
+    if ($currentSettings -and $currentSettings.LogDir) { $oldLogDir = Normalize-AppDirectoryPath -Path ([string]$currentSettings.LogDir) }
+    $newLogDir = $oldLogDir
+    if ($oldLogDir.Equals($oldDataDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $newLogDir = $target
+    } elseif (Test-UpdatePathUnder -Path $oldLogDir -Root $oldDataDir) {
+        $oldPrefix = $oldDataDir.TrimEnd('\') + '\'
+        $suffix = $oldLogDir.Substring($oldPrefix.Length)
+        $newLogDir = Normalize-AppDirectoryPath -Path (Join-Path $target $suffix)
+    }
+    $logMoved = -not $oldLogDir.Equals($newLogDir, [System.StringComparison]::OrdinalIgnoreCase)
+
+    $launcherLocation = 'none'
+    $launcherDetectionError = ''
+    try { $launcherLocation = [string](Get-UpdateDesktopLauncherLocation) } catch { $launcherDetectionError = $_.Exception.Message }
+    if (-not $launcherLocation) { $launcherLocation = 'none' }
+
+    $pointerCommitted = $false
+    try {
+        if (-not $targetExists) {
+            New-Item -ItemType Directory -Force -Path $target | Out-Null
+            $targetWasCreated = $true
+            $targetExists = $true
+        }
+        if (-not $targetIsDefault) {
+            Set-UpdateDataDirectoryAcl -Path $target
+            $probe = Join-Path $target ('.write-probe-' + [guid]::NewGuid().ToString('N'))
+            [IO.File]::WriteAllText($probe, 'ok', (New-Object System.Text.UTF8Encoding($false)))
+            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($item in $sourceItems) {
+            if ((-not $item.PSIsContainer) -and $item.FullName.Equals($script:DataDirPointerFile, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $target $item.Name) -Recurse -Force -ErrorAction Stop
+        }
+        foreach ($entry in $sourceEntries) {
+            $relative = $entry.FullName.Substring($oldDataDir.Length).TrimStart('\')
+            $dest = Join-Path $target $relative
+            if ($entry.PSIsContainer) {
+                if (-not (Test-Path -LiteralPath $dest -PathType Container)) { throw ('复制校验失败，缺少文件夹: ' + $relative) }
+            } else {
+                if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { throw ('复制校验失败，缺少文件: ' + $relative) }
+                if (-not $entry.Name.Equals('update-lock.log', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $destLength = (Get-Item -LiteralPath $dest -Force).Length
+                    if ([long]$destLength -ne [long]$entry.Length) { throw ('复制校验失败，文件大小不一致: ' + $relative) }
+                }
+            }
+        }
+        foreach ($keyName in @('backup.json', 'settings.json', 'discovery.json')) {
+            $sourceKey = Join-Path $oldDataDir $keyName
+            if (Test-Path -LiteralPath $sourceKey -PathType Leaf) {
+                $destKey = Join-Path $target $keyName
+                if (-not (Test-Path -LiteralPath $destKey -PathType Leaf)) { throw ('复制校验失败，缺少关键文件: ' + $keyName) }
+                $sourceHash = (Get-FileHash -LiteralPath $sourceKey -Algorithm SHA256).Hash
+                $destHash = (Get-FileHash -LiteralPath $destKey -Algorithm SHA256).Hash
+                if ($sourceHash -ne $destHash) { throw ('复制校验失败，关键文件哈希不一致: ' + $keyName) }
+            }
+        }
+        $currentSettings.LogDir = $newLogDir
+        $settingsJson = $currentSettings | ConvertTo-Json -Depth 5
+        [IO.File]::WriteAllText((Join-Path $target 'settings.json'), $settingsJson, (New-Object System.Text.UTF8Encoding($false)))
+        if ($targetIsDefault) {
+            Remove-UpdateDataDirectoryPointer
+        } else {
+            Write-UpdateDataDirectoryPointer -DataDir $target
+        }
+        $pointerCommitted = $true
+    } catch {
+        if (-not $pointerCommitted) {
+            try {
+                if (Test-Path -LiteralPath $target -PathType Container) {
+                    foreach ($entry in @(Get-ChildItem -LiteralPath $target -Force -ErrorAction SilentlyContinue)) {
+                        if ($targetIsDefault -and $entry.FullName.Equals($script:DataDirPointerFile, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                        Remove-Item -LiteralPath $entry.FullName -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                    if ($targetWasCreated) {
+                        $remaining = @(Get-ChildItem -LiteralPath $target -Force -ErrorAction SilentlyContinue)
+                        if ($remaining.Count -eq 0) { Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue }
+                    }
+                }
+            } catch { }
+        }
+        throw
+    }
+
+    Update-UpdateDataDirectoryRuntime -DataDir $target -LogDir $newLogDir
+    $launcherUpdated = $false
+    $launcherError = $launcherDetectionError
+    if (-not $launcherDetectionError -and ($launcherLocation -ne 'none')) {
+        try {
+            Set-UpdateDesktopLauncher -Location $launcherLocation
+            $launcherUpdated = $true
+        } catch {
+            $launcherError = $_.Exception.Message
+        }
+    }
+    $oldDataRemoved = $false
+    $oldDataRetainedReason = ''
+    if ($launcherDetectionError) {
+        $oldDataRetainedReason = '无法检测桌面启动器: ' + $launcherDetectionError
+    } elseif (($launcherLocation -ne 'none') -and -not $launcherUpdated) {
+        $oldDataRetainedReason = '无法更新桌面启动器图标: ' + $launcherError
+    } else {
+        try {
+            if ($oldIsDefault) {
+                foreach ($entry in @(Get-ChildItem -LiteralPath $oldDataDir -Force -ErrorAction Stop)) {
+                    if ($entry.FullName.Equals($script:DataDirPointerFile, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                    Remove-Item -LiteralPath $entry.FullName -Recurse -Force -ErrorAction Stop
+                }
+            } else {
+                Remove-Item -LiteralPath $oldDataDir -Recurse -Force -ErrorAction Stop
+            }
+            $oldDataRemoved = $true
+        } catch {
+            $oldDataRetainedReason = '旧数据目录清理失败: ' + $_.Exception.Message
+        }
+    }
+    $result = [pscustomobject]@{
+        OldDataDir = $oldDataDir
+        NewDataDir = $target
+        DefaultDataDir = $defaultDir
+        IsCustom = -not $targetIsDefault
+        LogDir = $newLogDir
+        LogMoved = $logMoved
+        LauncherLocation = $launcherLocation
+        LauncherUpdated = $launcherUpdated
+        LauncherError = $launcherError
+        OldDataRemoved = $oldDataRemoved
+        OldDataRetainedReason = $oldDataRetainedReason
+        PointerFile = $script:DataDirPointerFile
+        ChangedAt = (Get-Date).ToString('o')
+    }
+    if ($oldDataRetainedReason) {
+        Write-AppLog ('数据目录已切换为 ' + $target + '，但旧数据目录未清理: ' + $oldDataRetainedReason) 'WARN'
+    } else {
+        Write-AppLog ('程序数据目录已更改: ' + $oldDataDir + ' -> ' + $target) 'OK'
+    }
+    return $result
 }
 
 function Clear-UpdateLogFile {
@@ -2556,3 +2894,6 @@ try {
         $script:LogFile = Join-Path $script:LogDir 'update-lock.log'
     }
 } catch { }
+if ($script:DataDirResolutionWarning) {
+    try { Write-AppLog ('数据目录引导文件异常: ' + $script:DataDirResolutionWarning) 'WARN' } catch { }
+}

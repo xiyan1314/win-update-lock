@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.9.0)
+    WinUpdateLock GUI (v0.10.0)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -1409,6 +1409,13 @@ function Open-SettingsDialog {
     Show-SettingsDialog
 }
 
+function Update-SettingsPathUi {
+    $c = $script:SettingsUiControls
+    if (-not $c -or -not $c.SettingsPathInfo) { return }
+    $c.SettingsPathInfo.Text = '设置保存在 ' + $script:SettingsFile + '。'
+    try { $c.SettingsTip.SetToolTip($c.SettingsPathInfo, ('设置保存在 ' + $script:SettingsFile + '；保存后立即生效。')) } catch { }
+}
+
 function Update-SettingsLauncherHint {
     $c = $script:SettingsUiControls
     if (-not $c) { return }
@@ -1455,6 +1462,8 @@ function Show-SettingsDialog {
     $dlg.Controls.Add($info)
     $settingsTip = New-Object System.Windows.Forms.ToolTip
     $settingsTip.SetToolTip($info, ('设置保存在 ' + $script:SettingsFile + '；保存后立即生效。'))
+    $controls.SettingsPathInfo = $info
+    $controls.SettingsTip = $settingsTip
 
     $themeLabel = New-Object System.Windows.Forms.Label
     $themeLabel.Text = '主题'
@@ -1856,6 +1865,10 @@ function Update-LogPathUi {
 function Update-DataHistoryUi {
     $c = $script:DataHistoryUiControls
     if (-not $c) { return }
+    try { $c.DataPathLabel.Text = [string]$script:DataDir } catch { }
+    try { $c.DataDefaultLabel.Text = '默认：' + [string]$script:DefaultDataDir } catch { }
+    try { $c.DataResetButton.Enabled = [bool]$script:DataDirIsCustom } catch { }
+    try { $c.ResetButton.Enabled = -not ([string]$script:LogDir).Equals([string]$script:DataDir, [System.StringComparison]::OrdinalIgnoreCase) } catch { }
     $summary = $null
     try { $summary = Get-UpdateLogSummary -Path $script:LogFile } catch { $summary = $null }
     $c.PathLabel.Text = [string]$script:LogDir
@@ -1905,13 +1918,32 @@ function Update-DataHistoryUi {
     $c.BarError.Visible = [bool]($errorWidth -gt 0)
 }
 
+function Update-UiAfterDataDirectoryChange {
+    param($Migration)
+    $script:JobStatusFile = Join-Path $script:DataDir 'gui-job-status.json'
+    $script:QueryFile = Join-Path $script:DataDir 'gui-query.json'
+    $script:InstallFile = Join-Path $script:DataDir 'gui-install.json'
+    $script:SelectionFile = Join-Path $script:DataDir 'gui-selection.json'
+    $script:AppUpdateCheckFile = Join-Path $script:DataDir 'gui-app-update-check.json'
+    $script:AppUpdateInstallFile = Join-Path $script:DataDir 'gui-app-update-install.json'
+    $script:RepairFile = Join-Path $script:DataDir 'gui-repair.json'
+    try { $script:Settings = Read-AppSettings } catch { }
+    Update-SettingsPathUi
+    Update-LogPathUi
+    try { Update-UiState } catch { }
+    Update-DataHistoryUi
+    if ($Migration -and $Migration.OldDataRetainedReason) {
+        Show-UiMessage ('程序数据目录已切换，但旧数据目录未清理：' + [Environment]::NewLine + [string]$Migration.OldDataRetainedReason + [Environment]::NewLine + [Environment]::NewLine + '新目录：' + [string]$Migration.NewDataDir + [Environment]::NewLine + '旧数据保留在：' + [string]$Migration.OldDataDir) 'WinUpdateLock - 数据与历史' 'Warning'
+    }
+}
+
 function Show-DataHistoryDialog {
     if ($script:Busy) { return }
     if ($script:DataHistoryDialog) { return }
     $dlg = New-Object System.Windows.Forms.Form
     $script:DataHistoryDialog = $dlg
     $dlg.Text = 'WinUpdateLock 数据与历史'
-    $dlg.ClientSize = New-Object System.Drawing.Size(640, 392)
+    $dlg.ClientSize = New-Object System.Drawing.Size(640, 550)
     $dlg.StartPosition = 'CenterParent'
     $dlg.FormBorderStyle = 'FixedDialog'
     $dlg.MaximizeBox = $false
@@ -1928,9 +1960,72 @@ function Show-DataHistoryDialog {
     $info.ForeColor = $script:UiPalette.SecondaryText
     $dlg.Controls.Add($info)
 
+    $dataGroup = New-Object WulUi.CardPanel
+    $dataGroup.Title = '程序数据目录'
+    $dataGroup.Location = New-Object System.Drawing.Point(16, 42)
+    $dataGroup.Size = New-Object System.Drawing.Size(608, 146)
+    $dataGroup.BackColor = $script:UiPalette.Background
+    $dataGroup.CardColor = $script:UiPalette.Surface
+    $dataGroup.BorderColor = $script:UiPalette.Border
+    $dataGroup.CornerRadius = 14
+    $dataGroup.TitleColor = $script:UiPalette.Text
+    $dataGroup.TitleFont = Get-UiFont 9.5 -Bold
+    $dataGroup.TitleLocation = New-Object System.Drawing.Point(18, 4)
+    $dlg.Controls.Add($dataGroup)
+
+    $dataPathLabel = New-Object System.Windows.Forms.Label
+    $dataPathLabel.Name = 'DataRootPathLabel'
+    $dataPathLabel.Text = ''
+    $dataPathLabel.Location = New-Object System.Drawing.Point(16, 28)
+    $dataPathLabel.Size = New-Object System.Drawing.Size(318, 38)
+    $dataPathLabel.AutoEllipsis = $true
+    $dataPathLabel.ForeColor = $script:UiPalette.PathText
+    $dataGroup.Controls.Add($dataPathLabel)
+
+    $dataOpenBtn = New-Object WulUi.FlatButton
+    $dataOpenBtn.Name = 'DataRootOpen'
+    $dataOpenBtn.Text = '打开'
+    $dataOpenBtn.Location = New-Object System.Drawing.Point(346, 22)
+    $dataOpenBtn.Size = New-Object System.Drawing.Size(58, 28)
+    Set-UiButtonStyle -Button $dataOpenBtn -Style 'Secondary' -ParentColor $script:UiPalette.Surface
+    $dataGroup.Controls.Add($dataOpenBtn)
+
+    $dataChangeBtn = New-Object WulUi.FlatButton
+    $dataChangeBtn.Name = 'DataRootChange'
+    $dataChangeBtn.Text = '更改...'
+    $dataChangeBtn.Location = New-Object System.Drawing.Point(410, 22)
+    $dataChangeBtn.Size = New-Object System.Drawing.Size(72, 28)
+    Set-UiButtonStyle -Button $dataChangeBtn -Style 'Secondary' -ParentColor $script:UiPalette.Surface
+    $dataGroup.Controls.Add($dataChangeBtn)
+
+    $dataResetBtn = New-Object WulUi.FlatButton
+    $dataResetBtn.Name = 'DataRootReset'
+    $dataResetBtn.Text = '恢复默认'
+    $dataResetBtn.Location = New-Object System.Drawing.Point(488, 22)
+    $dataResetBtn.Size = New-Object System.Drawing.Size(86, 28)
+    Set-UiButtonStyle -Button $dataResetBtn -Style 'Secondary' -ParentColor $script:UiPalette.Surface
+    $dataGroup.Controls.Add($dataResetBtn)
+
+    $dataDesc = New-Object System.Windows.Forms.Label
+    $dataDesc.Text = '备份、设置、自动查找缓存、更新备份、任务临时文件和图标；日志默认也在这里。' + [Environment]::NewLine + '仅支持本地固定 NTFS/ReFS 磁盘上的空文件夹；更改时整体移动并校验。'
+    $dataDesc.Location = New-Object System.Drawing.Point(16, 68)
+    $dataDesc.AutoSize = $true
+    $dataDesc.MaximumSize = New-Object System.Drawing.Size(570, 0)
+    $dataDesc.ForeColor = $script:UiPalette.SecondaryText
+    $dataGroup.Controls.Add($dataDesc)
+
+    $dataDefaultLabel = New-Object System.Windows.Forms.Label
+    $dataDefaultLabel.Name = 'DataRootDefaultLabel'
+    $dataDefaultLabel.Text = ''
+    $dataDefaultLabel.Location = New-Object System.Drawing.Point(16, 116)
+    $dataDefaultLabel.Size = New-Object System.Drawing.Size(570, 18)
+    $dataDefaultLabel.AutoEllipsis = $true
+    $dataDefaultLabel.ForeColor = $script:UiPalette.SecondaryText
+    $dataGroup.Controls.Add($dataDefaultLabel)
+
     $locationGroup = New-Object WulUi.CardPanel
-    $locationGroup.Title = '保存位置'
-    $locationGroup.Location = New-Object System.Drawing.Point(16, 42)
+    $locationGroup.Title = '日志保存位置'
+    $locationGroup.Location = New-Object System.Drawing.Point(16, 200)
     $locationGroup.Size = New-Object System.Drawing.Size(608, 120)
     $locationGroup.BackColor = $script:UiPalette.Background
     $locationGroup.CardColor = $script:UiPalette.Surface
@@ -1975,7 +2070,7 @@ function Show-DataHistoryDialog {
     $locationGroup.Controls.Add($resetBtn)
 
     $locationDesc = New-Object System.Windows.Forms.Label
-    $locationDesc.Text = '保存位置决定操作日志 update-lock.log 的存放目录；更改或恢复默认时会把现有日志一起移动。'
+    $locationDesc.Text = '操作日志 update-lock.log 可单独存放；更改或恢复默认时会把现有日志一起移动。'
     $locationDesc.Location = New-Object System.Drawing.Point(16, 82)
     $locationDesc.AutoSize = $true
     $locationDesc.MaximumSize = New-Object System.Drawing.Size(570, 0)
@@ -1984,7 +2079,7 @@ function Show-DataHistoryDialog {
 
     $historyGroup = New-Object WulUi.CardPanel
     $historyGroup.Title = '已保存的历史'
-    $historyGroup.Location = New-Object System.Drawing.Point(16, 174)
+    $historyGroup.Location = New-Object System.Drawing.Point(16, 332)
     $historyGroup.Size = New-Object System.Drawing.Size(608, 160)
     $historyGroup.BackColor = $script:UiPalette.Background
     $historyGroup.CardColor = $script:UiPalette.Surface
@@ -2055,19 +2150,25 @@ function Show-DataHistoryDialog {
     $historyDesc.ForeColor = $script:UiPalette.SecondaryText
     $historyGroup.Controls.Add($historyDesc)
 
+    Set-UiChildBackground -Container $dataGroup -Color $script:UiPalette.Surface
     Set-UiChildBackground -Container $locationGroup -Color $script:UiPalette.Surface
     Set-UiChildBackground -Container $historyGroup -Color $script:UiPalette.Surface
 
     $closeBtn = New-Object WulUi.FlatButton
     $closeBtn.Name = 'HistoryClose'
     $closeBtn.Text = '关闭'
-    $closeBtn.Location = New-Object System.Drawing.Point(532, 346)
+    $closeBtn.Location = New-Object System.Drawing.Point(532, 504)
     $closeBtn.Size = New-Object System.Drawing.Size(84, 32)
     Set-UiButtonStyle -Button $closeBtn -Style 'Secondary'
     $dlg.Controls.Add($closeBtn)
     $dlg.CancelButton = $closeBtn
 
     $script:DataHistoryUiControls = @{
+        DataPathLabel = $dataPathLabel
+        DataDefaultLabel = $dataDefaultLabel
+        DataOpenButton = $dataOpenBtn
+        DataChangeButton = $dataChangeBtn
+        DataResetButton = $dataResetBtn
         PathLabel = $pathLabel
         SummaryLabel = $summaryLabel
         ClearButton = $clearBtn
@@ -2081,6 +2182,81 @@ function Show-DataHistoryDialog {
         WarnLegend = $warnLegend
         ErrorLegend = $errorLegend
     }
+
+    $dataOpenBtn.Add_Click({
+        try {
+            if (-not (Test-Path -LiteralPath $script:DataDir -PathType Container)) {
+                Show-UiMessage ('程序数据目录不存在: ' + $script:DataDir) 'WinUpdateLock - 数据与历史' 'Error'
+                return
+            }
+            Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $script:DataDir + '"')
+        } catch { Show-UiMessage ('打开程序数据目录失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error' }
+    })
+
+    $dataChangeBtn.Add_Click({
+        $folderDlg = New-Object System.Windows.Forms.FolderBrowserDialog
+        try {
+            $folderDlg.Description = '选择新的 WinUpdateLock 程序数据目录（请选择一个空文件夹）'
+            $folderDlg.SelectedPath = $script:DataDir
+            $folderDlg.ShowNewFolderButton = $true
+            if ($folderDlg.ShowDialog($script:DataHistoryDialog) -ne [System.Windows.Forms.DialogResult]::OK) { return }
+            $newDir = [string]$folderDlg.SelectedPath
+            if (-not $newDir -or $newDir.Equals($script:DataDir, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+            $confirm = [System.Windows.Forms.MessageBox]::Show(
+                ('更改 WinUpdateLock 程序数据目录？' + [Environment]::NewLine + [Environment]::NewLine +
+                 '从：' + $script:DataDir + [Environment]::NewLine +
+                 '到：' + $newDir + [Environment]::NewLine + [Environment]::NewLine +
+                 '将整体移动备份、设置、自动查找缓存、应用更新备份、日志（若日志在数据目录内）和启动器图标。' + [Environment]::NewLine +
+                 '新目录必须为空，并仅允许 Administrators 和 SYSTEM 写入；该磁盘之后必须始终可用。' + [Environment]::NewLine + [Environment]::NewLine +
+                 '继续？'),
+                'WinUpdateLock - 数据与历史',
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Warning)
+            if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+            $script:DataHistoryDialog.UseWaitCursor = $true
+            try { [System.Windows.Forms.Application]::DoEvents() } catch { }
+            try {
+                $migration = Set-UpdateDataDirectory -NewDir $newDir
+                Update-UiAfterDataDirectoryChange -Migration $migration
+            } catch {
+                Show-UiMessage ('更改程序数据目录失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error'
+            } finally {
+                $script:DataHistoryDialog.UseWaitCursor = $false
+            }
+        } catch {
+            Show-UiMessage ('更改程序数据目录失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error'
+        } finally { try { $folderDlg.Dispose() } catch { } }
+    })
+
+    $dataResetBtn.Add_Click({
+        if (-not $script:DataDirIsCustom) { return }
+        try {
+            $target = [string]$script:DefaultDataDir
+            $confirm = [System.Windows.Forms.MessageBox]::Show(
+                ('恢复默认程序数据目录？' + [Environment]::NewLine + [Environment]::NewLine +
+                 '从：' + $script:DataDir + [Environment]::NewLine +
+                 '到：' + $target + [Environment]::NewLine + [Environment]::NewLine +
+                 '备份、设置、自动查找缓存和图标会一起移动；日志若位于当前数据目录内也会一起移动。' + [Environment]::NewLine +
+                 '完成后会移除自定义数据目录并恢复 ProgramData 默认位置。' + [Environment]::NewLine + [Environment]::NewLine +
+                 '继续？'),
+                'WinUpdateLock - 数据与历史',
+                [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                [System.Windows.Forms.MessageBoxIcon]::Question)
+            if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+            $script:DataHistoryDialog.UseWaitCursor = $true
+            try { [System.Windows.Forms.Application]::DoEvents() } catch { }
+            try {
+                $migration = Set-UpdateDataDirectory -NewDir $target
+                Update-UiAfterDataDirectoryChange -Migration $migration
+            } catch {
+                Show-UiMessage ('恢复默认程序数据目录失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error'
+            } finally {
+                $script:DataHistoryDialog.UseWaitCursor = $false
+            }
+        } catch {
+            Show-UiMessage ('恢复默认程序数据目录失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error'
+        }
+    })
 
     $openBtn.Add_Click({
         try {
