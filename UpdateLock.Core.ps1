@@ -86,6 +86,11 @@ $script:DiscoveryCacheLoaded = $false
 $script:UpdateTaskDiscoveryPattern = '(?i)(usoclient|wuauclt|waasmedic|updateorchestrator|windowsupdate|mousocoreworker)'
 $script:AllowedThemeNames = @('system', 'light', 'dark')
 $script:UpdateServiceDllDiscoveryPattern = '(?i)^(wuaueng|wuauserv|usosvc|waasmedicsvc|waasmedicimpl)\.dll$'
+$script:OperationLockName = 'Global\WinUpdateLock-Operation-v1'
+$script:OperationLockWaitMs = 1500
+$script:OperationLockHeld = 0
+$script:OperationLockKind = ''
+$script:OperationLockMutex = $null
 
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -99,6 +104,62 @@ function Initialize-AppData {
             throw ('自定义数据目录不存在或不可访问: ' + $script:DataDir + '。请恢复该磁盘/目录，或删除 ' + $script:DataDirPointerFile + ' 后恢复默认数据目录。')
         }
         New-Item -ItemType Directory -Force -Path $script:DataDir | Out-Null
+    }
+}
+
+function Get-UpdateSessionRuntimeDir {
+    param([string]$DataDir = $script:DataDir)
+    $normalized = Normalize-AppDirectoryPath -Path $DataDir
+    $sessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $sid = [string]$identity.User.Value
+    if (-not $sid) { $sid = [string]$identity.Name }
+    $safeSid = $sid -replace '[^A-Za-z0-9._-]', '_'
+    return (Join-Path (Join-Path $normalized 'runtime') ('session-' + $sessionId + '-' + $safeSid))
+}
+
+function Enter-UpdateOperationLock {
+    param([string]$Kind = 'operation', [int]$WaitMs = 1500)
+    if ($script:OperationLockHeld -gt 0) {
+        $script:OperationLockHeld++
+        return $true
+    }
+    try {
+        $mutex = New-Object System.Threading.Mutex($false, $script:OperationLockName)
+    } catch {
+        throw ('无法访问全机操作锁: ' + $_.Exception.Message)
+    }
+    $acquired = $false
+    try {
+        try {
+            $acquired = $mutex.WaitOne([Math]::Max(0, [int]$WaitMs))
+        } catch [System.Threading.AbandonedMutexException] {
+            $acquired = $true
+        }
+    } catch {
+        try { $mutex.Dispose() } catch { }
+        throw
+    }
+    if (-not $acquired) {
+        try { $mutex.Dispose() } catch { }
+        return $false
+    }
+    $script:OperationLockMutex = $mutex
+    $script:OperationLockHeld = 1
+    $script:OperationLockKind = $Kind
+    return $true
+}
+
+function Exit-UpdateOperationLock {
+    if ($script:OperationLockHeld -le 0) { return }
+    $script:OperationLockHeld--
+    if ($script:OperationLockHeld -gt 0) { return }
+    $mutex = $script:OperationLockMutex
+    $script:OperationLockMutex = $null
+    $script:OperationLockKind = ''
+    if ($mutex) {
+        try { $mutex.ReleaseMutex() } catch { }
+        try { $mutex.Dispose() } catch { }
     }
 }
 
@@ -2725,11 +2786,23 @@ function Show-Menu {
         Write-Host '  0) 退出'
         $choice = Read-Host '请输入 0-5'
         switch ($choice) {
-            '1' { Invoke-Lock }
-            '2' { Invoke-UpdateFlow -DryRunMode:$DryRun -IncludeFeature:$IncludeFeatureUpdates }
+            '1' {
+                if (Enter-UpdateOperationLock -Kind 'menu-lock') {
+                    try { Invoke-Lock } finally { Exit-UpdateOperationLock }
+                } else { Write-Host '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。' }
+            }
+            '2' {
+                if (Enter-UpdateOperationLock -Kind 'menu-update') {
+                    try { Invoke-UpdateFlow -DryRunMode:$DryRun -IncludeFeature:$IncludeFeatureUpdates } finally { Exit-UpdateOperationLock }
+                } else { Write-Host '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。' }
+            }
             '3' {
                 $confirm = Read-Host '确认永久解锁？系统将恢复自动更新。输入 y 确认'
-                if ($confirm -match '^(y|yes)$') { Invoke-Unlock } else { Write-Host '已取消。' }
+                if ($confirm -match '^(y|yes)$') {
+                    if (Enter-UpdateOperationLock -Kind 'menu-unlock') {
+                        try { Invoke-Unlock } finally { Exit-UpdateOperationLock }
+                    } else { Write-Host '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。' }
+                } else { Write-Host '已取消。' }
             }
             '4' { Write-Get-Status }
             '5' { Show-Help }

@@ -275,13 +275,18 @@ $script:SettingsDialog = $null
 $script:ExitRequested = $false
 $script:HiddenContext = $null
 $script:CorePath = Join-Path $PSScriptRoot 'UpdateLock.Core.ps1'
-$script:JobStatusFile = Join-Path $script:DataDir 'gui-job-status.json'
-$script:QueryFile = Join-Path $script:DataDir 'gui-query.json'
-$script:InstallFile = Join-Path $script:DataDir 'gui-install.json'
-$script:SelectionFile = Join-Path $script:DataDir 'gui-selection.json'
-$script:AppUpdateCheckFile = Join-Path $script:DataDir 'gui-app-update-check.json'
-$script:AppUpdateInstallFile = Join-Path $script:DataDir 'gui-app-update-install.json'
-$script:RepairFile = Join-Path $script:DataDir 'gui-repair.json'
+function Update-GuiRuntimeFilePaths {
+    $script:GuiRuntimeDir = Get-UpdateSessionRuntimeDir -DataDir $script:DataDir
+    try { New-Item -ItemType Directory -Force -Path $script:GuiRuntimeDir | Out-Null } catch { }
+    $script:JobStatusFile = Join-Path $script:GuiRuntimeDir 'gui-job-status.json'
+    $script:QueryFile = Join-Path $script:GuiRuntimeDir 'gui-query.json'
+    $script:InstallFile = Join-Path $script:GuiRuntimeDir 'gui-install.json'
+    $script:SelectionFile = Join-Path $script:GuiRuntimeDir 'gui-selection.json'
+    $script:AppUpdateCheckFile = Join-Path $script:GuiRuntimeDir 'gui-app-update-check.json'
+    $script:AppUpdateInstallFile = Join-Path $script:GuiRuntimeDir 'gui-app-update-install.json'
+    $script:RepairFile = Join-Path $script:GuiRuntimeDir 'gui-repair.json'
+}
+Update-GuiRuntimeFilePaths
 $script:Busy = $false
 $script:Job = $null
 $script:JobKind = ''
@@ -905,8 +910,43 @@ function Start-UiJob {
     Remove-Item -LiteralPath $script:JobStatusFile -Force -ErrorAction SilentlyContinue
     Set-UiBusy -Busy $true -Text $BusyText
     $script:JobKind = $Kind
+    $busyMessage = '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。'
+    $lockErrorPrefix = '无法访问全机操作锁: '
+    $jobPayload = @{ Args = @($Arguments) } | ConvertTo-Json -Depth 5 -Compress
+    $jobWrapper = {
+        param($jobText, $jobPayload, $lockName, $waitMs, $statusFile, $busyMessage, $lockErrorPrefix)
+        $acquired = $false
+        $mutex = $null
+        $innerArgs = @()
+        try {
+            try {
+                $parsed = $jobPayload | ConvertFrom-Json
+                if ($parsed -and $parsed.PSObject.Properties['Args']) { $innerArgs = @($parsed.Args) }
+            } catch { }
+            try {
+                $mutex = New-Object System.Threading.Mutex($false, $lockName)
+                try {
+                    $acquired = $mutex.WaitOne([Math]::Max(0, [int]$waitMs))
+                } catch [System.Threading.AbandonedMutexException] {
+                    $acquired = $true
+                }
+            } catch {
+                [ordered]@{ Ok = $false; Error = ($lockErrorPrefix + [string]$_.Exception.Message) } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
+                return
+            }
+            if (-not $acquired) {
+                [ordered]@{ Ok = $false; Error = $busyMessage } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
+                return
+            }
+            $inner = [scriptblock]::Create([string]$jobText)
+            & $inner @innerArgs
+        } finally {
+            if ($acquired -and $mutex) { try { $mutex.ReleaseMutex() } catch { } }
+            if ($mutex) { try { $mutex.Dispose() } catch { } }
+        }
+    }
     try {
-        $script:Job = Start-Job -ScriptBlock $JobScript -ArgumentList $Arguments
+        $script:Job = Start-Job -ScriptBlock $jobWrapper -ArgumentList ([string]$JobScript), $jobPayload, $script:OperationLockName, $script:OperationLockWaitMs, $script:JobStatusFile, $busyMessage, $lockErrorPrefix
     } catch {
         $script:Job = $null
         $script:JobKind = ''
@@ -1920,13 +1960,7 @@ function Update-DataHistoryUi {
 
 function Update-UiAfterDataDirectoryChange {
     param($Migration)
-    $script:JobStatusFile = Join-Path $script:DataDir 'gui-job-status.json'
-    $script:QueryFile = Join-Path $script:DataDir 'gui-query.json'
-    $script:InstallFile = Join-Path $script:DataDir 'gui-install.json'
-    $script:SelectionFile = Join-Path $script:DataDir 'gui-selection.json'
-    $script:AppUpdateCheckFile = Join-Path $script:DataDir 'gui-app-update-check.json'
-    $script:AppUpdateInstallFile = Join-Path $script:DataDir 'gui-app-update-install.json'
-    $script:RepairFile = Join-Path $script:DataDir 'gui-repair.json'
+    Update-GuiRuntimeFilePaths
     try { $script:Settings = Read-AppSettings } catch { }
     Update-SettingsPathUi
     Update-LogPathUi

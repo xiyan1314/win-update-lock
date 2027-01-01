@@ -107,6 +107,11 @@ if (-not $Force) {
     }
 }
 
+if (-not (Enter-UpdateOperationLock -Kind 'uninstall')) {
+    Write-Host '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。'
+    exit 1
+}
+
 if (-not $SkipWindowsUpdateRestore) {
     Write-Host '正在永久恢复 Windows 更新...'
     Invoke-Unlock

@@ -33,6 +33,16 @@ if (-not (Test-IsAdministrator)) {
     exit
 }
 
+$mutatingAction = @('lock', 'unlock', 'update', 'autolock', 'updateapp') -contains $Action
+$operationLockHeld = $false
+if ($mutatingAction) {
+    if (-not (Enter-UpdateOperationLock -Kind $Action)) {
+        Write-Host '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。'
+        if (-not $NoPause) { Read-Host '按回车退出' | Out-Null }
+        exit 1
+    }
+    $operationLockHeld = $true
+}
 switch ($Action) {
     'lock' { Invoke-Lock }
     'unlock' { Invoke-Unlock }
@@ -99,6 +109,10 @@ switch ($Action) {
         }
     }
     default { Show-Menu }
+}
+if ($operationLockHeld) {
+    Exit-UpdateOperationLock
+    $operationLockHeld = $false
 }
 
 if ($Action -ne 'menu' -and -not $NoPause) { Read-Host '按回车退出' | Out-Null }
