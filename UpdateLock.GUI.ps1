@@ -13,6 +13,22 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+# Enable Per-Monitor V2 DPI awareness before Windows Forms starts.
+try {
+    if (-not ('WulDpi.Awareness' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace WulDpi {
+    public static class Awareness {
+        [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+        [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr handle);
+    }
+}
+'@
+    }
+    [void][WulDpi.Awareness]::SetProcessDpiAwarenessContext([IntPtr](-4))
+} catch { }
 try {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -359,6 +375,121 @@ function Get-UiFont {
     $font = New-Object System.Drawing.Font('Microsoft YaHei UI', $Size, $style)
     $script:UiFontCache[$key] = $font
     return $font
+}
+
+$script:UiDpiStates = @{}
+
+function Get-UiWindowDpi {
+    param([IntPtr]$Handle)
+    if ($Handle -eq [IntPtr]::Zero) { return 96 }
+    try {
+        $dpi = [int][WulDpi.Awareness]::GetDpiForWindow($Handle)
+        if ($dpi -gt 0) { return $dpi }
+    } catch { }
+    return 96
+}
+
+function Get-UiFormDpiScale {
+    param($Form)
+    if (-not $Form) { return 1.0 }
+    try {
+        $handle = $Form.Handle
+        if ($handle -eq [IntPtr]::Zero) { return 1.0 }
+        $key = $handle.ToInt64().ToString()
+        $state = $script:UiDpiStates[$key]
+        if ($state -and $state.Dpi -gt 0) { return ([double]$state.Dpi / 96.0) }
+    } catch { }
+    return 1.0
+}
+
+function Scale-UiControlCustomProperties {
+    param($Control, [double]$Factor)
+    if (-not $Control) { return }
+    try {
+        if ($Control -is [WulUi.CardPanel]) {
+            $point = $Control.TitleLocation
+            $Control.TitleLocation = New-Object System.Drawing.Point([int][Math]::Round($point.X * $Factor), [int][Math]::Round($point.Y * $Factor))
+            $Control.CornerRadius = [int][Math]::Max(1, [Math]::Round($Control.CornerRadius * $Factor))
+            $Control.BorderThickness = [int][Math]::Max(0, [Math]::Round($Control.BorderThickness * $Factor))
+            $Control.AccentWidth = [int][Math]::Max(0, [Math]::Round($Control.AccentWidth * $Factor))
+        } elseif ($Control -is [WulUi.FlatButton]) {
+            $Control.CornerRadius = [int][Math]::Max(1, [Math]::Round($Control.CornerRadius * $Factor))
+            $Control.BorderThickness = [int][Math]::Max(0, [Math]::Round($Control.BorderThickness * $Factor))
+        }
+    } catch { }
+    if ($Control.HasChildren) {
+        foreach ($child in @($Control.Controls)) { Scale-UiControlCustomProperties -Control $child -Factor $Factor }
+    }
+}
+
+function Scale-UiFormForDpi {
+    param($Form, [double]$Factor)
+    if (-not $Form -or $Factor -le 0) { return }
+    $size = New-Object System.Drawing.SizeF([single]$Factor, [single]$Factor)
+    try { $Form.SuspendLayout() } catch { }
+    try { $Form.Scale($size) } catch { } finally { try { $Form.ResumeLayout($true) } catch { } }
+    Scale-UiControlCustomProperties -Control $Form -Factor $Factor
+}
+
+function Initialize-UiDpiScale {
+    param($Form)
+    if (-not $Form) { return }
+    try {
+        $Form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+        $handle = $Form.Handle
+        if ($handle -eq [IntPtr]::Zero) { return }
+        $key = $handle.ToInt64().ToString()
+        $existing = $script:UiDpiStates[$key]
+        if ($existing -and $existing.Form -and [object]::ReferenceEquals($existing.Form, $Form)) { return }
+        $dpi = Get-UiWindowDpi -Handle $handle
+        if ($dpi -le 0) { $dpi = 96 }
+        $script:UiDpiStates[$key] = @{ Dpi = $dpi; Form = $Form }
+        if ($dpi -ne 96) { Scale-UiFormForDpi -Form $Form -Factor ([double]$dpi / 96.0) }
+    } catch { }
+}
+
+function Update-UiFormDpi {
+    param($Form, [int]$NewDpi = 0)
+    if (-not $Form -or $Form.IsDisposed) { return }
+    try {
+        $handle = $Form.Handle
+        if ($handle -eq [IntPtr]::Zero) { return }
+        $key = $handle.ToInt64().ToString()
+        $state = $script:UiDpiStates[$key]
+        if (-not $state) { return }
+        if ($NewDpi -le 0) { $NewDpi = Get-UiWindowDpi -Handle $handle }
+        if ($NewDpi -le 0 -or $NewDpi -eq $state.Dpi) { return }
+        Scale-UiFormForDpi -Form $Form -Factor ([double]$NewDpi / [double]$state.Dpi)
+        $state.Dpi = $NewDpi
+        try { $Form.PerformLayout() } catch { }
+        try { $Form.Invalidate($true) } catch { }
+    } catch { }
+}
+
+function Update-UiOpenFormDpi {
+    try {
+        $openKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        foreach ($form in @([System.Windows.Forms.Application]::OpenForms)) {
+            if (-not $form -or $form.IsDisposed) { continue }
+            try {
+                $handle = $form.Handle
+                if ($handle -eq [IntPtr]::Zero) { continue }
+                $key = $handle.ToInt64().ToString()
+                [void]$openKeys.Add($key)
+                if (-not $script:UiDpiStates.ContainsKey($key)) { continue }
+                $dpi = Get-UiWindowDpi -Handle $handle
+                $state = $script:UiDpiStates[$key]
+                if ($dpi -gt 0 -and $dpi -ne $state.Dpi) { Update-UiFormDpi -Form $form -NewDpi $dpi }
+            } catch { }
+        }
+        foreach ($staleKey in @($script:UiDpiStates.Keys)) {
+            if ($openKeys.Contains([string]$staleKey)) { continue }
+            $staleState = $script:UiDpiStates[$staleKey]
+            if (-not $staleState -or -not $staleState.Form -or $staleState.Form.IsDisposed) {
+                try { $script:UiDpiStates.Remove($staleKey) } catch { }
+            }
+        }
+    } catch { }
 }
 
 function Test-UiModalActive {
@@ -1320,6 +1451,7 @@ function Show-UpdateSelection {
         }
     })
 
+    Initialize-UiDpiScale -Form $script:SelDialog
     Set-UiDialogChrome -Form $script:SelDialog
     [void]$script:SelDialog.ShowDialog($script:Form)
     $result = $script:SelResult
@@ -2169,6 +2301,7 @@ function Show-SettingsDialog {
     $dlg.CancelButton = $cancelBtn
 
     Update-SettingsLauncherHint
+    Initialize-UiDpiScale -Form $dlg
     Set-UiDialogChrome -Form $dlg
     [void]$dlg.ShowDialog($script:Form)
     try { $dlg.Dispose() } catch { }
@@ -2200,6 +2333,8 @@ function Update-LogPathUi {
 function Update-DataHistoryUi {
     $c = $script:DataHistoryUiControls
     if (-not $c) { return }
+    $dpiScale = Get-UiFormDpiScale -Form $script:DataHistoryDialog
+    if ($dpiScale -le 0) { $dpiScale = 1.0 }
     try { $c.DataPathLabel.Text = [string]$script:DataDir } catch { }
     try { $c.DataDefaultLabel.Text = (T '默认：') + [string]$script:DefaultDataDir } catch { }
     try { $c.DataResetButton.Enabled = [bool]$script:DataDirIsCustom } catch { }
@@ -2225,7 +2360,10 @@ function Update-DataHistoryUi {
     $c.InfoLegend.Text = (T '■ 信息 ') + (Format-UpdateLogSize -Bytes $infoBytes)
     $c.WarnLegend.Text = (T '■ 警告 ') + (Format-UpdateLogSize -Bytes $warnBytes)
     $c.ErrorLegend.Text = (T '■ 错误 ') + (Format-UpdateLogSize -Bytes $errorBytes)
-    $barWidth = 560
+    $barWidth = [int][Math]::Round(560 * $dpiScale)
+    $barX = [int][Math]::Round(16 * $dpiScale)
+    $barY = [int][Math]::Round(64 * $dpiScale)
+    $barHeight = [int][Math]::Max(1, [Math]::Round(10 * $dpiScale))
     $total = [double]($infoBytes + $warnBytes + $errorBytes)
     if ($total -le 0) {
         $c.BarInfo.Visible = $false
@@ -2239,17 +2377,17 @@ function Update-DataHistoryUi {
     if ($infoBytes -gt 0 -and $infoWidth -lt 1) { $infoWidth = 1 }
     if ($warnBytes -gt 0 -and $warnWidth -lt 1) { $warnWidth = 1 }
     if ($errorBytes -gt 0 -and $errorWidth -lt 1) { $errorWidth = 1 }
-    $x = 16
-    $c.BarInfo.Location = New-Object System.Drawing.Point($x, 64)
-    $c.BarInfo.Size = New-Object System.Drawing.Size($infoWidth, 10)
+    $x = $barX
+    $c.BarInfo.Location = New-Object System.Drawing.Point($x, $barY)
+    $c.BarInfo.Size = New-Object System.Drawing.Size($infoWidth, $barHeight)
     $c.BarInfo.Visible = [bool]($infoWidth -gt 0)
     $x += $infoWidth
-    $c.BarWarn.Location = New-Object System.Drawing.Point($x, 64)
-    $c.BarWarn.Size = New-Object System.Drawing.Size($warnWidth, 10)
+    $c.BarWarn.Location = New-Object System.Drawing.Point($x, $barY)
+    $c.BarWarn.Size = New-Object System.Drawing.Size($warnWidth, $barHeight)
     $c.BarWarn.Visible = [bool]($warnWidth -gt 0)
     $x += $warnWidth
-    $c.BarError.Location = New-Object System.Drawing.Point($x, 64)
-    $c.BarError.Size = New-Object System.Drawing.Size($errorWidth, 10)
+    $c.BarError.Location = New-Object System.Drawing.Point($x, $barY)
+    $c.BarError.Size = New-Object System.Drawing.Size($errorWidth, $barHeight)
     $c.BarError.Visible = [bool]($errorWidth -gt 0)
 }
 
@@ -2650,6 +2788,19 @@ function Show-DataHistoryDialog {
         }
     })
 
+    Initialize-UiDpiScale -Form $dlg
+    try {
+        $dlg.PerformLayout()
+        $layoutScale = Get-UiFormDpiScale -Form $dlg
+        if ($layoutScale -le 0) { $layoutScale = 1.0 }
+        $layoutGap = [int][Math]::Round(12 * $layoutScale)
+        $dataDefaultLabel.Top = $dataDesc.Bottom + [int][Math]::Round(8 * $layoutScale)
+        $dataGroup.Height = $dataDefaultLabel.Bottom + [int][Math]::Round(16 * $layoutScale)
+        $locationGroup.Top = $dataGroup.Bottom + $layoutGap
+        $historyGroup.Top = $locationGroup.Bottom + $layoutGap
+        $closeBtn.Top = $historyGroup.Bottom + $layoutGap
+        $dlg.ClientSize = New-Object System.Drawing.Size($dlg.ClientSize.Width, ($closeBtn.Bottom + [int][Math]::Round(14 * $layoutScale)))
+    } catch { }
     Update-DataHistoryUi
     Set-UiDialogChrome -Form $dlg
     try {
@@ -2985,6 +3136,7 @@ function Show-DiagnosticsDialog {
             $script:DiagnosticsResult = 'close'
         }
     })
+    Initialize-UiDpiScale -Form $dlg
     Set-UiDialogChrome -Form $dlg
     $dlg.Add_Shown({ Update-DiagnosticsDialogData })
     [void]$dlg.ShowDialog($script:Form)
@@ -3227,13 +3379,13 @@ function Show-AppUpdateNotice {
     $openButton = New-Object WulUi.FlatButton
     $openButton.Text = (T '打开下载地址')
     $openButton.Location = New-Object System.Drawing.Point(18, $buttonY)
-    $openButton.Size = New-Object System.Drawing.Size(120, 34)
+    $openButton.Size = New-Object System.Drawing.Size(150, 34)
     $openButton.Add_Click({ try { Start-Process $script:UpdateNoticeUrl } catch { } })
     Set-UiButtonStyle -Button $openButton -Style 'Secondary'
     $dlg.Controls.Add($openButton)
     $copyButton = New-Object WulUi.FlatButton
     $copyButton.Text = (T '复制地址')
-    $copyButton.Location = New-Object System.Drawing.Point(146, $buttonY)
+    $copyButton.Location = New-Object System.Drawing.Point(176, $buttonY)
     $copyButton.Size = New-Object System.Drawing.Size(100, 34)
     $copyButton.Add_Click({ try { [System.Windows.Forms.Clipboard]::SetText($script:UpdateNoticeUrl) } catch { } })
     Set-UiButtonStyle -Button $copyButton -Style 'Secondary'
@@ -3269,6 +3421,7 @@ function Show-AppUpdateNotice {
         $dlg.Controls.Add($closeButton)
         $dlg.CancelButton = $closeButton
     }
+    Initialize-UiDpiScale -Form $dlg
     Set-UiDialogChrome -Form $dlg
     [void]$dlg.ShowDialog($script:Form)
     $result = $script:UpdateNoticeResult
@@ -3442,7 +3595,7 @@ $headerPanel.Controls.Add($headerAccent)
 
 $headerLogoImage = $null
 try {
-    $headerIcon = New-Object System.Drawing.Icon($script:IconPath, 64, 64)
+    $headerIcon = New-Object System.Drawing.Icon($script:IconPath, 256, 256)
     $headerLogoImage = $headerIcon.ToBitmap()
     $headerIcon.Dispose()
 } catch {
@@ -3778,6 +3931,7 @@ $script:Form.Add_KeyDown({
 $script:UiTimer = New-Object System.Windows.Forms.Timer
 $script:UiTimer.Interval = 1000
 $script:UiTimer.Add_Tick({
+    try { Update-UiOpenFormDpi } catch { }
     if ($script:ShowEvent) {
         try { if ($script:ShowEvent.WaitOne(0)) { Show-MainWindow } } catch { }
     }
@@ -3911,6 +4065,7 @@ if ($SmokeTest) {
     $script:Form.Add_Shown({ $smokeTimer.Start() })
 }
 
+Initialize-UiDpiScale -Form $script:Form
 if ($Hidden -and -not $SmokeTest) {
     $script:Form.ShowInTaskbar = $false
     if ($script:UiTimer) { $script:UiTimer.Start() }
