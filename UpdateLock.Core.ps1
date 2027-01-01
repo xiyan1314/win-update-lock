@@ -3,6 +3,20 @@
     All functions and script-scope settings live here.
 #>
 
+# Harden module discovery before any Windows PowerShell module can auto-load.
+# A same-user medium-integrity process can write to the per-user module folder;
+# elevated deployment/migration cmdlets must load only from trusted system paths.
+try {
+    $wulSystemDirectory = [Environment]::SystemDirectory
+    $wulTrustedModulePaths = @([IO.Path]::Combine($wulSystemDirectory, 'WindowsPowerShell\v1.0\Modules'))
+    $wulTrustedProgramFiles = [Environment]::GetFolderPath('ProgramFiles')
+    if ($wulTrustedProgramFiles) {
+        $wulCommonModules = [IO.Path]::Combine($wulTrustedProgramFiles, 'WindowsPowerShell\Modules')
+        if ([IO.Directory]::Exists($wulCommonModules)) { $wulTrustedModulePaths += $wulCommonModules }
+    }
+    $env:PSModulePath = ($wulTrustedModulePaths -join ';')
+} catch { }
+
 $ErrorActionPreference = 'Continue'
 try {
     [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -11,8 +25,8 @@ try {
 } catch { }
 
 $script:Version = '0.12.0'
-$script:PowerShellExePath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-if (-not (Test-Path -LiteralPath $script:PowerShellExePath)) { $script:PowerShellExePath = Join-Path $PSHOME 'powershell.exe' }
+$script:PowerShellExePath = [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\v1.0\powershell.exe')
+if (-not [IO.File]::Exists($script:PowerShellExePath)) { $script:PowerShellExePath = [IO.Path]::Combine($PSHOME, 'powershell.exe') }
 $script:AppRoot = $PSScriptRoot
 . (Join-Path $script:AppRoot 'UpdateLock.Localization.ps1')
 $defaultDataDir = [IO.Path]::GetFullPath((Join-Path $env:ProgramData 'WinUpdateLock'))
@@ -204,10 +218,16 @@ function Test-AppDataPointerPathAllowed {
             if ($usersRoot) { $defaultUserRoot = Join-Path $usersRoot 'Default' }
         }
     } catch { }
+    $trustedWindowsRoot = ''
+    $trustedProgramFiles = ''
+    $trustedProgramFilesX86 = ''
+    try { $trustedWindowsRoot = Split-Path -Parent ([Environment]::SystemDirectory) } catch { }
+    try { $trustedProgramFiles = [Environment]::GetFolderPath('ProgramFiles') } catch { }
+    try { $trustedProgramFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86') } catch { }
     $descendantForbidden = @(
-        $env:SystemRoot,
-        $env:ProgramFiles,
-        [Environment]::GetEnvironmentVariable('ProgramFiles(x86)'),
+        $trustedWindowsRoot,
+        $trustedProgramFiles,
+        $trustedProgramFilesX86,
         $script:AppRoot,
         $script:DefaultDataDir,
         $defaultUserRoot
@@ -1994,7 +2014,13 @@ function Move-UpdateDataDirectoryInternal {
     if (-not (Test-Path -LiteralPath $oldDataDir -PathType Container)) { throw ((T '当前程序数据目录不存在: ') + $oldDataDir) }
     if (Test-UpdateDirectoryHasReparsePoint -Path $oldDataDir) { throw ((T '程序数据目录包含符号链接或目录联接，无法安全迁移: ') + $oldDataDir) }
     if ((Test-UpdatePathUnder -Path $target -Root $oldDataDir) -or (Test-UpdatePathUnder -Path $oldDataDir -Root $target)) { throw (T '新目录不能位于当前数据目录内，也不能包含当前数据目录。') }
-    foreach ($forbidden in @($env:SystemRoot, $env:ProgramFiles, [Environment]::GetEnvironmentVariable('ProgramFiles(x86)'), $script:AppRoot)) {
+    $trustedWindowsRoot = ''
+    $trustedProgramFiles = ''
+    $trustedProgramFilesX86 = ''
+    try { $trustedWindowsRoot = Split-Path -Parent ([Environment]::SystemDirectory) } catch { }
+    try { $trustedProgramFiles = [Environment]::GetFolderPath('ProgramFiles') } catch { }
+    try { $trustedProgramFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86') } catch { }
+    foreach ($forbidden in @($trustedWindowsRoot, $trustedProgramFiles, $trustedProgramFilesX86, $script:AppRoot)) {
         if ($forbidden -and (Test-UpdatePathUnder -Path $target -Root $forbidden)) { throw ((T '不能把数据目录放在系统或程序目录内: ') + $forbidden) }
     }
     # Migration must accept exactly the paths the pointer loader will later trust. Owner is
@@ -2384,8 +2410,8 @@ function Enable-UpdateReminder {
     if ($DayOfMonth -lt 1 -or $DayOfMonth -gt 28) { throw (T '每月提醒日期必须在 1-28 之间。') }
     $normalizedTime = ConvertTo-UpdateReminderTime -Time $Time
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $schArgs = @('/Create', '/TN', $script:ReminderTaskName, '/TR', ((Join-Path $env:SystemRoot 'System32\cmd.exe') + ' /c exit'), '/SC', 'MONTHLY', '/D', [string]$DayOfMonth, '/ST', $normalizedTime, '/RL', 'HIGHEST', '/RU', $user, '/IT', '/F')
-    $schtasksExe = Join-Path $env:SystemRoot 'System32\schtasks.exe'
+    $schArgs = @('/Create', '/TN', $script:ReminderTaskName, '/TR', ([IO.Path]::Combine([Environment]::SystemDirectory, 'cmd.exe') + ' /c exit'), '/SC', 'MONTHLY', '/D', [string]$DayOfMonth, '/ST', $normalizedTime, '/RL', 'HIGHEST', '/RU', $user, '/IT', '/F')
+    $schtasksExe = [IO.Path]::Combine([Environment]::SystemDirectory, 'schtasks.exe')
     $out = & $schtasksExe @schArgs 2>&1
     if ($LASTEXITCODE -ne 0) { throw ((T '创建每月提醒计划任务失败: ') + ($out -join ' ')) }
     try {

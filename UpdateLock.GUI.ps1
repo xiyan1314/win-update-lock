@@ -1745,7 +1745,7 @@ function Show-InstallResult {
         try { $lockState = Get-OverallState } catch { }
         if (Test-UpdateAutoRestartNeeded -InstallResult $r -Requested $true -LockState $lockState) {
             try {
-                $shutdownPath = Join-Path $env:SystemRoot 'System32\shutdown.exe'
+                $shutdownPath = [IO.Path]::Combine([Environment]::SystemDirectory, 'shutdown.exe')
                 $shutdownProc = Start-Process -FilePath $shutdownPath -ArgumentList (Get-UpdateAutoRestartArguments) -WindowStyle Hidden -PassThru -Wait -ErrorAction Stop
                 if ($shutdownProc.ExitCode -ne 0) { throw ((T 'shutdown.exe 退出码: ') + $shutdownProc.ExitCode) }
                 $lines += (T '已计划在 60 秒后自动重启（需要取消时，请在命令行运行 shutdown /a）。')
@@ -3036,7 +3036,7 @@ function Show-DataHistoryDialog {
                 Show-UiMessage ((T '程序数据目录不存在: ') + $script:DataDir) (T 'WinUpdateLock - 数据与历史') 'Error'
                 return
             }
-            Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"' + $script:DataDir + '"')
+            Start-Process -FilePath ([IO.Path]::Combine([Environment]::SystemDirectory, 'explorer.exe')) -ArgumentList ('"' + $script:DataDir + '"')
         } catch { Show-UiMessage ((T '打开程序数据目录失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error' }
     })
 
@@ -3110,7 +3110,7 @@ function Show-DataHistoryDialog {
     $openBtn.Add_Click({
         try {
             if (-not (Test-Path -LiteralPath $script:LogDir)) { New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null }
-            Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"' + $script:LogDir + '"')
+            Start-Process -FilePath ([IO.Path]::Combine([Environment]::SystemDirectory, 'explorer.exe')) -ArgumentList ('"' + $script:LogDir + '"')
         } catch { Show-UiMessage ((T '打开保存位置失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error' }
     })
 

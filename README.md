@@ -399,6 +399,7 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - 界面语言只提供简体中文与 English。跟随系统时，系统界面语言为中文则使用简体中文，否则使用 English；选择停止约 0.25 秒后自动保存，关闭设置时提交未落盘选择；若语言已保存但其他系统副作用失败，错误提示会说明关闭后仍会重启，取消不会回滚已保存语言。在防抖窗口内点击诊断会先处理语言选择，若因此重启，诊断窗口需重启后重开。实际语言变化时 GUI 会自动重启并确认新进程存活。
 - 如果标准用户安装/开启功能时在 UAC 中输入了另一个管理员凭据，登录启动、每月提醒和“当前用户桌面”启动器会绑定到提权后的管理员账户，而不是原先的标准用户；包若位于标准用户 profile 下，管理员可能无法读取。任务名 WinUpdateLock-Startup/Reminder/AutoRelock 为全机固定名，不同用户的同名任务会互相覆盖；当前版本按单管理员所有者/单用户使用设计，未实现 original-user 捕获或 per-user 任务名。
 - **首次运行信任边界**：当前绿色包未签名，UAC 提权后执行的仍是包内脚本；release-manifest/哈希只能检测包内意外损坏或部分复制，不能证明发布者。标准用户可写目录中的包在 UAC 同意前后被替换即可获得管理员代码执行；请只从官方 Releases 下载、核对 SHA-256，并在受控账户下运行。真正缓解需要代码签名/签名清单或受信任 bootstrap，当前未实现。
+- **提权链环境加固**：Core 在加载任何 PowerShell 模块/自提权前把 PSModulePath 收紧为系统模块目录；.cmd 启动器也先清理 PSModulePath；PowerShell、schtasks、cmd、shutdown、explorer 路径改用 Environment.SystemDirectory 或已知文件夹，不再读取可被用户环境覆盖的 SystemRoot/ProgramFiles（见 TESTING T141）。同用户中完整性进程仍可能持久篡改其他用户环境变量（如 .cmd 初始 %SystemRoot% 或 ProgramData 覆盖；后者另有数据目录所有者/ACL 校验），这属于 UAC 同用户信任边界；未签名首次运行包仍需信任来源。
 - 需要 64 位 Windows 11 与 64 位 Windows PowerShell 5.1；32 位 PowerShell/ProgramFiles 重定向未支持。
 - 从桌面/任务直接启动受保护运行目录时，不重新执行完整 manifest/ACL 全量校验（部署和自更新时已校验）；管理员对 Program Files 的篡改不在保护范围。
 - WinUpdateLock-SystemTaskAction 为按需 SYSTEM 临时任务，执行程序数据目录中受 ACL 保护的 SystemTaskAction.ps1 副本；它不是持久迁移对象，卸载会删除，迁移不会主动改写旧 helper 任务。

@@ -7,6 +7,7 @@
 - 新增绿色便携包构建脚本 tools/build-green-release.ps1：生成 release-manifest.json、WinUpdateLock-v0.12.0-portable.zip 与 .sha256；按白名单打包并校验必需文件、manifest 哈希、zip 条目、顶层结构与禁止路径；绿色包可解压到任意目录。
 - 首次运行/UAC 后，CLI、GUI、Reminder 通过 UpdateLock.Runtime.ps1 强制校验 release-manifest.json、规范化 SHA-256（文本按 LF 归一但保留 BOM）、必需文件、相对路径/重解析点和 PowerShell 语法；运行文件部署到 Program Files\WinUpdateLock（owner Administrators；ACL 为 Administrators/SYSTEM 完全控制、Users 读执行）。部署使用 staging（先收紧 ACL 再复制）、备份、目录切换和回滚；运行健康要求 manifest 全部哈希、owner/ACL、无重解析点；不健康或较新版本不降级；失败保留旧运行目录。
 - CLI、GUI、Reminder、autolock 在绿色包/旧 clone 中运行时会先部署/迁移；旧 Startup、Reminder、AutoRelock 任务与桌面/开始菜单/任务栏快捷方式迁移到受保护运行目录；任务查询错误、无法识别或 Set 失败会报错并回退删除不安全旧任务，迁移后读回验证；迁移失败写入待重试标记并阻断启动，下次启动重试；通知只在迁移成功后允许删除绿色包。autolock 优先直接使用健康 runtime，部署被更新会话/操作锁阻塞时可在受保护路径部署后执行应急上锁，部署失败回退应急上锁；Reminder 增加同样守卫。
+- 提权链环境加固：Core 在加载任何 PowerShell 模块/自提权前把 PSModulePath 收紧为系统模块目录（System32 与 Program Files 下的 WindowsPowerShell 模块），.cmd 启动器也先清理 PSModulePath；PowerShell、schtasks、cmd、shutdown、explorer 路径改用 Environment.SystemDirectory 或已知文件夹，不再读取可被用户环境覆盖的 SystemRoot/ProgramFiles。可阻断同用户中完整性进程通过用户模块目录劫持提权迁移（验证见 T141）；同用户进程持久篡改其他环境变量（如 .cmd 初始 %SystemRoot% 或 ProgramData 覆盖，后者有数据目录所有者/ACL 校验）仍属于 UAC 同用户信任边界。
 - WinUpdateLock-SystemTaskAction 继续从 ACL 保护的数据目录副本按需运行，不迁移到 Program Files；README 明确该例外，不将其列为持久迁移对象。
 - 自更新优先使用 Release 绿色资产（WinUpdateLock-v<版本>-portable.zip 与 .sha256）；没有 Release 资产时回退标签源码包，但仍强制 manifest；在受 ACL 保护的数据目录临时下载/解压，拒绝绝对路径、..、重解析点和超大压缩包；按目标版本校验 manifest、全部哈希和语法；备份旧文件、复制 manifest payload、清理旧残留脚本、重新收紧 ACL 并做健康校验，失败回滚；更新后需退出重开。手动下载地址改为 Releases 页面。
 - 卸载识别受保护运行目录：从绿色包运行时直接删除并验证；从运行目录自身卸载时使用内联 EncodedCommand 延迟清理，不再创建用户可写 %TEMP% 下的提权清理脚本；任务/快捷方式清理失败时保留数据与运行目录并返回非零；快捷方式按名称/描述/图标与引用匹配，覆盖当前/公共桌面、开始菜单和任务栏固定项；旧 v0.11.x 卸载器不识别运行目录，需使用新版卸载。
@@ -14,12 +15,13 @@
 
 ### 验证
 
-- 隔离临时副本/桩验证见 docs/TESTING.md 的 v0.12.0 节（T131-T140）：受保护运行目录首次/重复部署、任务迁移与失败回退、运行进程检测、迁移标记重试与通知门控、卸载直接删除/失败保留、Release 资产 0.12.0→0.12.1 自更新（.sha256 + manifest + ACL 健康）、绿色 zip 构建（27 个 payload + manifest，28 个文件）。真实管理员/UAC、Program Files 首装/ACL、真实任务注册、旧 v0.11.x 更新与多用户场景尚未在干净管理员 VM 完整验收；首次运行信任仍依赖未签名绿色包与 UAC；标准用户代输管理员凭据时任务/快捷方式归属管理员账户。
+- 隔离临时副本/桩验证见 docs/TESTING.md 的 v0.12.0 节（T131-T141）：受保护运行目录首次/重复部署、任务迁移与失败回退、运行进程检测、迁移标记重试与通知门控、卸载直接删除/失败保留、Release 资产 0.12.0→0.12.1 自更新（.sha256 + manifest + ACL 健康）、PSModulePath 提权链加固、绿色 zip 构建（27 个 payload + manifest，28 个文件）。真实管理员/UAC、Program Files 首装/ACL、真实任务注册、旧 v0.11.x 更新与多用户场景尚未在干净管理员 VM 完整验收；首次运行信任仍依赖未签名绿色包与 UAC；标准用户代输管理员凭据时任务/快捷方式归属管理员账户。
 
 ### 注意
 
 - 发布目标：推送 main、创建 v0.12.0 tag，并上传 WinUpdateLock-v0.12.0-portable.zip 与 .sha256 到 GitHub Releases；实际发布状态见 GitHub Releases。代码签名仍因缺少可用证书与签名工具而延后，自更新不校验发布签名。
 - 旧 v0.11.x 客户端仍会在 tags 中看到 v0.12.0，可能把源码包覆盖到旧 clone；重启后新版入口会部署受保护运行目录并迁移任务，推荐直接下载绿色包运行。旧版在升级前已存在的安全窗口无法由新版彻底消除。
+- 同用户中完整性进程可通过用户环境变量影响提权进程；v0.12.0 已收紧 PSModulePath 与系统二进制路径，但未签名首次运行包与其他用户环境变量仍是 UAC 同用户信任边界，详见 README/README.en 与 T141。
 - 版本号升至 0.12.0。
 
 ## v0.11.3（未单独发布，包含于 v0.12.0，2027-01-01）

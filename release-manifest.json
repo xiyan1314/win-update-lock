@@ -12,11 +12,11 @@
                   },
                   {
                       "Path":  "CHANGELOG.md",
-                      "Sha256":  "CD3D63CF9B1DC352266FDF89166C8272863324EABEF460FBE0B182852327941E"
+                      "Sha256":  "8534CD0D7893BCD3AE00AC7E0ADF9D4A41E88138E26421916A573853FFCC021E"
                   },
                   {
                       "Path":  "docs\\RELEASE_NOTES_v0.12.0.md",
-                      "Sha256":  "6AEB51CC93014B2A1DBE47EFC244B41567B5EC91DA74A5A971A7B68575E33D93"
+                      "Sha256":  "499C18E7CB81FF3849341AA2869B09F347AEFEED30BB787A0AB16850EFB26481"
                   },
                   {
                       "Path":  "docs\\screenshot-data-history.png",
@@ -48,7 +48,7 @@
                   },
                   {
                       "Path":  "docs\\TESTING.md",
-                      "Sha256":  "6A981F95043FAA735C1802DAB6F825C6AE55A8D0485224B4F2E9829625B874A0"
+                      "Sha256":  "37B40820F53D63F68B54C4939908AC82B890C64404A271602225590405441701"
                   },
                   {
                       "Path":  "LICENSE",
@@ -60,11 +60,11 @@
                   },
                   {
                       "Path":  "README.en.md",
-                      "Sha256":  "4E0666FD84E3843577598E88DA80433B5849AEA2800C3E625913A4D8BC2FFB98"
+                      "Sha256":  "C35FF81415DCF0FD02507D27404856DE78790954DC44FE47D7A97D915F45E17B"
                   },
                   {
                       "Path":  "README.md",
-                      "Sha256":  "4F45C6D48FE7275695985AF21208F408DB03B5AF3E0FB21EFE8FDD75814D7554"
+                      "Sha256":  "0F7B9DA09DE9FF1C2E7FB82CFF4F74E7AC10E3637B88F4F6EB54EAF729B4A496"
                   },
                   {
                       "Path":  "SystemTaskAction.ps1",
@@ -72,7 +72,7 @@
                   },
                   {
                       "Path":  "Uninstall.cmd",
-                      "Sha256":  "CE8B305B3C89DE9C472EC4FB7777A93986402CF4A4DD650FDC545E5F1E230C1A"
+                      "Sha256":  "22DE07C137E6663B711E4AB227CB847707025102A9148F3967DCBE32DBE7ED56"
                   },
                   {
                       "Path":  "Uninstall.ps1",
@@ -80,19 +80,19 @@
                   },
                   {
                       "Path":  "UpdateLock.cmd",
-                      "Sha256":  "1793933566F46B6693A9F79B5B84F13CED3A20EE4823A8D2B45CA51842EBAFBD"
+                      "Sha256":  "BAE4AA65E103AE014D2278A5161A2575E6E97CDABB2564A6D89ECFC19F0D0449"
                   },
                   {
                       "Path":  "UpdateLock.Core.ps1",
-                      "Sha256":  "D16693F856E71724A90A47B6003A818B573D7AE7AC430FFACE8BD3DDC00FE3D3"
+                      "Sha256":  "E560C63A5047FF2FC1C34541CDDEFAB253A44BCE58AFAC44411C98DFBA55402F"
                   },
                   {
                       "Path":  "UpdateLock.GUI.cmd",
-                      "Sha256":  "917FE4B3C4489E26F324309E079A4B254715CE71D5357C293B3CB12A5FF22903"
+                      "Sha256":  "CBF2521859D0A0429440D5E00CB53D72A7841A22AB0BD075447098915916785F"
                   },
                   {
                       "Path":  "UpdateLock.GUI.ps1",
-                      "Sha256":  "02D6306EB81DF55CBDA5F03203774ABFC1F781B6BA91FA25718B9BAC05BFA253"
+                      "Sha256":  "5FD4ECFC13ED1951F5301BF58580CAE25D417BD5449D48011313A96B39262F40"
                   },
                   {
                       "Path":  "UpdateLock.Localization.ps1",

@@ -19,6 +19,7 @@ v0.12.0 把运行方式从“直接在 git clone/下载目录里跑”升级为�
 - CLI、GUI、Reminder、autolock 均带运行时部署/迁移守卫；迁移失败会阻断启动并保留待重试标记，直到迁移成功。
 - 卸载识别受保护运行目录：从绿色包运行时直接删除并验证；从运行目录自身卸载时使用内联 EncodedCommand 延迟清理，不再创建 %TEMP% 下的提权清理脚本；任务/快捷方式清理失败时保留数据与运行目录并返回非零。
 - 自更新优先使用 Release 绿色资产 + .sha256 + manifest 校验，在 ACL 保护的数据目录中临时解压，备份、复制、收紧 ACL 并校验，失败回滚；更新后需退出重开。
+- 提权链环境加固：Core 在加载任何 PowerShell 模块/自提权前把 PSModulePath 收紧为系统模块目录；.cmd 启动器也先清理 PSModulePath；PowerShell、schtasks、cmd、shutdown、explorer 路径改用 Environment.SystemDirectory 或已知文件夹，不再读取 SystemRoot/ProgramFiles 环境变量，阻断同用户用户模块目录劫持提权迁移。
 - 仓库新增完整英文 README、双语发布说明和可复现的绿色包构建脚本；英文资源 821 条。
 
 ## 首次运行 / First run
@@ -41,6 +42,7 @@ v0.12.0 把运行方式从“直接在 git clone/下载目录里跑”升级为�
 
 - **未签名**：缺少可用代码签名证书与签名工具；v0.12.0 绿色包、manifest 和脚本均未签名。首次运行 UAC 提权后执行的仍是绿色包内代码，标准用户可写下载目录中的包在 UAC 同意前后可能被替换；staging/清单不能替代代码签名。请只从官方 Releases 下载、核对 SHA-256，并在受控管理员账户下运行。
 - **自更新不验签**：只依赖 HTTPS、Release 资产 SHA-256（若发布）和 manifest 完整性；不能防止 GitHub 账户或官方资产被篡改。
+- **同用户环境信任边界**：PSModulePath 与系统二进制路径已按系统 API/系统模块目录收紧（见 T141）；但同用户中完整性进程仍可持久篡改其他用户环境变量（如 .cmd 初始 %SystemRoot% 或 ProgramData 覆盖；后者另有数据目录所有者/ACL 校验），属于 UAC 同用户信任边界；请从官方 Releases 下载并优先双击 .cmd 让 Core 清理环境后自行提权，不要直接以管理员身份运行 .cmd。
 - **标准用户 UAC / 多用户**：标准用户输入管理员凭据时，当前用户桌面、Startup/Reminder 任务会绑定到管理员账户；任务名为全机固定名，不同用户会互相覆盖；当前按单管理员所有者/单用户设计。包位于标准用户 profile 下时管理员可能读不到。
 - **直接启动校验**：从桌面或任务直接启动受保护运行目录时不会重新执行全量 manifest/ACL 扫描（部署和自更新时已校验）；管理员对 Program Files 的篡改不在保护范围。
 - **任务迁移/并发**：部署会拒绝运行中的 WinUpdateLock 进程、更新会话和卡住的操作锁，并使用全局部署互斥量；但 Startup/Reminder 任务不获取操作锁，替换瞬间仍可能存在极短竞态。迁移失败会阻断启动并保留标记；无法迁移的旧任务/快捷方式会被删除并给出警告，必要时可在设置中重新启用。
@@ -52,9 +54,9 @@ v0.12.0 把运行方式从“直接在 git clone/下载目录里跑”升级为�
 ## 验证摘要 / Verification summary
 
 - 绿色 zip 构建与自校验通过：27 个 payload 文件 + release-manifest.json，共 28 个归档文件，SHA-256 文件随附。
-- 隔离验证覆盖：受保护运行目录首次/重复部署、任务迁移/失败回退/查询错误、快捷方式归属匹配、进程检测、迁移待重试标记与通知门控、卸载直接删除/失败保留、0.12.0→0.12.1 Release 资产自更新（.sha256 + manifest + 健康校验）。
+- 隔离验证覆盖：受保护运行目录首次/重复部署、任务迁移/失败回退/查询错误、快捷方式归属匹配、进程检测、迁移待重试标记与通知门控、卸载直接删除/失败保留、0.12.0→0.12.1 Release 资产自更新（.sha256 + manifest + 健康校验）、PSModulePath 用户模块劫持对照/阻断（T141）。
 - 8 个产品脚本 parser 0 错误；6 个中文脚本单 BOM，Localization/SystemTaskAction 无 BOM；T() 与英文资源 821/821，missing=0/extra=0。
-- 详细记录：docs/TESTING.md（T131-T140）。
+- 详细记录：docs/TESTING.md（T131-T141）。
 
 ## 许可证
 
