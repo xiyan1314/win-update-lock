@@ -12,8 +12,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.12.0**（绿色便携包 + 受保护运行目录 + 图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录、界面语言（跟随系统 / 简体中文 / English）、Per-Monitor V2 高 DPI、后台作业取消/超时、多会话并发隔离、绿色便携包与受保护运行目录、旧任务/快捷方式迁移、Release 资产自更新）。实测环境：Windows 11 25H2 家庭中文版（64 位），Windows PowerShell 5.1；需要 64 位 Windows 11 与 64 位 Windows PowerShell。
+当前版本：**v0.12.1**（绿色便携包 + 受保护运行目录 + 图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录、界面语言（跟随系统 / 简体中文 / English）、Per-Monitor V2 高 DPI、后台作业取消/超时、多会话并发隔离、绿色便携包与受保护运行目录、旧任务/快捷方式迁移、Release 资产自更新）。实测环境：Windows 11 25H2 家庭中文版（64 位），Windows PowerShell 5.1；需要 64 位 Windows 11 与 64 位 Windows PowerShell。
 
+> v0.12.1：设置窗口主按钮由“保存”改为“确定”（英文界面 OK），行为不变（保存并关闭；Enter 确认；取消/Esc 取消）；修复英文 Windows 上桌面启动器硬编码中文文件名导致 WScript.Shell 无法保存的问题——新装/保存优先使用 ASCII WinUpdateLock.lnk，旧 Windows更新开关.lnk 仍识别、迁移、设置检测和卸载清理。本轮在 VMware Workstation 新建 Windows 11 Pro 26H2 build 26300.9457 en-US 临时管理员 VM，完成真实 UAC 干净首装（Program Files、owner/ACL、manifest/健康检查）、旧版 v0.11.2 任务/快捷方式/数据迁移、绿色包卸载与运行目录自身卸载，证据见 docs/vm-acceptance/README.md 与 docs/screenshot-vm-*.png。VM 限制：26H2 ISO 在该 VMware EFI 下引导超时改用 BIOS/MBR，Windows 安装在 D:（运行目录实际为 D:\Program Files\WinUpdateLock），UAC 由用户真实点击批准；未覆盖代码签名/自更新签名、标准用户 UAC、多用户、旧 tag 自动更新真实客户端、中文区域旧快捷方式实机、Windows Update 锁定/更新流程与自更新联网。
+>
 > v0.12.0：绿色便携版与受保护运行时。下载 GitHub Releases 的 WinUpdateLock-v0.12.0-portable.zip，首次运行以管理员权限校验 release-manifest.json、文件哈希与脚本语法，把运行文件部署到 C:\Program Files\WinUpdateLock（owner Administrators，ACL 仅 Administrators/SYSTEM 可写、Users 读执行），再从受保护目录启动；数据仍在 C:\ProgramData\WinUpdateLock（可迁移）。持久任务（AutoRelock/Startup/Reminder）和快捷方式会迁移到受保护运行目录，绿色包可移动/删除；CLI、GUI、Reminder、autolock 都带运行时部署/迁移守卫，迁移失败会阻断启动并保留待重试标记。软件自更新优先使用 Release 绿色资产 + .sha256 + manifest 校验，下载/解压位于受 ACL 保护的数据目录，备份、复制、重新收紧 ACL 并校验，需要退出重开；无 Release 资产时回退标签源码包但仍要求 manifest。卸载识别受保护运行目录：从绿色包运行时直接删除并验证；从运行目录自身卸载时使用内联 EncodedCommand 延迟清理，不再创建 %TEMP% 提权脚本；任务/快捷方式清理失败会保留运行目录与数据并返回非零。新增英文 README、构建脚本与 821 条英文资源。**首次运行仍是在 UAC 下执行未签名绿色包内代码：staging 不能替代代码签名；标准用户代输管理员凭据时任务/快捷方式归属管理员账户；v0.11.x 旧客户端仍会看到 v0.12.0 tag 并可能把源码包覆盖到旧 clone，之后重启会触发新部署逻辑，建议直接运行绿色包；真实管理员/UAC 与 Program Files 首装尚未在干净 VM 完成验收。** 代码签名与发布签名校验仍延后。
 >
 > v0.11.3（未单独发布，包含在 v0.12.0 中）：安全与可靠性加固（经多轮独立审查与复审修正）。管理员态数据操作对数据目录、引导指针、备份、设置、自动查找缓存、更新模式标记等只信任 Administrators/SYSTEM 所有者，并在启动时同时收紧默认指针目录与自定义目录的 ACL；data-dir.json、-DataPath 和迁移目标使用同一路径白名单：拒绝系统/程序/共享用户资料根、包含受保护目录的父级、物理重定向和经过符号链接/目录联接的路径，含联接的数据树也会被拒绝。恢复服务 ACL/启动类型时，除基线和自动发现的服务外，也接受所有者/完整性校验通过的备份中记录的额外更新服务；卸载恢复校验会忽略 Windows 自然新增或移除的任务以及不存在的非基线服务，但仍对备份中原本启用却仍禁用的任务、服务启动类型/ACL/策略未恢复或枚举不完整判失败。超时守护在首次超时后每 5 分钟重试最长 24 小时；autolock 先以零等待尝试操作互斥量，拿不到或正常上锁失败时执行应急上锁（服务、策略和服务键 ACL，不处理更新任务、不使用共享 SYSTEM 辅助任务），仅成功后删除守护任务。设置保存以当前已保存值为基线，只对改动控件重放启动项/桌面启动器/提醒副作用；无改动保存不写设置文件、不重放副作用；数据目录迁移按操作锁→设置锁顺序串行化。任务枚举的额外任务读取、后备未找到分类和自检二次枚举已修正；LogDir 仅接受盘符绝对或 UNC 路径，提醒任务改用绝对 schtasks.exe。语言选择约 0.25 秒后自动保存，关闭设置时提交尚未落盘的最后选择（立即取消也会提交并在实际语言变化时重启）；提示与确认框文案同步；英文资源 755 条。代码签名发布仍未能完成，当前版本未签名；自更新仍未校验签名。
@@ -82,7 +84,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 
 ## 快速开始
 
-1. 打开 [GitHub Releases](https://github.com/xiyan1314/win-update-lock/releases) 下载最新绿色版 WinUpdateLock-v0.12.0-portable.zip（建议同时下载 .sha256 并核对）。只从官方发布页下载；当前版本未签名，首次运行时的 UAC 是你对该绿色包的信任决定。
+1. 打开 [GitHub Releases](https://github.com/xiyan1314/win-update-lock/releases) 下载最新绿色版 WinUpdateLock-v0.12.1-portable.zip（建议同时下载 .sha256 并核对）。只从官方发布页下载；当前版本未签名，首次运行时的 UAC 是你对该绿色包的信任决定。
 2. 解压到任意文件夹，双击 **UpdateLock.GUI.cmd**（会请求管理员权限）。第一次运行会校验 release-manifest.json、文件哈希与脚本语法，将受保护运行文件部署到 C:\Program Files\WinUpdateLock，并迁移旧的 WinUpdateLock-* 任务与快捷方式；之后从受保护运行目录启动。部署完成后绿色包文件夹可以移动或删除。若检测到旧版/后台任务仍在运行、处于更新会话或迁移失败，程序会报错并停止启动，请先全部退出后重试。
 3. 图形界面启动后：
    - 当前状态会显示在顶部；绿色 = 已锁定，橙色 = 未锁定，红色 = 混合状态
@@ -228,17 +230,17 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 
 ![数据与历史窗口](docs/screenshot-data-history.png)
 
-- 打开方式：窗口顶部的“设置...”按钮、F8，或“更多...” → “设置...”；保存后立即生效（主题点击即保存；界面语言在停止选择约 0.25 秒后自动保存，关闭设置时提交尚未落盘的最后选择，实际语言变化时 GUI 会自动重启，实际语言未变时只保存偏好；其余设置仍由保存/取消控制。切换实际语言前如果有未保存的其他设置会先确认）
+- 打开方式：窗口顶部的“设置...”按钮、F8，或“更多...” → “设置...”；保存后立即生效（主题点击即保存；界面语言在停止选择约 0.25 秒后自动保存，关闭设置时提交尚未落盘的最后选择，实际语言变化时 GUI 会自动重启，实际语言未变时只保存偏好；其余设置仍由确定/取消控制。切换实际语言前如果有未保存的其他设置会先确认）
 - 设置文件：程序数据目录下的 settings.json（默认 C:\ProgramData\WinUpdateLock；可在“数据与历史”中整体迁移）；字段包括 CloseToTray、ReminderDay、ReminderTime、LogDir、Theme、Language；保存使用字段级合并和独立的全机设置写入锁（只更新本次改动的字段，多个窗口/会话改不同字段不会互相覆盖），写入时先写临时文件再替换，读取失败时备份为 settings.json.bad 并使用默认值
 - 保存副作用与锁：保存时以当前已保存值为基线；登录启动、桌面启动器和每月提醒这些系统状态只在对应控件相对打开设置时发生变化时才应用，无改动保存不写设置文件也不重放副作用。提醒任务使用合并后的已保存日期/时间（外部会话改过的日期/时间不会被旧控件值覆盖，文件与任务保持一致）；无改动保存会从磁盘刷新进程内设置，避免后续菜单/设置继续使用旧值。程序数据目录迁移同时持有操作锁和设置锁（顺序：操作→设置），与设置保存和日志位置切换串行化。
 - 外观/主题：窗口顶部选择跟随系统 / 浅色 / 深色，选择后立即生效并自动保存。跟随系统读取注册表 HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize 的 AppsUseLightTheme，并在运行中轮询切换；主窗口、设置、数据与历史、更新选择和软件更新通知同步换肤，标题栏跟随主题（主窗口深色品牌头部在两个主题下保持深色）。Theme 取 system / light / dark，默认 system
-- 界面语言：窗口顶部选择跟随系统 / 简体中文 / English。Language 取 system / zh-CN / en-US，默认 system；界面、帮助、日志和命令行使用同一语言。跟随系统时，系统界面语言为中文则用简体中文，否则用 English。选择停止约 0.25 秒后自动保存；关闭设置（保存、取消、Esc/X）时也会提交尚未落盘的最后选择；点击“诊断与修复...”时会先处理待提交的语言选择，若实际语言变化而需要重启（或已有保存待重启的语言更改），诊断窗口需在重启后重新打开。实际语言发生变化时会自动重启使新语言生效，实际语言未变化时只保存偏好、不重启。若语言更改已保存但其他系统副作用失败，错误提示会说明关闭设置后仍会自动重启以应用新语言；取消不会回滚已保存的语言。切换实际语言前如果启动与后台、桌面启动器或每月更新提醒存在未保存更改，会先弹出确认（默认按钮为“否”）；选“是”仅保存语言并重启，其他未保存更改不会保留。英文资源位于 locales\en-US.json。
+- 界面语言：窗口顶部选择跟随系统 / 简体中文 / English。Language 取 system / zh-CN / en-US，默认 system；界面、帮助、日志和命令行使用同一语言。跟随系统时，系统界面语言为中文则用简体中文，否则用 English。选择停止约 0.25 秒后自动保存；关闭设置（确定、取消、Esc/X）时也会提交尚未落盘的最后选择；点击“诊断与修复...”时会先处理待提交的语言选择，若实际语言变化而需要重启（或已有保存待重启的语言更改），诊断窗口需在重启后重新打开。实际语言发生变化时会自动重启使新语言生效，实际语言未变化时只保存偏好、不重启。若语言更改已保存但其他系统副作用失败，错误提示会说明关闭设置后仍会自动重启以应用新语言；取消不会回滚已保存的语言。切换实际语言前如果启动与后台、桌面启动器或每月更新提醒存在未保存更改，会先弹出确认（默认按钮为“否”）；选“是”仅保存语言并重启，其他未保存更改不会保留。英文资源位于 locales\en-US.json。
 - 启动与后台：
   - “登录 Windows 时启动到托盘”：创建计划任务 WinUpdateLock-Startup，在登录时以隐藏窗口启动图形界面；需要当前用户登录；取消勾选并保存会删除该任务
   - “关闭主窗口时最小化到托盘”：开启后点 X / Alt+F4 会隐藏到托盘；主窗口“退出”按钮或托盘“退出”仍会完全退出；默认关闭
 - 桌面启动器：
   - 可选：不创建 / 当前用户桌面 / 公共桌面（所有用户）
-  - 快捷方式名称 Windows更新开关.lnk；目标为 Windows PowerShell，参数启动受保护运行目录中的 UpdateLock.GUI.ps1 并隐藏控制台；图标使用 assets\win-updatelock.ico，并在创建/更新快捷方式时复制到当前程序数据目录的 win-updatelock.ico 后引用（避免含空格的运行目录路径导致资源管理器不显示自定义图标）
+  - 快捷方式名称 WinUpdateLock.lnk（新装；旧 Windows更新开关.lnk 仍会被识别、迁移、设置检测和卸载清理）；目标为 Windows PowerShell，参数启动受保护运行目录中的 UpdateLock.GUI.ps1 并隐藏控制台；图标使用 assets\win-updatelock.ico，并在创建/更新快捷方式时复制到当前程序数据目录的 win-updatelock.ico 后引用（避免含空格的运行目录路径导致资源管理器不显示自定义图标）
   - 切换位置或选择“不创建”时，会删除另一个位置由本程序创建的快捷方式；本程序不会把其他程序的同名快捷方式当作自己的
   - 启动器仍需管理员权限，双击后会按程序的 UAC 流程请求提升
 - 每月更新提醒：
@@ -352,7 +354,9 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - README.en.md：完整英文 README
 - release-manifest.json：发布清单（版本与文件规范化 SHA-256）；绿色包和标签源码包都包含
 - tools/build-green-release.ps1：生成清单、绿色 zip 与 .sha256 并校验的构建脚本（不进入绿色包）
-- docs/RELEASE_NOTES_v0.12.0.md：发布说明（中英文，随绿色包和 Release 正文使用）
+- docs/RELEASE_NOTES_v0.12.0.md、docs/RELEASE_NOTES_v0.12.1.md：各版本发布说明（中英文，随绿色包和 Release 正文使用）
+- docs/vm-acceptance/README.md 与日志：v0.12.1 真实管理员 VM 验收记录（包含在绿色包内）
+- docs/screenshot-vm-uac.png、screenshot-vm-deploy-notice.png、screenshot-vm-settings-ok.png、screenshot-vm-migration-notice.png：真实 VM 验收截图
 - docs/screenshot-gui.png：界面截图（浅色主题）
 - docs/screenshot-gui-dark.png：界面截图（深色主题）
 - docs/screenshot-settings.png：设置窗口截图
@@ -360,6 +364,10 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - docs/screenshot-diagnostics.png：诊断与修复窗口截图
 - docs/screenshot-data-history.png：数据与历史窗口截图
 - docs/screenshot-update-selection.png：更新选择窗口截图
+- docs/screenshot-vm-uac.png：真实管理员 VM 的 UAC 提示（干净首装）
+- docs/screenshot-vm-deploy-notice.png：真实 VM 部署成功提示
+- docs/screenshot-vm-settings-ok.png：真实 VM 运行时设置窗口（确定/OK 按钮）
+- docs/screenshot-vm-migration-notice.png：真实 VM 旧 v0.11.2 升级迁移提示
 
 绿色包内脚本、启动器、locales、assets、README 与 release-manifest.json 必须保持同一目录结构；部署后受保护运行目录也保持同一结构。
 
@@ -380,7 +388,7 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - 登录启动和每月提醒任务以最高权限运行受保护运行目录中的脚本（仅 Administrators/SYSTEM 可写）；首次运行绿色包时执行的仍是未签名包内代码，见下方信任边界说明。
 - 设置保存在程序数据目录（默认 ProgramData，可在“数据与历史”中迁移），对这台电脑的所有用户生效；登录启动任务和提醒任务只对开启设置时的当前 Windows 用户生效；公共桌面启动器对所有用户可见。
 - 桌面启动器直接启动图形界面但仍需要管理员权限，双击时会出现程序的 UAC 提权流程；启动器指向受保护运行目录中的 PowerShell 脚本（C:\Program Files\WinUpdateLock），移动或删除绿色包不影响已迁移的启动器；首次运行绿色包时会迁移旧启动器。图标会被复制到当前程序数据目录的 win-updatelock.ico；迁移数据目录时会刷新启动器图标，若只删除该文件而保留快捷方式，图标会丢失，重新保存设置即可恢复。
-- “数据与历史”中的程序数据目录、日志保存位置、打开、更改、恢复默认和清除都会立即生效，不受设置窗口“保存/取消”控制；程序数据目录迁移会移动数据并在成功后清理旧目录（图标更新或旧目录清理失败时会保留并提示），日志更改只移动日志；清除只删除当前日志文件。自定义数据目录受本地固定磁盘/ACL 限制；日志目录必须是盘符绝对路径或 UNC 路径（不接受根相对路径），卸载只清理该目录里的 `update-lock.log`。
+- “数据与历史”中的程序数据目录、日志保存位置、打开、更改、恢复默认和清除都会立即生效，不受设置窗口“确定/取消”控制；程序数据目录迁移会移动数据并在成功后清理旧目录（图标更新或旧目录清理失败时会保留并提示），日志更改只移动日志；清除只删除当前日志文件。自定义数据目录受本地固定磁盘/ACL 限制；日志目录必须是盘符绝对路径或 UNC 路径（不接受根相对路径），卸载只清理该目录里的 `update-lock.log`。
 - 程序数据目录迁移（v0.10.0；v0.11.3 起白名单更严）：目标必须是本地固定磁盘上的 NTFS/ReFS 空文件夹，不能是网络盘、移动盘、FAT/exFAT、系统目录、程序目录、系统/共享用户资料根及其父级、公共开始菜单/模板/公共文档等系统已知文件夹及其子路径、Users\Default 及其子路径，也不能经过符号链接/目录联接；目标盘需要有足够空间，迁移期间不要同时进行更新/锁定。自定义目录与默认指针目录的 ACL 仅允许 Administrators/SYSTEM 写入、Users 读取执行，管理员态只信任 Administrators/SYSTEM 所有的数据目录与关键文件；ProgramData 下会保留很小的 data-dir.json 指针（内容为自定义路径）。目标盘必须在登录前及计划任务运行时可用；自定义目录不可用时相关操作会报错，而不是悄悄改用默认目录。若目录丢失，可恢复磁盘/目录，或手动删除 `C:\ProgramData\WinUpdateLock\data-dir.json` 后回到默认目录。迁移会复制并校验数据，成功后清理旧目录；桌面图标更新失败或旧目录清理失败时会保留旧目录并在界面提示。
 - 管理员态只信任 Administrators/SYSTEM 所有的程序数据目录与关键数据文件；由标准用户创建的目录、指针或备份会被视为不可信并停止使用。提权运行的 -DataPath 测试目录也需满足相同所有者要求；非管理员隔离测试按当前用户所有者处理。
 - 旧有自定义数据目录若位于系统/共享用户资料根或其父级、公共开始菜单/模板/公共文档等系统已知文件夹或 Users\Default 及其子路径、或路径经过符号链接/目录联接，加载时会视为不安全并回退默认目录；需要把数据迁移到合规路径。
@@ -403,7 +411,7 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - 需要 64 位 Windows 11 与 64 位 Windows PowerShell 5.1；32 位 PowerShell/ProgramFiles 重定向未支持。
 - 从桌面/任务直接启动受保护运行目录时，不重新执行完整 manifest/ACL 全量校验（部署和自更新时已校验）；管理员对 Program Files 的篡改不在保护范围。
 - WinUpdateLock-SystemTaskAction 为按需 SYSTEM 临时任务，执行程序数据目录中受 ACL 保护的 SystemTaskAction.ps1 副本；它不是持久迁移对象，卸载会删除，迁移不会主动改写旧 helper 任务。
-- v0.12.0 的运行时部署、自更新、任务/快捷方式迁移、卸载清理和清单/构建已在隔离临时副本/桩中验证；真实管理员/UAC、Program Files 首装/ACL/任务注册、旧 v0.11.x 自更新与多用户场景尚未在干净管理员 VM 完整验收，发布前应另行实机验收。
+- v0.12.0 的运行时部署、自更新、任务/快捷方式迁移、卸载清理和清单/构建已在隔离临时副本/桩中验证。v0.12.1 在 VMware Workstation 新建的 Windows 11 Pro 26H2 en-US 临时管理员 VM 中补做了真实管理员环境验收：UAC 干净首装、Program Files/owner/ACL、manifest/健康检查、旧版 v0.11.2 任务/快捷方式/数据迁移、绿色包卸载、运行目录自身卸载与英文 Windows 启动器创建；详见 docs/TESTING.md T142-T147 与 docs/vm-acceptance/README.md。仍未在 VM 覆盖：代码签名/自更新签名、标准用户 UAC、多管理员/多用户、旧 v0.11.x tag 自动更新真实客户端、中文区域旧快捷方式实机、Windows Update 锁定/更新流程、自更新联网下载/重启、多显示器/DPI；VM 为 BIOS/MBR 且 Windows 在 D:，旧 v0.11.2 在英文 Windows 不能创建其中文名快捷方式（验收用等价 ASCII 替身；新版已修复新装/保存）。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
 ## 路线图
@@ -461,3 +469,5 @@ v0.11.2 makes language selection apply and save immediately, restarting the GUI 
 v0.11.3 hardens the data-directory and uninstall trust boundaries through repeated independent reviews. Elevated data operations trust only Administrators/SYSTEM-owned data directories, pointer files, backups, settings, caches, and markers; the default pointer directory and custom data directory are ACL-hardened on startup. Pointer, -DataPath, and migration targets share a whitelist that rejects system/shared roots, protected ancestors, physical redirects, paths through junctions/symlinks, and shared known folders such as Common Start Menu, Templates, Public Documents/Pictures/Music/Videos, and the Default user (including their subpaths); data trees containing reparse points are rejected. Restore accepts extra update services recorded in a validated, owner-trusted backup. Uninstall restore verification ignores Windows-drifted tasks and absent non-baseline services while still failing on remaining disabled backup tasks, service/ACL/policy lock state, incomplete enumeration, markers, watchdog, or any disabled current task when no usable task backup exists. A normal lock verifies the final Locked state before deleting the watchdog; autolock tries the operation mutex without waiting and falls back to an emergency lock that verifies every target service's start type, service-key ACL, and stopped state plus policies. The watchdog retries every 5 minutes for up to 24 hours. Settings save is field-merged from current state, applies startup/launcher/reminder side effects only for changed controls, uses merged saved reminder values, refreshes in-memory settings on no-op saves, and persists pending language changes even if another side effect fails; pending language selection is processed before opening diagnostics, so a required restart takes precedence. Data-directory migration serializes under the operation then settings locks. Task enumeration fallbacks/self-check, LogDir checks, and the reminder task's absolute schtasks.exe path were fixed. Language selection saves after a 250 ms debounce or when the dialog closes (fast Cancel still commits, and restarts when the effective language changes). The English catalog now has 755 strings. Code signing and signed self-update verification remain future work.
 
 v0.12.0 introduces the green portable release and protected runtime. Download WinUpdateLock-v0.12.0-portable.zip from GitHub Releases; the first run verifies release-manifest.json, file hashes, and script syntax, deploys the runtime to C:\Program Files\WinUpdateLock (Administrators/SYSTEM write, Users read/execute), migrates old WinUpdateLock-* tasks and shortcuts, and launches from the protected runtime; data remains in C:\ProgramData\WinUpdateLock. The package can be moved or deleted after deployment. Self-update now prefers the release asset and .sha256, extracts into an ACL-protected data-directory temp folder, validates the manifest against the target version, backs up, copies payload, re-applies runtime ACL, and verifies; it requires exit/reopen. Uninstall removes the runtime, tasks, shortcuts, data, and, when run from the package, deletes and verifies the runtime directly; when run from the runtime it uses an inline EncodedCommand for deferred cleanup instead of an elevated user-TEMP script. The English catalog now has 821 strings and a full English README is available at README.en.md. First-run UAC still executes unsigned package code; Authenticode/signing and signed self-update verification remain future work. Standard-user over-the-shoulder UAC binds user-scoped tasks/shortcuts to the admin account, and old v0.11.x tag updaters can still overwrite an old clone with v0.12.0; see the limitations and README.en.md. Real administrator/UAC, Program Files first-install/ACL, and legacy-update acceptance were not completed in a clean admin VM.
+
+v0.12.1 renames the Settings primary button from Save to OK (behavior unchanged) and fixes desktop-launcher creation on non-Chinese ANSI code pages: fresh installs use WinUpdateLock.lnk while the legacy Windows更新开关.lnk is still recognized/migrated. Real administrator VM acceptance was completed in a fresh Windows 11 Pro 26H2 en-US VMware VM (UAC-approved clean first install to the trusted Program Files directory, ACL/owner/manifest health, old v0.11.2 task/shortcut/data migration, package and runtime self-uninstall); evidence is in docs/vm-acceptance/ and docs/screenshot-vm-*.png. Code signing, standard-user UAC/multi-user, old tag-updater clients, Chinese-locale legacy shortcut creation, the Windows Update lock/update engine in the VM, and live self-update were not covered.

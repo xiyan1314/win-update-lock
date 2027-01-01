@@ -1,0 +1,37 @@
+﻿18:48:25 UNINSTALL_RUNTIME_START
+18:48:26 kill pid=984 cmd="D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\WUL\pkg\WinUpdateLock-v0.12.1\UpdateLock.GUI.ps1" 
+18:48:28 runtimeBefore=True uninstaller=True
+18:48:53 uninstallExit=0
+18:48:53 OUT Permanently restoring Windows Update...
+18:48:53 OUT [2027-01-01 18:48:30] [INFO] Starting to unlock Windows Update...
+18:48:53 OUT [2027-01-01 18:48:30] [WARN] No valid backup found; Windows defaults will be restored.
+18:48:53 OUT [2027-01-01 18:48:48] [INFO] The update timeout guard has been canceled.
+18:48:53 OUT [2027-01-01 18:48:48] [OK] Unlock complete; Windows Update is back to normal.
+18:48:53 OUT [2027-01-01 18:48:48] [INFO] Current status: Unlocked (Windows Update working normally)
+18:48:53 OUT   wuauserv: Status=Running StartType=Manual RegStart=3 AclLocked=False
+18:48:53 OUT   UsoSvc: Status=Running StartType=Automatic RegStart=2 AclLocked=False
+18:48:53 OUT   WaaSMedicSvc: Status=Running StartType=Manual RegStart=3 AclLocked=False
+18:48:53 OUT   Update scheduled tasks: 14 item(s), available/ready=14, disabled=0
+18:48:53 OUT   Policy: DisableWindowsUpdateAccess= SetDisableUXWUAccess= NoAutoUpdate=
+18:48:53 OUT   Backup: Not found (Windows defaults will be used when unlocking)
+18:48:53 OUT   Log: D:\ProgramData\WinUpdateLock\update-lock.log
+18:48:53 OUT Windows Update has been restored.
+18:48:53 OUT Deleting WinUpdateLock scheduled tasks...
+18:48:53 OUT   Scheduled task deleted: WinUpdateLock-Reminder
+18:48:53 OUT   Scheduled task deleted: WinUpdateLock-Startup
+18:48:53 OUT Removing WinUpdateLock desktop/Start Menu/taskbar shortcuts...
+18:48:53 OUT   Shortcut deleted: D:\Users\wuladmin\Desktop\WinUpdateLock.lnk
+18:48:53 OUT Deleted the data directory: D:\ProgramData\WinUpdateLock
+18:48:53 OUT The program folder will be deleted after this uninstall process exits:
+18:48:53 OUT   D:\Program Files\WinUpdateLock
+18:48:53 OUT 
+18:48:53 OUT The WinUpdateLock uninstall process is complete.
+18:48:58 runtimeAfterWait=False
+18:48:58 dataAfterWait=False
+18:48:58 shortcutAfterWait=False
+18:49:00 taskAfterWait WinUpdateLock-AutoRelock=False
+18:49:00 taskAfterWait WinUpdateLock-Reminder=False
+18:49:01 taskAfterWait WinUpdateLock-Startup=False
+18:49:01 taskAfterWait WinUpdateLock-SystemTaskAction=False
+18:49:01 packageStillExists=True
+18:49:01 UNINSTALL_RUNTIME_DONE

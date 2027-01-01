@@ -166,7 +166,6 @@
   "你可以打开下面的 GitHub 地址查看并手动下载新版本；是否更新由你决定。": "You can open the GitHub URL below to view and manually download the new version; whether to update is up to you.",
   "你可以打开下面的地址手动更新；是否更新由你决定。": "You can open the URL below to update manually; whether to update is up to you.",
   "你可以点“自动更新”下载并安装，也可以打开下面的 GitHub 地址手动下载；是否更新由你决定。": "You can click \"Auto-update\" to download and install, or open the GitHub URL below to download manually; whether to update is up to you.",
-  "保存": "Save",
   "保存后不会在桌面创建启动器；本程序创建的桌面启动器会被移除。": "No desktop launcher will be created after saving; desktop launchers created by this program will be removed.",
   "保存后创建/更新: ": "Created/updated after saving: ",
   "保存更新组件查找结果失败: ": "Failed to save update component discovery results: ",
@@ -819,5 +818,6 @@
   "需要管理员权限才能安装软件更新。": "Administrator rights are required to install software updates.",
   "已删除受保护运行目录: ": "Deleted protected runtime directory: ",
   "应急上锁失败: ": "Emergency lock failed: ",
-  "正在删除本程序的桌面/开始菜单/任务栏快捷方式...": "Removing WinUpdateLock desktop/Start Menu/taskbar shortcuts..."
+  "正在删除本程序的桌面/开始菜单/任务栏快捷方式...": "Removing WinUpdateLock desktop/Start Menu/taskbar shortcuts...",
+  "确定": "OK"
 }

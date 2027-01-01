@@ -1,6 +1,6 @@
 {
     "Format":  1,
-    "Version":  "0.12.0",
+    "Version":  "0.12.1",
     "Files":  [
                   {
                       "Path":  "assets\\win-updatelock.ico",
@@ -12,11 +12,15 @@
                   },
                   {
                       "Path":  "CHANGELOG.md",
-                      "Sha256":  "DDF6CEC182AE4873E83391856B30E0DCF9D89DCF948012CB59B042E4A9701B88"
+                      "Sha256":  "9C6B94231663496E0D884663758BDE0CC5348A0FA42A0C273E04777F9C27D96D"
                   },
                   {
                       "Path":  "docs\\RELEASE_NOTES_v0.12.0.md",
                       "Sha256":  "499C18E7CB81FF3849341AA2869B09F347AEFEED30BB787A0AB16850EFB26481"
+                  },
+                  {
+                      "Path":  "docs\\RELEASE_NOTES_v0.12.1.md",
+                      "Sha256":  "42F4CA65A289AE864CEF7E0BF541652D7F86984AE1D85FE38A44993F0704C5A2"
                   },
                   {
                       "Path":  "docs\\screenshot-data-history.png",
@@ -47,8 +51,76 @@
                       "Sha256":  "AE82C7B8634B930CE114F7DDF74624DA48610103B4C9CB1188F1B2E375B5F4BC"
                   },
                   {
+                      "Path":  "docs\\screenshot-vm-deploy-notice.png",
+                      "Sha256":  "A6EB4FA0F39B601DCFD7CC246FB5E0316B7F81E4E3627E87C6EA0174EB0C5B6B"
+                  },
+                  {
+                      "Path":  "docs\\screenshot-vm-migration-notice.png",
+                      "Sha256":  "D83B7A6E55A41EB2C067547CF0642623891D47F72F703F5EE1B1D4721CAEBC7E"
+                  },
+                  {
+                      "Path":  "docs\\screenshot-vm-settings-ok.png",
+                      "Sha256":  "E41E385733C85B210DBD3467AA2C5A620D98A66ADA002FE5D6B9906E4D82E01D"
+                  },
+                  {
+                      "Path":  "docs\\screenshot-vm-uac.png",
+                      "Sha256":  "3335ECA74F04813D93EC517FBA37A8FDCA20D251D254CFE9B2F1090046800169"
+                  },
+                  {
                       "Path":  "docs\\TESTING.md",
-                      "Sha256":  "EB47266A63575305659AD87CF7BF751B15FC97EF628742E44724A12234C21712"
+                      "Sha256":  "8558F24236185171CC7BAD83CC0E69601C2A5602D20AD3F0F13A7A0F3AC87B11"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\clean-after.txt",
+                      "Sha256":  "1271DC8AE676134383A3A2988C3390CBD4325895C35518B1AB7F25BECD7B54A4"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\clean-verified.txt",
+                      "Sha256":  "65C30A84950555074CED02794BE37FB425F0C0A413F20B9FF57CE6E63D589612"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\firstrun-clean.log",
+                      "Sha256":  "B3B8006302E8A0B12CC3CE851711CDB2473D4659AE04DB2DC1658DD949EA50A5"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\firstrun-old.log",
+                      "Sha256":  "4EA7E13A45B322639E73BEF657738042267AC3ACE6B6B5F44CFFCD086B946471"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\launcher-test.log",
+                      "Sha256":  "1B2D08ECEFFB0EA518EB2B6020C132BDD415BE0DD48E2E5A4F05194C00D8750D"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\old-state2.txt",
+                      "Sha256":  "6FC3B94AE2683011A3704481677B611115CB34C2395F558AC8E844170976CDF3"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\old-upgraded2.txt",
+                      "Sha256":  "5711068CF4143F8446DD120F2C23CB6FED2593FEEC380F40F534FB6893DCF08E"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\old-verified.txt",
+                      "Sha256":  "89B097BE3A3832F338A446A07140744E27669658EDE0ACA7EFCDC9989EF3EB57"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\README.md",
+                      "Sha256":  "1ED94593B014589B641497BC06874F0991D716A07C6EC7DA30286AC1CFD00196"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\uac-elevated.txt",
+                      "Sha256":  "5800E66560E9558A6439C90C2A70D569292EF5EFA4179A277CF103E0E1B51A30"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\uac-test.log",
+                      "Sha256":  "7FB192DEA6E30797C2E0E90F1660D97A24DD1E832025F85CE230D806C1F47805"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\uninstall-clean.log",
+                      "Sha256":  "88A6586355A1EDF8A1E84F229494D137A943295EA78FF838E5F8B494511C87A1"
+                  },
+                  {
+                      "Path":  "docs\\vm-acceptance\\uninstall-runtime.log",
+                      "Sha256":  "7498DDC08D192078372F622AEA16839145767B3469DCC92D504B3B7FC1EC35E8"
                   },
                   {
                       "Path":  "LICENSE",
@@ -56,15 +128,15 @@
                   },
                   {
                       "Path":  "locales\\en-US.json",
-                      "Sha256":  "774BDB7C28612B7E62F43D3BFBB599246B8C3276BBB8E1213C2DC275B7A8A339"
+                      "Sha256":  "D61AD9F4ABBAB000CC01041BD2704537458313367628547EA09278EE8A4472AC"
                   },
                   {
                       "Path":  "README.en.md",
-                      "Sha256":  "9F9660C37A049110B96DAC8250EB8648634BA206CF3A8C284283F52329F56CB0"
+                      "Sha256":  "4219C04995E45B59851531B9C33D45B38BBAC352C924635928483DE05E6EFE35"
                   },
                   {
                       "Path":  "README.md",
-                      "Sha256":  "0F7B9DA09DE9FF1C2E7FB82CFF4F74E7AC10E3637B88F4F6EB54EAF729B4A496"
+                      "Sha256":  "0288C07275B91C97B5DEFD76DA4A9D390887E70C34F82E9025B02F0A7F6C804A"
                   },
                   {
                       "Path":  "SystemTaskAction.ps1",
@@ -84,7 +156,7 @@
                   },
                   {
                       "Path":  "UpdateLock.Core.ps1",
-                      "Sha256":  "E560C63A5047FF2FC1C34541CDDEFAB253A44BCE58AFAC44411C98DFBA55402F"
+                      "Sha256":  "84A4B0E69AF242DAE81C30E953014BF2297DD61094AE286A697C5A6D39EB4430"
                   },
                   {
                       "Path":  "UpdateLock.GUI.cmd",
@@ -92,7 +164,7 @@
                   },
                   {
                       "Path":  "UpdateLock.GUI.ps1",
-                      "Sha256":  "B7C44259F020EFEC27891824E251E1D2A367E993EC414A0B0585B8BAC987D9ED"
+                      "Sha256":  "C20BFCF68EE47D62931A359588C22522BAEB2C0D1603869C52E4E1811224A02B"
                   },
                   {
                       "Path":  "UpdateLock.Localization.ps1",
@@ -108,7 +180,7 @@
                   },
                   {
                       "Path":  "UpdateLock.Runtime.ps1",
-                      "Sha256":  "6770EA1FFBAAD0ECB0BA541E62E296605FDEAF36346F4873DF7DF1C0AA06895D"
+                      "Sha256":  "328AB871BCF38DAD4C3C364FBF3EC5D4567D0B160ACC162BA5BFF952BEEB4183"
                   }
               ]
 }

@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.12.1（2027-01-01，设置 OK + 真实管理员 VM 验收）
+
+### 界面与兼容性
+
+- 设置窗口底部主按钮由“保存”改为“确定”（英文界面为 OK）；行为保持不变：保存更改并关闭设置窗口，Enter 确认，取消/Esc 取消，主题/语言即时保存逻辑不变；相关提示、帮助、README 与测试同步。
+- 修复英文/非中文 ANSI 代码页 Windows 上桌面启动器创建失败的问题（真实 VM 验收发现）：旧版和 v0.12.1 初版都硬编码 Windows更新开关.lnk，WScript.Shell 在 en-US 系统报 Unable to save shortcut "...Windows????.lnk"。新装与保存设置时优先使用 ASCII 名称 WinUpdateLock.lnk；旧 Windows更新开关.lnk 仍会被识别、迁移、设置检测和卸载清理；设置位置检测与清理同时处理两种名称。旧版 v0.11.2 自身在英文 Windows 上仍无法创建该中文名快捷方式（记录为旧版限制）。
+
+### 真实管理员 VM 验收
+
+- 在 VMware Workstation 17.6.3 新建 Windows 11 Pro 26H2（build 26300.9457，en-US）临时管理员 VM，UAC 保持默认并由用户真实点击批准；执行干净首装、绿色包卸载、旧版 v0.11.2 升级迁移、运行目录自身卸载和英文 Windows 快捷方式创建测试。结果与证据见 docs/vm-acceptance/README.md、docs/screenshot-vm-*.png。
+- 干净首装：中等完整性入口触发真实 UAC，高完整性入口部署到受信任 Program Files（本 VM Windows 在 D:，实际为 D:\Program Files\WinUpdateLock）；owner Administrators，ACL SYSTEM/Administrators FullControl、Users ReadAndExecute；manifest v0.12.1/27 files；健康检查 Healthy=True、ManifestValid=True；部署成功提示与运行时 GUI/设置窗口正常。
+- 旧版升级：用旧 v0.11.2 Core 创建 AutoRelock/Reminder/Startup 任务、数据 marker 与旧式快捷方式；新绿色包通过真实 UAC 部署并将三个任务改为受信任绝对 PowerShell 路径与运行目录动作/WorkingDirectory（保留 Principal/Trigger）、重写快捷方式、保留 ProgramData 数据；迁移成功提示。
+- 卸载：从绿色包卸载退出码 0，删除运行目录与数据并恢复 Windows Update 默认状态（无备份路径）；从运行目录自身卸载删除任务/快捷方式/数据，退出后由 inline EncodedCommand 删除运行目录；两种方式均保留绿色包。
+- 旧版快捷方式限制与替身：旧 v0.11.2 在 en-US 无法保存硬编码中文名快捷方式，验收使用等价旧式 ASCII 快捷方式（旧目标/参数/图标/描述）验证迁移；新版本新装/保存使用 ASCII 名称，兼容旧中文名识别。
+- 未覆盖：代码签名/自更新签名验证、标准用户代输管理员凭据、多管理员/多用户、旧 v0.11.x tag 自动更新真实客户端、中文区域下旧中文快捷方式实际创建/迁移、Windows Update 锁定/更新/安装流程、Startup/Reminder 迁移后真实触发、自更新联网下载/重启、多显示器/DPI；VM 使用 BIOS/MBR 且 Windows 在 D:。详见 docs/TESTING.md T142-T147 与 docs/vm-acceptance/README.md。
+
+### 发布
+
+- 版本号升至 0.12.1；绿色包 WinUpdateLock-v0.12.1-portable.zip 与 .sha256 将上传到 GitHub Releases（发布状态与 T148 在发布后记录到 main）；代码签名仍延后，自更新不校验发布签名。
+
 ## v0.12.0（2027-01-01，绿色便携版）
 
 ### 绿色便携包与受保护运行时

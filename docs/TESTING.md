@@ -1,5 +1,23 @@
 # 测试记录
 
+## v0.12.1（设置 OK + 真实管理员 VM 验收，2027-01-01）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T142 | 设置主按钮“保存→确定/OK”隔离 GUI 测试 | 临时 GUI 副本（真实 Settings 窗口，注入定时器；管理员检查替换；运行时部署准备替换为无操作桩；登录启动/启动器/提醒副作用替换为日志桩）。zh-CN：SettingsSave 按钮 Text=确定、AcceptButton.Name=SettingsSave、AcceptButton 类型 WulUi.FlatButton；点击后 CloseToTray 保存为 True、对话框关闭（SETTINGS_RETURNED）、settings.json 与内存一致。en-US：Text=OK，同样保存并关闭。采用 PerformClick，非物理鼠标；Enter=AcceptButton、Esc=Cancel 的映射由 WinForms 对话框与代码检查覆盖。 |
+| T143 | 真实管理员 Windows 11 VM 干净首装（UAC / Program Files / ACL / 健康） | 见 docs/vm-acceptance/README.md。VMware Workstation 17.6.3 新建 Windows 11 Pro 26H2 build 26300.9457 en-US VM（BIOS/MBR，Windows 安装于 D:；26H2 ISO 在该 VMware EFI 下引导超时，改用 BIOS）。UAC 默认开启。中等完整性进程（Administrators deny-only、Medium）运行 UpdateLock.GUI.cmd，触发真实 UAC 提示（docs/screenshot-vm-uac.png，用户点击 Yes）；高完整性入口部署到 D:\Program Files\WinUpdateLock。结果：owner Administrators、reparse=False；ACL SYSTEM/Administrators FullControl、Users ReadAndExecute；manifest v0.12.1 / 27 files；Get-UpdateRuntimeInstalledInfo Healthy=True、Version=0.12.1、ManifestValid=True；成功提示显示（docs/screenshot-vm-deploy-notice.png）；运行时 GUI 与设置窗口显示 OK（docs/screenshot-vm-settings-ok.png）；数据目录 D:\ProgramData\WinUpdateLock 存在。证据：docs/vm-acceptance/clean-verified.txt、firstrun-clean.log。 |
+| T144 | 真实 VM 从绿色包卸载 | 在 T143 干净部署后，从解压包运行 Uninstall.ps1 -Force（高完整性）：退出码 0；Windows Update 按默认值恢复（无备份）；删除数据目录与运行目录；无失败项；绿色包保留；runtimeAfterWait=False、dataAfterWait=False、packageStillExists=True。证据：docs/vm-acceptance/uninstall-clean.log。 |
+| T145 | 真实 VM 旧版 v0.11.2 升级与迁移 | 用旧版 v0.11.2 Core 创建真实旧任务/数据/快捷方式（AutoRelock SYSTEM、Reminder/Startup wuladmin Highest、旧路径；ProgramData marker）。旧版硬编码中文快捷方式名在 en-US 无法保存，因此用等价旧式 ASCII WinUpdateLock.lnk 替身（旧目标/参数/图标/描述）。新绿色包经中等完整性任务触发真实 UAC（用户点击 Yes）；部署并迁移。结果（docs/vm-acceptance/old-verified.txt）：runtime owner/ACL/manifest/health 通过；三个任务 Execute 均为 D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe，动作/WorkingDirectory 指向运行目录，Principal 与 Trigger 保留（AutoRelock 20:44:51、Reminder 09:30、Startup 登录触发）；旧快捷方式重写为运行目录并迁移图标；old-install-marker 保留；旧 clone 仍在但不再被任务引用；迁移成功提示（docs/screenshot-vm-migration-notice.png）。旧版中文快捷方式限制属于旧版已知问题。证据：old-state2.txt、old-verified.txt、firstrun-old.log。 |
+| T146 | 英文 Windows 快捷方式兼容缺陷发现与修复 | 真实 VM 中发现旧版与 v0.12.1 初版硬编码 Windows更新开关.lnk，en-US WScript.Shell 报 Unable to save shortcut "...Windows????.lnk"。修复：新装/保存优先 ASCII WinUpdateLock.lnk；仍识别并迁移旧中文名；设置位置检测与卸载兼容两种名称；Get-UpdateDesktopLauncherPath 在旧文件存在且无新文件时返回旧路径、Set-UpdateDesktopLauncher 清理两种 owned 名称。验证：英文 VM 运行时 Core 调用 Set-UpdateDesktopLauncher -Location currentUser，在已有迁移 ASCII 快捷方式上执行移除并重新保存（不是从零创建）成功生成 ASCII WinUpdateLock.lnk（目标/参数/工作目录/图标正确，owned=True，legacy 中文文件不存在）；旧式 ASCII 快捷方式经新包迁移重写成功；无快捷方式时的全新创建路径由代码检查与隔离测试覆盖，未在本次英文 VM 中单独执行。隔离归属测试覆盖中文/ASCII 名称与描述。证据：docs/vm-acceptance/launcher-test.log。 |
+| T147 | 真实 VM 运行目录自身卸载（inline 清理） | 在 T145 旧版升级后的运行目录运行 Uninstall.ps1 -Force：退出码 0；删除 WinUpdateLock-Reminder、WinUpdateLock-Startup，取消 WinUpdateLock-AutoRelock 守护，删除 WinUpdateLock.lnk、数据目录；进程退出后 inline EncodedCommand 删除 D:\Program Files\WinUpdateLock；runtimeAfterWait=False、shortcut=False、四个任务均 False；绿色包保留。证据：docs/vm-acceptance/uninstall-runtime.log。 |
+
+### 备注（v0.12.1）
+
+- T143-T147 是真实管理员 Windows 11 VM 验收：VMware Workstation 17.6.3，4 vCPU/4GB，Windows 11 Pro 26H2 en-US，UAC 默认开启；UAC 由用户在 VMware 窗口中点击批准（不是脚本绕过）。宿主机只临时启动 VMware Authorization Service，验收后恢复为 Disabled；宿主机自身未部署产品、未写任务。
+- VM 限制：26H2 ISO 在该 VMware 的 EFI 下 CD 引导超时，使用 BIOS/MBR；Windows 安装在 D:（C: 为引导分区），因此 Program Files 解析为 D:\Program Files\WinUpdateLock、ProgramData 为 D:\ProgramData\WinUpdateLock；这也验证了非 C: 系统的受信任 Program Files 解析。干净首装使用含 Settings OK 的 v0.12.1 中间构建 SHA-256 DA897BEAA53834FCDAF9C789E0E2EAC719490B0EB368F0E7E3572E100426FC84；旧版升级、启动器测试与运行目录卸载使用加入 ASCII 快捷方式修复的下一构建 SHA-256 FA683C1EF12768EEEE9F1AC9D67D73E60BFE9D15EAD24769B96968FCEB6C19C0；最终发布构建仅增加文档/截图。
+- 未在 VM 中执行：代码签名/自更新签名验证、标准用户代输管理员凭据、多管理员/多用户、旧 v0.11.x tag 自动更新真实客户端、中文区域下旧中文快捷方式实际创建/迁移（仅隔离测试）、Windows Update 锁定/更新/安装流程、Startup/Reminder 迁移后真实触发执行、自更新联网下载与重启、多显示器/DPI。旧版 v0.11.2 在英文 Windows 无法创建其硬编码中文名快捷方式，已记录为旧版限制；新版本已修复新装/保存的 ASCII 兼容并保留旧名识别。
+- T148（最终 v0.12.1 构建/发布资产验证）在发布后记录；当前构建在文档冻结后重跑。
+
 ## v0.12.0（绿色便携版，2027-01-01）
 
 | 编号 | 测试 | 结果 |

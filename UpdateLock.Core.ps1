@@ -24,7 +24,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.12.0'
+$script:Version = '0.12.1'
 $script:PowerShellExePath = [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\v1.0\powershell.exe')
 if (-not [IO.File]::Exists($script:PowerShellExePath)) { $script:PowerShellExePath = [IO.Path]::Combine($PSHOME, 'powershell.exe') }
 $script:AppRoot = $PSScriptRoot
@@ -2293,7 +2293,7 @@ function Get-UpdateLogSummary {
     return $result
 }
 
-function Get-UpdateDesktopLauncherPath {
+function Get-UpdateDesktopLauncherFolder {
     param([ValidateSet('currentUser', 'public')][string]$Location)
     if ($Location -eq 'public') {
         $folder = [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonDesktopDirectory)
@@ -2301,7 +2301,24 @@ function Get-UpdateDesktopLauncherPath {
         $folder = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
     }
     if (-not $folder) { throw ((T '无法确定桌面文件夹: ') + $Location) }
-    return (Join-Path $folder 'Windows更新开关.lnk')
+    return $folder
+}
+
+function Get-UpdateDesktopLauncherPath {
+    param([ValidateSet('currentUser', 'public')][string]$Location)
+    $folder = Get-UpdateDesktopLauncherFolder -Location $Location
+    $preferred = Join-Path $folder 'WinUpdateLock.lnk'
+    $legacy = Join-Path $folder 'Windows更新开关.lnk'
+    # Keep an existing legacy Chinese-named launcher on locales where it works,
+    # but create the ASCII name on fresh installs (WScript.Shell cannot save the
+    # Chinese file name on non-Chinese ANSI code pages).
+    if ((Test-Path -LiteralPath $legacy) -and -not (Test-Path -LiteralPath $preferred)) { return $legacy }
+    return $preferred
+}
+
+function Get-UpdateLegacyDesktopLauncherPath {
+    param([ValidateSet('currentUser', 'public')][string]$Location)
+    return (Join-Path (Get-UpdateDesktopLauncherFolder -Location $Location) 'Windows更新开关.lnk')
 }
 
 function Test-UpdateDesktopLauncherOwned {
@@ -2321,11 +2338,17 @@ function Test-UpdateDesktopLauncherOwned {
     } catch { return $false }
 }
 
+function Test-UpdateDesktopLauncherAtLocationOwned {
+    param([ValidateSet('currentUser', 'public')][string]$Location)
+    foreach ($p in @((Get-UpdateDesktopLauncherPath -Location $Location), (Get-UpdateLegacyDesktopLauncherPath -Location $Location))) {
+        if (Test-UpdateDesktopLauncherOwned -Path $p) { return $true }
+    }
+    return $false
+}
+
 function Get-UpdateDesktopLauncherLocation {
-    $current = Get-UpdateDesktopLauncherPath -Location 'currentUser'
-    $public = Get-UpdateDesktopLauncherPath -Location 'public'
-    if (Test-UpdateDesktopLauncherOwned -Path $current) { return 'currentUser' }
-    if (Test-UpdateDesktopLauncherOwned -Path $public) { return 'public' }
+    if (Test-UpdateDesktopLauncherAtLocationOwned -Location 'currentUser') { return 'currentUser' }
+    if (Test-UpdateDesktopLauncherAtLocationOwned -Location 'public') { return 'public' }
     return 'none'
 }
 
@@ -2333,7 +2356,9 @@ function Set-UpdateDesktopLauncher {
     param([ValidateSet('none', 'currentUser', 'public')][string]$Location)
     $current = Get-UpdateDesktopLauncherPath -Location 'currentUser'
     $public = Get-UpdateDesktopLauncherPath -Location 'public'
-    $paths = @($current, $public)
+    $currentLegacy = Get-UpdateLegacyDesktopLauncherPath -Location 'currentUser'
+    $publicLegacy = Get-UpdateLegacyDesktopLauncherPath -Location 'public'
+    $paths = @($current, $public, $currentLegacy, $publicLegacy) | Select-Object -Unique
     $targetPath = $current
     if ($Location -eq 'public') { $targetPath = $public }
     foreach ($p in $paths) {

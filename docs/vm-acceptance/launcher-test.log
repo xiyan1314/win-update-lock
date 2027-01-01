@@ -1,0 +1,11 @@
+﻿18:48:12 LAUNCHER_TEST_START
+18:48:12 appRoot=D:\Program Files\WinUpdateLock
+18:48:12 beforeLocation=currentUser
+18:48:12 beforePath=D:\Users\wuladmin\Desktop\WinUpdateLock.lnk exists=True
+18:48:13 Set-UpdateDesktopLauncher=ok
+18:48:13 afterPath=D:\Users\wuladmin\Desktop\WinUpdateLock.lnk exists=True
+18:48:13 afterLocation=currentUser
+18:48:13 legacyPath=D:\Users\wuladmin\Desktop\Windows更新开关.lnk exists=False
+18:48:13 shortcut Target=D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe Arguments=-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "D:\Program Files\WinUpdateLock\UpdateLock.GUI.ps1" WorkingDirectory=D:\Program Files\WinUpdateLock Icon=D:\ProgramData\WinUpdateLock\win-updatelock.ico,0 Description=WinUpdateLock - Locks Windows Update by default; click when you want to update (GUI)
+18:48:13 owned=True
+18:48:13 LAUNCHER_TEST_OK

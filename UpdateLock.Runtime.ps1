@@ -112,6 +112,7 @@ function Test-UpdateRuntimeRelativePathAllowed {
     if ($rel -match '^locales\\[A-Za-z0-9._-]+\.json$') { return $true }
     if ($rel -match '^assets\\[A-Za-z0-9._-]+\.(ico|png)$') { return $true }
     if ($rel -match '^docs\\(screenshot-[A-Za-z0-9._-]+\.png|RELEASE_NOTES[A-Za-z0-9._-]*\.md|TESTING\.md)$') { return $true }
+    if ($rel -match '^docs\\vm-acceptance\\[A-Za-z0-9._-]+$') { return $true }
     if ($rel -match '^(README\.md|README\.en\.md|CHANGELOG\.md|LICENSE|release-manifest\.json)$') { return $true }
     return $false
 }
@@ -131,6 +132,12 @@ function Get-UpdateRuntimePayloadFiles {
                 if ($item.Name -match '^screenshot-[A-Za-z0-9._-]+\.png$' -or $item.Name -match '^RELEASE_NOTES[A-Za-z0-9._-]*\.md$' -or $item.Name -eq 'TESTING.md') {
                     $files.Add(('docs\' + $item.Name))
                 }
+            }
+        }
+        $acceptanceDir = Join-Path $script:AppRoot 'docs\vm-acceptance'
+        if (Test-Path -LiteralPath $acceptanceDir -PathType Container) {
+            foreach ($item in @(Get-ChildItem -LiteralPath $acceptanceDir -File -Force -ErrorAction SilentlyContinue | Sort-Object Name)) {
+                if ($item.Name -match '^[A-Za-z0-9._-]+$') { $files.Add(('docs\vm-acceptance\' + $item.Name)) }
             }
         }
     } catch { }

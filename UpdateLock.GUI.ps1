@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.12.0)
+    WinUpdateLock GUI (v0.12.1)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -2447,7 +2447,7 @@ function Show-SettingsDialog {
 
     $saveBtn = New-Object WulUi.FlatButton
     $saveBtn.Name = 'SettingsSave'
-    $saveBtn.Text = (T '保存')
+    $saveBtn.Text = (T '确定')
     $saveBtn.Location = New-Object System.Drawing.Point(446, 570)
     $saveBtn.Size = New-Object System.Drawing.Size(84, 32)
     Set-UiButtonStyle -Button $saveBtn -Style 'Primary'

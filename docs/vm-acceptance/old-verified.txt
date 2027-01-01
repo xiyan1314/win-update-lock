@@ -1,0 +1,25 @@
+﻿=== STATE old-verified 2027-01-01 18:47:49 ===
+whoami=wul-win11\wuladmin
+groups= GROUP INFORMATION ----------------- Group Name Type SID Attributes ============================================================= ================ ============ =============================================================== Everyone Well-known group S-1-1-0 Mandatory group, Enabled by default, Enabled group NT AUTHORITY\Local account and member of Administrators group Well-known group S-1-5-114 Mandatory group, Enabled by default, Enabled group BUILTIN\Administrators Alias S-1-5-32-544 Mandatory group, Enabled by default, Enabled group, Group owner BUILTIN\Users Alias S-1-5-32-545 Mandatory group, Enabled by default, Enabled group NT AUTHORITY\BATCH Well-known group S-1-5-3 Mandatory group, Enabled by default, Enabled group CONSOLE LOGON Well-known group S-1-2-1 Mandatory group, Enabled by default, Enabled group NT AUTHORITY\Authenticated Users Well-known group S-1-5-11 Mandatory group, Enabled by default, Enabled group NT AUTHORITY\This Organization Well-known group S-1-5-15 Mandatory group, Enabled by default, Enabled group NT AUTHORITY\Local account Well-known group S-1-5-113 Mandatory group, Enabled by default, Enabled group LOCAL Well-known group S-1-2-0 Mandatory group, Enabled by default, Enabled group NT AUTHORITY\NTLM Authentication Well-known group S-1-5-64-10 Mandatory group, Enabled by default, Enabled group Mandatory Label\High Mandatory Level Label S-1-16-12288 
+os=Microsoft Windows 11 Pro 10.0.26300 build 26300
+uac EnableLUA=1 ConsentPromptBehaviorAdmin=5 PromptOnSecureDesktop=1
+runtimeExists=True
+runtimeOwner=BUILTIN\Administrators reparse=False
+runtimeFiles=assets,docs,locales,CHANGELOG.md,LICENSE,README.en.md,README.md,release-manifest.json,SystemTaskAction.ps1,Uninstall.cmd,Uninstall.ps1,UpdateLock.cmd,UpdateLock.Core.ps1,UpdateLock.GUI.cmd,UpdateLock.GUI.ps1,UpdateLock.Localization.ps1,UpdateLock.ps1,UpdateLock.Reminder.ps1,UpdateLock.Runtime.ps1
+runtimeAcl=NT AUTHORITY\SYSTEM:FullControl:Allow; BUILTIN\Administrators:FullControl:Allow; BUILTIN\Users:ReadAndExecute, Synchronize:Allow
+icacls=D:\Program Files\WinUpdateLock NT AUTHORITY\SYSTEM:(OI)(CI)(F) |                                BUILTIN\Administrators:(OI)(CI)(F) |                                BUILTIN\Users:(OI)(CI)(RX) |  | Successfully processed 1 files; Failed processing 0 files
+manifestVersion=0.12.1 manifestFiles=27
+health Healthy=True Version=0.12.1 Reason= ManifestValid=True
+TASK WinUpdateLock-AutoRelock | Execute=D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe | Arguments=-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "D:\Program Files\WinUpdateLock\UpdateLock.ps1" -Action autolock -NoPause | WorkingDirectory=D:\Program Files\WinUpdateLock | Principal=SYSTEM/Highest | State=Ready
+TRIGGER WinUpdateLock-AutoRelock | MSFT_TaskTimeTrigger:2027-01-01T20:44:51+08:00:True
+TASK WinUpdateLock-Reminder | Execute=D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe | Arguments=-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "D:\Program Files\WinUpdateLock\UpdateLock.Reminder.ps1" | WorkingDirectory=D:\Program Files\WinUpdateLock | Principal=wuladmin/Highest | State=Ready
+TRIGGER WinUpdateLock-Reminder | MSFT_TaskTrigger:2027-01-01T09:30:00:True
+TASK WinUpdateLock-Startup | Execute=D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe | Arguments=-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "D:\Program Files\WinUpdateLock\UpdateLock.GUI.ps1" -Hidden | WorkingDirectory=D:\Program Files\WinUpdateLock | Principal=wuladmin/Highest | State=Ready
+TRIGGER WinUpdateLock-Startup | MSFT_TaskLogonTrigger::True
+TASK WinUpdateLock-SystemTaskAction MISSING
+SHORTCUT currentDesktop | Path=D:\Users\wuladmin\Desktop\WinUpdateLock.lnk | Target=D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe | Arguments=-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "D:\Program Files\WinUpdateLock\UpdateLock.GUI.ps1" | WorkingDirectory=D:\Program Files\WinUpdateLock | Description=WinUpdateLock - Locks Windows Update by default; click when you want to update (GUI) | Icon=D:\ProgramData\WinUpdateLock\win-updatelock.ico,0
+dataDir=D:\ProgramData\WinUpdateLock exists=True
+dataFiles=old-install-marker.txt,update-lock.log,win-updatelock.ico
+oldMarker=old v0.11.2 marker 2027-01-01 18:43:42 old v0.11.2 marker 2027-01-01 18:44:50 
+oldExtractExists=True
+STATE_DONE
