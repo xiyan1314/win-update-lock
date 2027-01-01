@@ -20,7 +20,7 @@
                   },
                   {
                       "Path":  "CHANGELOG.md",
-                      "Sha256":  "860D8F8D308671D5877E314F840ADD97624BE4469DC39DD72F0C3FC0E6B4506E"
+                      "Sha256":  "FF90364442E945DFBFAD5060C1749F57ABDBB177CA30F5C45BF1A5C6559BF8B7"
                   },
                   {
                       "Path":  "docs\\RELEASE_NOTES_v0.12.0.md",
@@ -32,7 +32,7 @@
                   },
                   {
                       "Path":  "docs\\RELEASE_NOTES_v0.12.2.md",
-                      "Sha256":  "C6AD17A3000DD0C737AC067646AEB1F5DCCC5FDEA51DC46B98EE9172057BA4F9"
+                      "Sha256":  "BD2D50727549C515C534659D156842C567D2EDAAA7D2B1864E434E3CC61632E8"
                   },
                   {
                       "Path":  "docs\\screenshot-data-history.png",
@@ -96,7 +96,7 @@
                   },
                   {
                       "Path":  "docs\\TESTING.md",
-                      "Sha256":  "74C45074166044FEDD7B59F3F251036DBBA8929BB820E1189DFD3C89DAC9B301"
+                      "Sha256":  "A8556D1EC147E45C35F4E12A0FC14D0E2F9460E12EC045B469F9DF92C5D3692E"
                   },
                   {
                       "Path":  "docs\\vm-acceptance\\clean-after.txt",
@@ -260,11 +260,11 @@
                   },
                   {
                       "Path":  "README.en.md",
-                      "Sha256":  "2B1047E3C71458F3A1740A3948B16F034F13FE065F2902054CC7091D648C340B"
+                      "Sha256":  "A62D09FBDA5E56F5CFFA58D811785386600B5491658DAE9137EE53FC4658764F"
                   },
                   {
                       "Path":  "README.md",
-                      "Sha256":  "1D4267748B36C538B861922E26B1FF1DFF672F2B209BB7008037898C0EA00C7A"
+                      "Sha256":  "207F31BCC8939BF2348BC9F6D418B24D1482E4D223EABA6DC6FCBD5DF29E4A63"
                   },
                   {
                       "Path":  "SystemTaskAction.ps1",

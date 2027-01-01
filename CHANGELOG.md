@@ -18,8 +18,8 @@
 
 ### 验证与发布
 
-- 8 个产品脚本 parser=0；资源 855/855（新增首次设置/摘要/提示文案）；T149 动作助手隔离桩测试通过；T150-T152 中间构建、T154/T155 最终构建实机通过；T153 最终构建/发布资产验证在发布后记录。
-- 版本号 0.12.2；最终绿色包 WinUpdateLock-v0.12.2-portable.zip 与 .sha256 在文档冻结后构建并发布到 GitHub Releases（发布状态与 T153 在发布后记录到 main）；代码签名仍延后，自更新不校验发布签名。
+- 8 个产品脚本 parser=0；资源 855/855（新增首次设置/摘要/提示文案）；T149 动作助手隔离桩测试通过；T150-T152 中间构建、T154/T155 63-file 构建实机通过；T153 最终构建/发布资产验证已完成（见下）。
+- 已发布（2027-01-01）：main/tag v0.12.2（tag annotated 9baf8d9 → commit 7cab4a7）；GitHub Release id 506421574（https://github.com/xiyan1314/win-update-lock/releases/tag/v0.12.2）已上传 WinUpdateLock-v0.12.2-portable.zip（8,602,845 bytes，SHA-256 D66AE484D1AB560E12DD12AC007247187E00E46C832B3A1202B150F4754967A7）与同名 .sha256，并从发布页下载复验；topics 保持。最终构建 77 payload + manifest = 78 归档文件（相对 T154/T155 的 63-file 构建增加文档/截图/验收日志）；T153 与发布状态在发布后补记到 main，标签/Release 资产保持 7cab4a7。代码签名仍延后，自更新不校验发布签名。
 
 ## v0.12.1（2027-01-01，设置 OK + 真实管理员 VM 验收）
 
