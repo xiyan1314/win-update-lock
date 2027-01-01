@@ -10,8 +10,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.11.1**（图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录、界面语言（跟随系统 / 简体中文 / English）、Per-Monitor V2 高 DPI、后台作业取消/超时、多会话并发隔离）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
+当前版本：**v0.11.2**（图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录、界面语言（跟随系统 / 简体中文 / English）、Per-Monitor V2 高 DPI、后台作业取消/超时、多会话并发隔离）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
 
+> v0.11.2：设置中的界面语言现在选中后立即保存，无需再点“保存”；实际语言发生变化时 GUI 会自动重启，实际语言未变化时只保存偏好、不重启。切换实际语言前，如果启动与后台、桌面启动器或每月更新提醒还有未保存的更改，会弹出确认（默认按钮为“否”）：选“否”恢复语言选项并保留其他更改，选“是”仅保存语言并重启，其他未保存更改不保留；已即时保存的主题不算未保存更改。语言控件与设置提示同步更新。语言资源共 698 条。
+>
 > v0.11.1：设置中的主题单选项现在点击即立即生效并自动保存，无需再点“保存”；保存/取消仍管理其余设置，主题旁有工具提示。修复深色主题下“每月更新提醒”的日期/小时/分钟数字在提醒未启用时对比度低的问题：数字字段保持可用并使用主题文字色，未启用时也可以预先设定提醒时间。英文界面的 Monthly 标签不再遮挡日期数字，提醒行会按本地化标签的实际宽度重新排布。语言资源增加到 697 条。
 >
 > v0.11.0：设置新增界面语言（跟随系统 / 简体中文 / English），界面、帮助、日志和命令行使用同一语言（英文资源 696 条），实际语言变化时自动重启；新增 Per-Monitor V2 高 DPI 缩放，按各窗体所在显示器的 DPI 缩放窗口、自定义绘制控件与数据与历史占比条，显示器 DPI 变化时轮询重排；数据与历史窗口高度按本地化文本自适应。后台作业新增取消与超时终止，锁定/解锁/查询/安装/修复被取消或超时后自动恢复锁定；所有会修改 Windows 更新/锁定状态的操作使用全机互斥，GUI 后台文件按 Windows 会话隔离。代码签名发布仍待后续。
@@ -63,7 +65,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **更新超时保护**：选择更新或安装阶段若长时间未完成，会由 SYSTEM 计划任务自动重新上锁；如果选择窗口还开着，会自动关闭并提示，即使 GUI 被强制结束
 - **诊断与修复**：F6、“更多...”或设置底部“诊断与修复...”打开诊断窗口，显示自动查找结果、自检问题、备份状态与可用的修复方式；可在确认后重新应用锁定、在备份不可用时先永久解锁再重新锁定，或在未锁定时重新锁定，并重新校验。修复会先重新自动查找，只有查找完整且结果已保存时才可用；命令行 `-Action selfcheck` 保留只读自检
 - **主题**：设置中选择跟随系统 / 浅色 / 深色，点击后立即生效并自动保存；主窗口、设置、数据与历史、更新选择和通知窗口同步换肤，标题栏跟随主题（主窗口深色品牌头部在两个主题下保持深色）。跟随系统读取 Windows 应用主题（AppsUseLightTheme）并在运行中轮询切换
-- **界面语言**：设置中可选跟随系统 / 简体中文 / English；界面、帮助与日志同步切换，实际语言变化时自动重启
+- **界面语言**：设置中可选跟随系统 / 简体中文 / English；选中后立即保存，界面、帮助与日志同步切换，实际语言变化时自动重启（有未保存的其他设置时先确认）
 - **高 DPI**：Per-Monitor V2 感知与按窗口 DPI 的手工缩放覆盖所有 WinForms 窗口；移动到不同 DPI 显示器时轮询并重新缩放
 - **每月更新提醒（可选）**：F7 或“更多...”菜单开启/关闭；默认关闭。开启后由 Windows 计划任务“WinUpdateLock-Reminder”运行提醒窗口（默认每月 1 日 10:00，可在设置中改为 1-28 日的任意时间），窗口会显示当天的锁状态自检结果，并可打开 WinUpdateLock 主界面
 - **设置、桌面启动器与数据**：“设置...”链接 / F8 / 更多...菜单打开设置窗口；可切换登录时启动到托盘、关闭到托盘、桌面启动器位置（当前用户桌面 / 公共桌面 / 不创建）、主题和提醒时间；其中的“诊断与修复...”会关闭设置并打开诊断窗口（未保存设置会提示丢失），“数据与历史...”可管理程序数据目录、操作日志保存位置、分类统计与清除
@@ -84,7 +86,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
    - **刷新状态**：重新读取服务、任务、策略、备份和日志
    - **最小化/托盘**：点最小化后窗口隐藏到系统托盘；双击托盘图标恢复窗口；右键托盘菜单可查看状态、快捷锁定/解锁、打开窗口或退出。点关闭按钮(X)默认直接退出程序；开启“关闭主窗口时最小化到托盘”后会隐藏到托盘
    - **单实例**：重复启动会通知已运行的窗口显示并退出（程序需要管理员权限，重复启动时仍可能先出现 UAC）
-   - **设置...**（顶部按钮或 F8）：界面语言（跟随系统 / 简体中文 / English）、主题（跟随系统 / 浅色 / 深色）、启动与后台、桌面启动器、每月更新提醒日期/时间；窗口里还有“诊断与修复...”和“数据与历史...”入口
+   - **设置...**（顶部按钮或 F8）：界面语言（跟随系统 / 简体中文 / English，选择即保存，实际变化时自动重启）、主题（跟随系统 / 浅色 / 深色，点击即保存）、启动与后台、桌面启动器、每月更新提醒日期/时间；窗口里还有“诊断与修复...”和“数据与历史...”入口
    - **诊断与修复**（F6）：自动查找更新相关服务/任务/策略，查看自检问题，并在确认后修复
    - **更多...**：检查软件更新、查看快捷键、设置、诊断与修复、每月更新提醒（开启/关闭）、卸载 WinUpdateLock
    - **快捷键**：F1 显示帮助，其他快捷键见下方“快捷键”章节
@@ -214,10 +216,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 
 ![数据与历史窗口](docs/screenshot-data-history.png)
 
-- 打开方式：窗口顶部的“设置...”按钮、F8，或“更多...” → “设置...”；保存后立即生效（界面实际语言变化时 GUI 会自动重启；主题选择点击后立即生效并自动保存，其余设置仍由保存/取消控制）
+- 打开方式：窗口顶部的“设置...”按钮、F8，或“更多...” → “设置...”；保存后立即生效（界面语言和主题都是立即保存项：语言实际变化时 GUI 会立即自动重启，实际语言未变时只保存偏好；其余设置仍由保存/取消控制。切换实际语言前如果有未保存的其他设置会先确认）
 - 设置文件：程序数据目录下的 settings.json（默认 C:\ProgramData\WinUpdateLock；可在“数据与历史”中整体迁移）；字段包括 CloseToTray、ReminderDay、ReminderTime、LogDir、Theme、Language；写入时先写临时文件再替换，读取失败时备份为 settings.json.bad 并使用默认值
 - 外观/主题：窗口顶部选择跟随系统 / 浅色 / 深色，选择后立即生效并自动保存。跟随系统读取注册表 HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize 的 AppsUseLightTheme，并在运行中轮询切换；主窗口、设置、数据与历史、更新选择和软件更新通知同步换肤，标题栏跟随主题（主窗口深色品牌头部在两个主题下保持深色）。Theme 取 system / light / dark，默认 system
-- 界面语言：窗口顶部选择跟随系统 / 简体中文 / English。Language 取 system / zh-CN / en-US，默认 system；界面、帮助、日志和命令行使用同一语言。跟随系统时，系统界面语言为中文则用简体中文，否则用 English。保存后如果实际语言发生变化，程序会自动重启使新语言生效；英文资源位于 locales\en-US.json。
+- 界面语言：窗口顶部选择跟随系统 / 简体中文 / English。Language 取 system / zh-CN / en-US，默认 system；界面、帮助、日志和命令行使用同一语言。跟随系统时，系统界面语言为中文则用简体中文，否则用 English。选中后立即保存；实际语言发生变化时会自动重启使新语言生效，实际语言未变化时只保存偏好、不重启。切换实际语言前如果启动与后台、桌面启动器或每月更新提醒存在未保存更改，会先弹出确认（默认按钮为“否”）；选“是”仅保存语言并重启，其他未保存更改不会保留。英文资源位于 locales\en-US.json。
 - 启动与后台：
   - “登录 Windows 时启动到托盘”：创建计划任务 WinUpdateLock-Startup，在登录时以隐藏窗口启动图形界面；需要当前用户登录；取消勾选并保存会删除该任务
   - “关闭主窗口时最小化到托盘”：开启后点 X / Alt+F4 会隐藏到托盘；主窗口“退出”按钮或托盘“退出”仍会完全退出；默认关闭
@@ -276,7 +278,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
   - 手动下载地址：https://github.com/xiyan1314/win-update-lock
   - 检查和下载在后台任务中执行；检查期间可以看到进度且窗口保持可操作，确认后才开始下载/安装
 - **命令行**：-Action checkupdate 只检查；-Action updateapp 下载并安装；发现新版本时会打印更新说明，失败时会打印手动下载地址
-- 更新来源是仓库的版本标签（tags，例如 v0.11.1），下载该标签的源码压缩包
+- 更新来源是仓库的版本标签（tags，例如 v0.11.2），下载该标签的源码压缩包
 - 安装前会校验版本号和 PowerShell 语法，并把当前程序文件备份到当前程序数据目录的 app-backups\<时间>-<旧版本>；软件更新只覆盖程序目录，不迁移或重置程序数据目录，`C:\ProgramData\WinUpdateLock\data-dir.json` 指针保持不变
 - 更新完成后需要关闭并重新打开程序；Windows 更新的锁定状态不受影响
 - Windows 更新会话进行中不能安装软件更新
@@ -318,7 +320,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 
 - **UpdateLock.Core.ps1**：共享核心（服务、任务、策略、ACL、备份恢复、Windows Update 查询/安装、CLI 菜单）
 - **UpdateLock.Localization.ps1**：界面/日志语言解析、`T` 文本查找和语言设置
-- **locales/en-US.json**：English 语言资源（697 条）
+- **locales/en-US.json**：English 语言资源（698 条）
 - **UpdateLock.GUI.ps1**：图形界面（WinForms + 后台任务）
 - **UpdateLock.ps1**：命令行入口
 - **SystemTaskAction.ps1**：以 SYSTEM 身份启用/禁用受保护更新任务的辅助脚本
@@ -367,7 +369,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - 后台作业的取消/超时不能立即中断正在阻塞的 Windows Update COM 调用；程序会异步停止作业并在 20 秒宽限期后强制结束作业宿主，锁定/解锁/查询/安装/修复随后会启动恢复锁定作业。已开始的 Windows 更新安装仍可能部分完成，恢复不是回滚；软件更新安装被取消或超时后程序文件可能不完整，需要重新打开程序或重新下载完整包。超时默认值见“后台作业与并发”。
 - 全机互斥覆盖会修改 Windows 更新/锁定状态的 GUI 后台作业、CLI 和卸载，但设置保存、日志目录/程序数据目录迁移和软件自身更新的文件写入并未全部纳入该互斥；多个会话同时操作这些共享文件仍可能互相影响。每个 Windows 会话有独立的 GUI 后台文件，但 settings.json、backup.json 和操作日志仍是全机共享的。
 - 高 DPI 使用 Per-Monitor V2 和手工窗体缩放；已在 150% 缩放下验证主窗口、设置、数据与历史、诊断与修复、更新选择和更新通知。当前测试环境只有一台显示器，显示器间移动时的动态 DPI 变化仅通过调用缩放函数的模拟方式验证，未在真实多显示器环境中移动测试；125%/175% 等其它缩放比例和其它 Windows 版本尚未逐一验证。
-- 界面语言只提供简体中文与 English。跟随系统时，系统界面语言为中文则使用简体中文，否则使用 English；保存后实际语言变化时 GUI 会自动重启。
+- 界面语言只提供简体中文与 English。跟随系统时，系统界面语言为中文则使用简体中文，否则使用 English；选中后立即保存，实际语言变化时 GUI 会立即自动重启。
 - 如果标准用户安装/开启功能时在 UAC 中输入了另一个管理员凭据，登录启动、每月提醒和“当前用户桌面”启动器会绑定到提权后的账户，而不是原先的标准用户。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
@@ -418,3 +420,5 @@ v0.10.0 adds a configurable program data directory. The default remains C:\Progr
 v0.11.0 adds a language setting (System / Simplified Chinese / English) that switches the UI, help, logs, and CLI output. Saving a changed effective language restarts the GUI. It adds Per-Monitor V2 high-DPI scaling for all WinForms windows, including custom-drawn controls and data-history bars, with polling for monitor DPI changes; the Data & History height adapts to localized text. Background jobs can now be canceled and have per-kind timeouts, with a forced stop after a grace period and automatic relock recovery for lock/query/install/repair jobs. A machine-wide operation mutex serializes state-changing operations, and GUI runtime files are isolated per Windows session. Code signing remains future work.
 
 v0.11.1 makes theme selection apply and save immediately when clicked while Save/Cancel still manage the other settings. The Monthly update reminder's day, hour, and minute fields remain readable and preconfigurable while the reminder is off, and the English reminder row reflows around translated labels so the date value is no longer covered. The English language catalog now has 697 strings.
+
+v0.11.2 makes language selection apply and save immediately, restarting the GUI automatically when the effective language changes. If the selected language resolves to the same effective language, only the preference is saved and no restart occurs. When other settings have unsaved changes, the app asks before restarting (default No); choosing Yes saves only the language and discards the other unsaved changes as warned. Save/Cancel still govern the remaining settings, and theme clicks were already immediate and saved, so they are not treated as unsaved changes. The English language catalog now has 698 strings.

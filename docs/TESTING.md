@@ -1,5 +1,23 @@
 # 测试记录
 
+## v0.11.2（未发布，2027-01-01）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T107 | 语言选择无需保存并自动重启 | Windows PowerShell 5.1，临时 GUI 副本（临时 ProgramData、管理员检查替换、测试用唯一单实例互斥/事件名、设置自动打开）；settings.json 预置 Language=zh-CN、Theme=light、ReminderDay=7、ReminderTime=09:30。注入定时器将真实设置窗口的 LanguageCombo.SelectedIndex 设为 2（English），全程未点击保存。旧进程退出（oldPid=18620，oldProcessExited=True），新进程 1 个并自动打开设置，窗口标题为 WinUpdateLock Settings（英文）；settings.json 读回 Language=en-US，Theme=light、ReminderDay=7、ReminderTime=09:30 不变；promptFound=False。 |
+| T108 | 实际语言未变化时不重启 | 同一临时 GUI，Language=zh-CN、目标为“跟随系统”（SelectedIndex=0）。本机 GUI 进程的跟随系统解析为 zh-CN，因此实际语言未变化。结果：oldPid=21412 仍在运行（oldProcessAlive=True），newProcessCount=0，promptFound=False；settings.json 的 Language 保存为 system，ReminderDay=7、ReminderTime=09:30 未变。未弹出确认框，也未自动重启。 |
+| T109 | 其他未保存更改的确认路径 | 同一临时 GUI，Language=zh-CN、ReminderDay=7；定时器先把 ReminderDay.Value 改为 17，再选择 English。确认框出现后通过 Win32 BM_CLICK 点击对应按钮：选“否”（IDNO=7）时 oldPid=2240 仍存活、newProcessCount=0、promptClosed=True，settings.json 仍为 Language=zh-CN、ReminderDay=7；选“是”（IDYES=6）时旧进程退出（oldPid=18008）、新进程 1 个且设置窗口标题为 WinUpdateLock Settings，settings.json 为 Language=en-US、ReminderDay=7（未保存的 17 按提示丢弃）。两条路径均 promptFound=True、promptButtonClicked=True。 |
+| T110 | 主题即时保存与语言切换联动 | 同一临时 GUI，初始 Language=zh-CN、Theme=light；定时器先点击深色主题单选（与真实 CheckedChanged 路径一致，主题即时保存），再选择 English。结果：未弹确认框，旧进程退出（oldPid=5568），新进程 1 个且标题为 WinUpdateLock Settings；settings.json 读回 Theme=dark、Language=en-US，ReminderDay=7、ReminderTime=09:30 保留。主题已即时保存，不按未保存更改处理。 |
+| T111 | v0.11.2 收尾校验 | Core、GUI、CLI、Reminder、Uninstall、SystemTaskAction、Localization 七个产品脚本 Parser 0 错误；五个含中文产品脚本 BOM=True，Localization/SystemTaskAction 为 ASCII 无 BOM；语言源键=字典键=698，missing=0、extra=0；版本一致：Core=0.11.2、GUI 头文件=0.11.2、README 当前版本=v0.11.2，CHANGELOG/TESTING 含 v0.11.2 节。测试只使用临时 GUI 副本和临时 ProgramData，未触碰真实 C:\ProgramData\WinUpdateLock。 |
+
+### 备注（v0.11.2）
+
+- 本轮在可写克隆上用临时 GUI 副本验证：复制产品脚本/资源到临时目录，替换管理员检查，改用测试专用单实例互斥与 Show 事件名，并通过注入的定时器打开设置；所有测试数据在临时 ProgramData 根，测试进程结束后已清理，真实 ProgramData 与 Windows 更新状态未被改动。
+- 语言选择通过真实 LanguageCombo.SelectedIndexChanged 事件触发，没有物理鼠标点击，也没有点击保存；重启后的新进程由同一临时 GUI 启动，其设置窗口因测试钩子自动打开，用于确认新语言实际生效，测试结束后结束。
+- 测试期间发现新增确认框最初使用的 MessageBoxDefaultButton.No 不是有效枚举值（实际值为 Button1、Button2、Button3）；已改为 Button2（默认选中“否”）并重新执行 T109。T107-T110 的最终结果均来自改后的版本。
+- T108 在本机 GUI 中“跟随系统”解析为 zh-CN，因此从 zh-CN 切到跟随系统是实际语言不变的路径；其他系统语言未在本机测试。T109 的“是”路径只保存语言，提醒日期等未保存更改按确认框说明丢弃；若用户希望保留这些更改，需先选“否”、点击保存后再切换语言。
+- 主题已即时保存，因此在 T110 中不再触发未保存确认，并在语言保存时被保留。未保存确认的默认按钮为“否”；按钮通过 Win32 BM_CLICK 验证，确认框文本与按钮文字由系统语言绘制。
+
 ## v0.11.1（未发布，2027-01-01）
 
 | 编号 | 测试 | 结果 |

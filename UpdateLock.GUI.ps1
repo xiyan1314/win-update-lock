@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.11.1)
+    WinUpdateLock GUI (v0.11.2)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -290,6 +290,8 @@ try { $script:Settings = Read-AppSettings } catch { }
 if ($script:Settings -and $script:Settings.PSObject.Properties['Language']) { try { [void](Set-AppUiLanguageSetting -Setting ([string]$script:Settings.Language)) } catch { } }
 $script:LanguageRestartPending = $false
 $script:SettingsThemeChangeBusy = $false
+$script:SettingsLanguageChangeBusy = $false
+$script:SettingsDialogBaseline = $null
 $script:SettingsDialog = $null
 $script:ExitRequested = $false
 $script:HiddenContext = $null
@@ -749,6 +751,28 @@ function Update-UiTheme {
     return $true
 }
 
+function New-PersistedSettingsSnapshot {
+    $snapshot = [pscustomobject]@{
+        CloseToTray = $false
+        ReminderDay = 1
+        ReminderTime = '10:00'
+        LogDir = ''
+        Theme = 'system'
+        Language = 'system'
+    }
+    if ($script:Settings) {
+        try { $snapshot.CloseToTray = [bool]$script:Settings.CloseToTray } catch { }
+        try { $snapshot.ReminderDay = [int]$script:Settings.ReminderDay } catch { }
+        try { $snapshot.ReminderTime = [string]$script:Settings.ReminderTime } catch { }
+        try { $snapshot.LogDir = [string]$script:Settings.LogDir } catch { }
+        try { if ($script:Settings.PSObject.Properties['Theme'] -and $script:Settings.Theme) { $snapshot.Theme = [string]$script:Settings.Theme } } catch { }
+        try { if ($script:Settings.PSObject.Properties['Language'] -and $script:Settings.Language) { $snapshot.Language = [string]$script:Settings.Language } } catch { }
+    }
+    $runtimeLogDir = [string]$script:LogDir
+    if ($runtimeLogDir) { $snapshot.LogDir = $runtimeLogDir }
+    return $snapshot
+}
+
 function Set-SettingsThemeChoice {
     param([string]$Theme)
     if ($script:SettingsThemeChangeBusy) { return }
@@ -762,24 +786,8 @@ function Set-SettingsThemeChoice {
     if ($oldChoice -eq $choice) { return }
     $script:SettingsThemeChangeBusy = $true
     try {
-        $closeToTray = $false
-        $reminderDay = 1
-        $reminderTime = '10:00'
-        $languageChoice = 'system'
-        try { $closeToTray = [bool]$script:Settings.CloseToTray } catch { }
-        try { $reminderDay = [int]$script:Settings.ReminderDay } catch { }
-        try { $reminderTime = [string]$script:Settings.ReminderTime } catch { }
-        try { if ($script:Settings.PSObject.Properties['Language'] -and $script:Settings.Language) { $languageChoice = [string]$script:Settings.Language } } catch { }
-        $logDir = [string]$script:LogDir
-        if (-not $logDir) { try { $logDir = [string]$script:Settings.LogDir } catch { } }
-        $desired = [pscustomobject]@{
-            CloseToTray = $closeToTray
-            ReminderDay = $reminderDay
-            ReminderTime = $reminderTime
-            LogDir = $logDir
-            Theme = $choice
-            Language = $languageChoice
-        }
+        $desired = New-PersistedSettingsSnapshot
+        $desired.Theme = $choice
         $saved = $null
         $saveError = ''
         try { $saved = Save-AppSettings -Settings $desired } catch { $saveError = [string]$_.Exception.Message }
@@ -800,6 +808,95 @@ function Set-SettingsThemeChoice {
     } finally {
         $script:SettingsThemeChangeBusy = $false
     }
+}
+
+function Get-SettingsLanguageOptionFromIndex {
+    param([int]$Index)
+    if ($Index -eq 1) { return 'zh-CN' }
+    if ($Index -eq 2) { return 'en-US' }
+    return 'system'
+}
+
+function Set-SettingsLanguageComboChoice {
+    param([string]$Choice)
+    $c = $script:SettingsUiControls
+    if (-not $c -or -not $c.LanguageCombo) { return }
+    $index = 0
+    if ($Choice -eq 'zh-CN') { $index = 1 } elseif ($Choice -eq 'en-US') { $index = 2 }
+    try { $c.LanguageCombo.SelectedIndex = $index } catch { }
+}
+
+function Test-SettingsDialogOtherChanges {
+    $c = $script:SettingsUiControls
+    $b = $script:SettingsDialogBaseline
+    if (-not $c -or -not $b) { return $true }
+    try {
+        if ([bool]$c.CloseTrayCheck.Checked -ne [bool]$b.CloseToTray) { return $true }
+        if ([bool]$c.StartupCheck.Checked -ne [bool]$b.Startup) { return $true }
+        if ([bool]$c.ReminderCheck.Checked -ne [bool]$b.ReminderCheck) { return $true }
+        if ([int]$c.ReminderDay.Value -ne [int]$b.ReminderDay) { return $true }
+        if ([int]$c.ReminderHour.Value -ne [int]$b.ReminderHour) { return $true }
+        if ([int]$c.ReminderMinute.Value -ne [int]$b.ReminderMinute) { return $true }
+        $launcher = 'none'
+        if ($c.LauncherCurrent.Checked) { $launcher = 'currentUser' }
+        elseif ($c.LauncherPublic.Checked) { $launcher = 'public' }
+        if ($launcher -ne [string]$b.Launcher) { return $true }
+        return $false
+    } catch { return $true }
+}
+
+function Set-SettingsLanguageChoice {
+    param([string]$Language)
+    if ($script:SettingsLanguageChangeBusy) { return }
+    $newOption = Resolve-AppLanguageOption -Value ([string]$Language)
+    if (-not $newOption) { return }
+    if (-not $script:Settings) { return }
+    $oldOption = 'system'
+    try {
+        if ($script:Settings.PSObject.Properties['Language'] -and $script:Settings.Language) { $oldOption = Resolve-AppLanguageOption -Value ([string]$script:Settings.Language) }
+    } catch { }
+    if (-not $oldOption) { $oldOption = 'system' }
+    if ($oldOption -eq $newOption) { return }
+    $restartRequired = ((Resolve-AppLanguage -Setting $oldOption) -ne (Resolve-AppLanguage -Setting $newOption))
+    $script:SettingsLanguageChangeBusy = $true
+    try {
+        if ($restartRequired) {
+            $hasOtherChanges = $true
+            try { $hasOtherChanges = Test-SettingsDialogOtherChanges } catch { $hasOtherChanges = $true }
+            if ($hasOtherChanges) {
+                $message = (T '切换界面语言会立即保存并重启程序；其他尚未保存的更改将不会保留。') + [Environment]::NewLine + [Environment]::NewLine + (T '继续？')
+                $answer = [System.Windows.Forms.MessageBox]::Show($message, (T 'WinUpdateLock - 设置'), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+                if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) {
+                    Set-SettingsLanguageComboChoice -Choice $oldOption
+                    return
+                }
+            }
+        }
+        $desired = New-PersistedSettingsSnapshot
+        $desired.Language = $newOption
+        $saved = $null
+        $saveError = ''
+        try { $saved = Save-AppSettings -Settings $desired } catch { $saveError = [string]$_.Exception.Message }
+        if ($saveError) {
+            Set-SettingsLanguageComboChoice -Choice $oldOption
+            Show-UiMessage ((T '保存设置文件失败: ') + $saveError) (T 'WinUpdateLock - 设置') 'Error'
+            return
+        }
+        if ($saved) { $script:Settings = $saved }
+        if ($restartRequired) {
+            $script:LanguageRestartPending = $true
+            if ($script:SettingsDialog) {
+                $script:SettingsDialog.DialogResult = [System.Windows.Forms.DialogResult]::OK
+                $script:SettingsDialog.Close()
+            }
+        }
+    } finally {
+        $script:SettingsLanguageChangeBusy = $false
+    }
+}
+
+function Get-SettingsPathTooltipText {
+    return ((T '设置保存在 ') + $script:SettingsFile + (T '；保存后立即生效。') + ' ' + (T '主题切换会立即生效并保存。') + ' ' + (T '界面和日志语言；选择后会立即保存；实际语言改变时程序会自动重启。'))
 }
 
 function Set-UiButtonStyle {
@@ -1859,7 +1956,7 @@ function Update-SettingsPathUi {
     $c = $script:SettingsUiControls
     if (-not $c -or -not $c.SettingsPathInfo) { return }
     $c.SettingsPathInfo.Text = (T '设置保存在 ') + $script:SettingsFile + '。'
-    try { $c.SettingsTip.SetToolTip($c.SettingsPathInfo, ((T '设置保存在 ') + $script:SettingsFile + (T '；保存后立即生效。'))) } catch { }
+    try { $c.SettingsTip.SetToolTip($c.SettingsPathInfo, (Get-SettingsPathTooltipText)) } catch { }
 }
 
 function Update-SettingsLauncherHint {
@@ -1935,7 +2032,7 @@ function Show-SettingsDialog {
     $info.ForeColor = $script:UiPalette.SecondaryText
     $dlg.Controls.Add($info)
     $settingsTip = New-Object System.Windows.Forms.ToolTip
-    $settingsTip.SetToolTip($info, ((T '设置保存在 ') + $script:SettingsFile + (T '；保存后立即生效。') + ' ' + (T '主题切换会立即生效并保存。')))
+    $settingsTip.SetToolTip($info, (Get-SettingsPathTooltipText))
     $controls.SettingsPathInfo = $info
     $controls.SettingsTip = $settingsTip
 
@@ -1966,8 +2063,14 @@ function Show-SettingsDialog {
     $languageCombo.SelectedIndex = $languageIndex
     $dlg.Controls.Add($languageCombo)
     $controls.LanguageCombo = $languageCombo
-    $settingsTip.SetToolTip($languageLabel, (T '界面和日志语言；更改后程序会自动重新启动。'))
-    $settingsTip.SetToolTip($languageCombo, (T '界面和日志语言；更改后程序会自动重新启动。'))
+    $languageTipText = (T '界面和日志语言；选择后会立即保存；实际语言改变时程序会自动重启。')
+    $settingsTip.SetToolTip($languageLabel, $languageTipText)
+    $settingsTip.SetToolTip($languageCombo, $languageTipText)
+    $languageCombo.Add_SelectedIndexChanged({
+        $c = $script:SettingsUiControls
+        if (-not $c -or -not $c.LanguageCombo) { return }
+        Set-SettingsLanguageChoice -Language (Get-SettingsLanguageOptionFromIndex -Index $c.LanguageCombo.SelectedIndex)
+    })
 
     $themeLabel = New-Object System.Windows.Forms.Label
     $themeLabel.Text = (T '主题')
@@ -2375,11 +2478,26 @@ function Show-SettingsDialog {
         $timeColon.Left = $reminderHour.Right + $tinyGap
         $reminderMinute.Left = $timeColon.Right + $tinyGap
     } catch { }
+    try {
+        $baselineLauncher = 'none'
+        if ($launcherCurrent.Checked) { $baselineLauncher = 'currentUser' }
+        elseif ($launcherPublic.Checked) { $baselineLauncher = 'public' }
+        $script:SettingsDialogBaseline = @{
+            CloseToTray = [bool]$closeTrayCheck.Checked
+            Startup = [bool]$startupCheck.Checked
+            ReminderCheck = [bool]$reminderCheck.Checked
+            ReminderDay = [int]$reminderDay.Value
+            ReminderHour = [int]$reminderHour.Value
+            ReminderMinute = [int]$reminderMinute.Value
+            Launcher = $baselineLauncher
+        }
+    } catch { $script:SettingsDialogBaseline = $null }
     Set-UiDialogChrome -Form $dlg
     [void]$dlg.ShowDialog($script:Form)
     try { $dlg.Dispose() } catch { }
     $script:SettingsDialog = $null
     $script:SettingsUiControls = $null
+    $script:SettingsDialogBaseline = $null
     $pendingDiagnostics = [bool]$script:PendingDiagnosticsOpen
     $script:PendingDiagnosticsOpen = $false
     $restartForLanguage = [bool]$script:LanguageRestartPending

@@ -10,7 +10,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.11.1'
+$script:Version = '0.11.2'
 $script:AppRoot = $PSScriptRoot
 . (Join-Path $script:AppRoot 'UpdateLock.Localization.ps1')
 $defaultDataDir = [IO.Path]::GetFullPath((Join-Path $env:ProgramData 'WinUpdateLock'))
