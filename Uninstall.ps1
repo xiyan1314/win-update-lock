@@ -37,13 +37,13 @@ if (-not (Test-IsAdministrator)) {
     try {
         Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs | Out-Null
     } catch {
-        Write-Host '需要管理员权限，UAC 被取消或失败。'
+        Write-Host (T '需要管理员权限，UAC 被取消或失败。')
     }
     exit 1
 }
 
 if ($WaitForPid -gt 0) {
-    Write-Host ('等待进程 ' + $WaitForPid + ' 退出...')
+    Write-Host ((T '等待进程 ') + $WaitForPid + (T ' 退出...'))
     $deadline = (Get-Date).AddSeconds(60)
     while ((Get-Date) -lt $deadline) {
         $proc = Get-Process -Id $WaitForPid -ErrorAction SilentlyContinue
@@ -51,7 +51,7 @@ if ($WaitForPid -gt 0) {
         Start-Sleep -Milliseconds 300
     }
     if (Get-Process -Id $WaitForPid -ErrorAction SilentlyContinue) {
-        Write-Host '进程仍在运行，停止卸载。'
+        Write-Host (T '进程仍在运行，停止卸载。')
         exit 1
     }
 }
@@ -92,53 +92,53 @@ try {
 
 if (-not $Force) {
     Write-Host ''
-    Write-Host '=== WinUpdateLock 卸载程序 ==='
-    Write-Host '将执行以下操作：'
-    Write-Host '  1. 永久恢复 Windows 更新（关闭本工具的锁定）'
-    Write-Host '  2. 删除 WinUpdateLock 的 Windows 计划任务'
-    Write-Host '  3. 删除桌面上指向本程序的快捷方式'
-    if (-not $KeepData) { Write-Host '  4. 删除程序数据目录（含备份；自定义数据目录与 data-dir.json 指针也会清理）' }
-    if (-not $KeepFiles) { Write-Host '  5. 删除程序文件夹（本目录）' }
+    Write-Host (T '=== WinUpdateLock 卸载程序 ===')
+    Write-Host (T '将执行以下操作：')
+    Write-Host (T '  1. 永久恢复 Windows 更新（关闭本工具的锁定）')
+    Write-Host (T '  2. 删除 WinUpdateLock 的 Windows 计划任务')
+    Write-Host (T '  3. 删除桌面上指向本程序的快捷方式')
+    if (-not $KeepData) { Write-Host (T '  4. 删除程序数据目录（含备份；自定义数据目录与 data-dir.json 指针也会清理）') }
+    if (-not $KeepFiles) { Write-Host (T '  5. 删除程序文件夹（本目录）') }
     Write-Host ''
-    $answer = Read-Host '如果确定继续，请输入 UNINSTALL'
+    $answer = Read-Host (T '如果确定继续，请输入 UNINSTALL')
     if ($answer -cne 'UNINSTALL') {
-        Write-Host '已取消卸载。'
+        Write-Host (T '已取消卸载。')
         exit 1
     }
 }
 
 if (-not (Enter-UpdateOperationLock -Kind 'uninstall')) {
-    Write-Host '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。'
+    Write-Host (T '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。')
     exit 1
 }
 
 if (-not $SkipWindowsUpdateRestore) {
-    Write-Host '正在永久恢复 Windows 更新...'
+    Write-Host (T '正在永久恢复 Windows 更新...')
     Invoke-Unlock
     $state = Get-OverallState
     if ($state -ne 'Unlocked') {
-        Write-Host ('错误: Windows 更新未恢复（当前状态: ' + $state + '）。为安全起见已停止卸载，未删除程序或数据。')
+        Write-Host ((T '错误: Windows 更新未恢复（当前状态: ') + $state + (T '）。为安全起见已停止卸载，未删除程序或数据。'))
         exit 1
     }
-    Write-Host 'Windows 更新已恢复。'
+    Write-Host (T 'Windows 更新已恢复。')
 } else {
-    Write-Host '跳过 Windows 更新恢复（SkipWindowsUpdateRestore）。'
+    Write-Host (T '跳过 Windows 更新恢复（SkipWindowsUpdateRestore）。')
 }
 
-'正在删除 WinUpdateLock 计划任务...'
+(T '正在删除 WinUpdateLock 计划任务...')
 foreach ($taskName in @($script:AutoRelockTaskName, $script:SystemTaskName, $script:ReminderTaskName, $script:StartupTaskName)) {
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($task) {
         try {
             Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
-            Write-Host ('  已删除计划任务: ' + $taskName)
+            Write-Host ((T '  已删除计划任务: ') + $taskName)
         } catch {
-            Write-Host ('  无法删除计划任务 ' + $taskName + ': ' + $_.Exception.Message)
+            Write-Host ((T '  无法删除计划任务 ') + $taskName + ': ' + $_.Exception.Message)
         }
     }
 }
 
-'正在删除本程序的桌面/开始菜单快捷方式...'
+(T '正在删除本程序的桌面/开始菜单快捷方式...')
 $wsh = New-Object -ComObject WScript.Shell
 $appRootPrefix = $script:AppRoot.TrimEnd('\') + '\'
 $shortcutFolders = @()
@@ -159,7 +159,7 @@ foreach ($folder in $shortcutFolders) {
             $argsApp = ($shortcutArgs -and ($shortcutArgs.IndexOf($appRootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -ge 0))
             if ($targetsApp -or $argsApp) {
                 Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction SilentlyContinue
-                Write-Host ('  已删除快捷方式: ' + $lnk.FullName)
+                Write-Host ((T '  已删除快捷方式: ') + $lnk.FullName)
             }
         } catch { }
     }
@@ -170,10 +170,10 @@ if (-not $KeepData) {
     if (Test-Path -LiteralPath $script:DataDir) {
         try {
             Remove-Item -LiteralPath $script:DataDir -Recurse -Force -ErrorAction Stop
-            Write-Host ('已删除数据目录: ' + $script:DataDir)
+            Write-Host ((T '已删除数据目录: ') + $script:DataDir)
         } catch {
             $dataDeleted = $false
-            Write-Host ('无法删除数据目录 ' + $script:DataDir + ': ' + $_.Exception.Message)
+            Write-Host ((T '无法删除数据目录 ') + $script:DataDir + ': ' + $_.Exception.Message)
         }
     }
     if (-not $usingDataPathOverride -and $script:DataDirIsCustom) {
@@ -181,34 +181,34 @@ if (-not $KeepData) {
             try {
                 if (Test-Path -LiteralPath $script:DataDirPointerFile -PathType Leaf) {
                     Remove-Item -LiteralPath $script:DataDirPointerFile -Force -ErrorAction Stop
-                    Write-Host ('已删除数据目录指针: ' + $script:DataDirPointerFile)
+                    Write-Host ((T '已删除数据目录指针: ') + $script:DataDirPointerFile)
                 }
                 if (Test-Path -LiteralPath $script:DefaultDataDir -PathType Container) {
                     $remaining = @(Get-ChildItem -LiteralPath $script:DefaultDataDir -Force -ErrorAction SilentlyContinue)
                     if ($remaining.Count -eq 0) {
                         Remove-Item -LiteralPath $script:DefaultDataDir -Force -ErrorAction Stop
-                        Write-Host ('已删除空的默认数据目录: ' + $script:DefaultDataDir)
+                        Write-Host ((T '已删除空的默认数据目录: ') + $script:DefaultDataDir)
                     } else {
-                        Write-Host ('默认数据目录中仍有其他内容，已保留: ' + $script:DefaultDataDir)
+                        Write-Host ((T '默认数据目录中仍有其他内容，已保留: ') + $script:DefaultDataDir)
                     }
                 }
             } catch {
-                Write-Host ('无法清理数据目录指针: ' + $_.Exception.Message)
+                Write-Host ((T '无法清理数据目录指针: ') + $_.Exception.Message)
             }
         } else {
-            Write-Host '自定义数据目录未完全删除，已保留 data-dir.json 指针；请手动处理该目录。'
+            Write-Host (T '自定义数据目录未完全删除，已保留 data-dir.json 指针；请手动处理该目录。')
         }
     }
     if ($customLogFile -and (Test-Path -LiteralPath $customLogFile -PathType Leaf)) {
         try {
             Remove-Item -LiteralPath $customLogFile -Force -ErrorAction Stop
-            Write-Host ('已删除自定义位置的操作日志: ' + $customLogFile)
+            Write-Host ((T '已删除自定义位置的操作日志: ') + $customLogFile)
         } catch {
-            Write-Host ('无法删除自定义位置的操作日志 ' + $customLogFile + ': ' + $_.Exception.Message)
+            Write-Host ((T '无法删除自定义位置的操作日志 ') + $customLogFile + ': ' + $_.Exception.Message)
         }
     }
 } else {
-    Write-Host ('数据目录保留: ' + $script:DataDir)
+    Write-Host ((T '数据目录保留: ') + $script:DataDir)
 }
 
 if (-not $KeepFiles) {
@@ -225,12 +225,12 @@ if (-not $KeepFiles) {
     $cleanupPath = Join-Path $env:TEMP ('WinUpdateLock-uninstall-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6) + '.ps1')
     Set-Content -LiteralPath $cleanupPath -Value ($cleanupLines -join [Environment]::NewLine) -Encoding UTF8
     Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $cleanupPath + '"')) -WorkingDirectory $env:TEMP -WindowStyle Hidden | Out-Null
-    Write-Host '程序文件夹将在本卸载进程退出后删除：'
+    Write-Host (T '程序文件夹将在本卸载进程退出后删除：')
     Write-Host ('  ' + $script:AppRoot)
 } else {
-    Write-Host ('程序文件保留: ' + $script:AppRoot)
+    Write-Host ((T '程序文件保留: ') + $script:AppRoot)
 }
 
 Write-Host ''
-Write-Host 'WinUpdateLock 卸载流程完成。' -ForegroundColor Green
+Write-Host (T 'WinUpdateLock 卸载流程完成。') -ForegroundColor Green
 exit 0

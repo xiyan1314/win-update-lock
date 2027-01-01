@@ -27,7 +27,7 @@ if (-not (Test-IsAdministrator)) {
     try {
         Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs | Out-Null
     } catch {
-        [System.Windows.Forms.MessageBox]::Show('需要管理员权限。', 'WinUpdateLock') | Out-Null
+        [System.Windows.Forms.MessageBox]::Show((T '需要管理员权限。'), 'WinUpdateLock') | Out-Null
     }
     exit
 }
@@ -271,6 +271,8 @@ namespace WulUi
 
 $script:Settings = Get-DefaultAppSettings
 try { $script:Settings = Read-AppSettings } catch { }
+if ($script:Settings -and $script:Settings.PSObject.Properties['Language']) { try { [void](Set-AppUiLanguageSetting -Setting ([string]$script:Settings.Language)) } catch { } }
+$script:LanguageRestartPending = $false
 $script:SettingsDialog = $null
 $script:ExitRequested = $false
 $script:HiddenContext = $null
@@ -752,14 +754,14 @@ function Update-LogView {
             $lines = @(Get-Content -LiteralPath $script:LogFile -Tail 500 -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -match $pattern })
             if ($lines.Count -gt 200) { $lines = @($lines | Select-Object -Last 200) }
             if ($lines.Count -gt 0) { $text = ($lines -join [Environment]::NewLine) }
-            else { $text = '（没有匹配的日志）' }
+            else { $text = (T '（没有匹配的日志）') }
         } else {
             $lines = @(Get-Content -LiteralPath $script:LogFile -Tail 25 -Encoding UTF8 -ErrorAction SilentlyContinue)
             if ($lines.Count -gt 0) { $text = ($lines -join [Environment]::NewLine) }
-            else { $text = '（暂无日志）' }
+            else { $text = (T '（暂无日志）') }
         }
     } catch {
-        $text = '（读取日志失败）'
+        $text = (T '（读取日志失败）')
     }
     if ($script:LogBox.Text -ne $text) {
         $script:LogBox.Text = $text
@@ -770,14 +772,14 @@ function Update-LogView {
 
 function Format-UpdateItem {
     param($Item)
-    $kind = '软件'
-    if ($Item.PSObject.Properties['IsFeature'] -and [bool]$Item.IsFeature) { $kind = '功能更新' }
+    $kind = (T '软件')
+    if ($Item.PSObject.Properties['IsFeature'] -and [bool]$Item.IsFeature) { $kind = (T '功能更新') }
     if ([int]$Item.Type -eq 2) {
-        $kind = '驱动'
+        $kind = (T '驱动')
         if ($Item.DriverClass) { $kind = $kind + '/' + $Item.DriverClass }
     }
     $securityText = ''
-    if ($Item.PSObject.Properties['IsSecurity'] -and [bool]$Item.IsSecurity) { $securityText = '[安全] ' }
+    if ($Item.PSObject.Properties['IsSecurity'] -and [bool]$Item.IsSecurity) { $securityText = (T '[安全] ') }
     $kbText = ''
     if ($Item.KB) { $kbText = ' KB=' + [string]$Item.KB }
     return $securityText + '[' + $kind + '] ' + [string]$Item.Title + $kbText + ' (' + [string]$Item.SizeMB + ' MB)'
@@ -816,21 +818,21 @@ function Show-MainWindow {
 function Update-UiState {
     $palette = $script:UiPalette
     $state = Get-OverallState
-    $stateText = '混合状态（建议重新锁定）'
+    $stateText = (T '混合状态（建议重新锁定）')
     $stateColor = $palette.Danger
     $stateKey = 'Mixed'
     if ($state -eq 'Locked') {
-        $stateText = '已锁定（Windows 更新已停用）'
+        $stateText = (T '已锁定（Windows 更新已停用）')
         $stateColor = $palette.Success
         $stateKey = 'Locked'
     } elseif ($state -eq 'Unlocked') {
-        $stateText = '未锁定（Windows 更新正常运转）'
+        $stateText = (T '未锁定（Windows 更新正常运转）')
         $stateColor = $palette.Warning
         $stateKey = 'Unlocked'
     }
-    $shortState = '混合'
-    if ($state -eq 'Locked') { $shortState = '已锁定' }
-    elseif ($state -eq 'Unlocked') { $shortState = '未锁定' }
+    $shortState = (T '混合')
+    if ($state -eq 'Locked') { $shortState = (T '已锁定') }
+    elseif ($state -eq 'Unlocked') { $shortState = (T '未锁定') }
     if ($script:Tray) {
         try {
             $script:Tray.Text = 'WinUpdateLock - ' + $shortState
@@ -839,7 +841,7 @@ function Update-UiState {
             }
         } catch { }
     }
-    if ($script:TrayStatusItem) { $script:TrayStatusItem.Text = '状态: ' + $shortState }
+    if ($script:TrayStatusItem) { $script:TrayStatusItem.Text = (T '状态: ') + $shortState }
     if ($script:StatusLabel) {
         $script:StatusLabel.Text = $stateText
         $script:StatusLabel.ForeColor = $stateColor
@@ -850,7 +852,7 @@ function Update-UiState {
     foreach ($n in $script:ServiceNames) {
         $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
         $reg = Get-ServiceStartNumber -Name $n
-        $status = '未找到'
+        $status = (T '未找到')
         $startType = 'Unknown'
         if ($svc) {
             $status = [string]$svc.Status
@@ -874,7 +876,7 @@ function Update-UiState {
     $tasks = Get-TaskSnapshot
     $enabled = @($tasks | Where-Object { $_.State -ne 'Disabled' }).Count
     $disabled = @($tasks | Where-Object { $_.State -eq 'Disabled' }).Count
-    $detail += ('更新任务: 可用/就绪=' + $enabled + '，禁用=' + $disabled)
+    $detail += ((T '更新任务: 可用/就绪=') + $enabled + (T '，禁用=') + $disabled)
     $policyOn = 0
     $policyTotal = 0
     foreach ($policyName in @($script:PolicyRootNames)) {
@@ -885,20 +887,20 @@ function Update-UiState {
         $policyTotal++
         if ((Get-PropertyOrNull -Path $script:PolicyAu -Name $policyName) -eq 1) { $policyOn++ }
     }
-    $backupSummary = '不存在'
+    $backupSummary = (T '不存在')
     if (Test-Path -LiteralPath $script:BackupFile) {
         $b = Read-Backup
         if ($b) {
-            $backupSummary = '存在'
+            $backupSummary = (T '存在')
             try {
                 $created = [datetime]$b.CreatedAt
                 $backupSummary += '（' + $created.ToString('yyyy-MM-dd HH:mm') + '）'
             } catch { }
-        } else { $backupSummary = '读取失败' }
+        } else { $backupSummary = (T '读取失败') }
     }
-    $detail += ('备份: ' + $backupSummary)
+    $detail += ((T '备份: ') + $backupSummary)
     if ($script:OverviewSummaryLabel) {
-        $script:OverviewSummaryLabel.Text = '更新任务 ' + $enabled + ' 可用 / ' + $disabled + ' 禁用    ·    策略 ' + $policyOn + '/' + $policyTotal + '    ·    备份 ' + $backupSummary
+        $script:OverviewSummaryLabel.Text = (T '更新任务 ') + $enabled + (T ' 可用 / ') + $disabled + (T ' 禁用    ·    策略 ') + $policyOn + '/' + $policyTotal + (T '    ·    备份 ') + $backupSummary
     }
     if ($script:UiToolTip -and $script:StatusCard) {
         try { $script:UiToolTip.SetToolTip($script:StatusCard, ($detail -join [Environment]::NewLine)) } catch { }
@@ -934,8 +936,8 @@ function Start-UiJob {
     $script:JobStartedAt = $null
     Set-UiBusy -Busy $true -Text $BusyText
     $script:JobKind = $Kind
-    $busyMessage = '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。'
-    $lockErrorPrefix = '无法访问全机操作锁: '
+    $busyMessage = (T '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。')
+    $lockErrorPrefix = (T '无法访问全机操作锁: ')
     $jobPayload = @{ Args = @($Arguments) } | ConvertTo-Json -Depth 5 -Compress
     $jobWrapper = {
         param($jobText, $jobPayload, $lockName, $waitMs, $statusFile, $busyMessage, $lockErrorPrefix)
@@ -984,7 +986,7 @@ function Start-UiJob {
         Clear-UiJobStopRequest
         Set-UiBusy -Busy $false
         try { Update-UiState } catch { }
-        Show-UiMessage ('无法启动后台任务: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
+        Show-UiMessage ((T '无法启动后台任务: ') + $_.Exception.Message) 'WinUpdateLock' 'Error'
         return
     }
     $script:JobStartedAt = Get-Date
@@ -1048,8 +1050,8 @@ function Request-UiJobCancel {
     $script:JobStopRequestedAt = Get-Date
     if ($script:CancelButton) { $script:CancelButton.Enabled = $false }
     if ($script:BusyLabel) {
-        if ($Reason -eq 'timeout') { $script:BusyLabel.Text = '后台任务超时，正在停止...' }
-        else { $script:BusyLabel.Text = '正在停止后台任务...' }
+        if ($Reason -eq 'timeout') { $script:BusyLabel.Text = (T '后台任务超时，正在停止...') }
+        else { $script:BusyLabel.Text = (T '正在停止后台任务...') }
         $script:BusyLabel.Visible = $true
     }
     try {
@@ -1080,15 +1082,14 @@ function Stop-UiJobHostProcess {
 
 function Start-UiRecoveryJob {
     param([string]$OriginalKind, [string]$Reason)
-    $word = '取消'
-    if ($Reason -eq 'timeout') { $word = '超时' }
-    $notice = '后台任务已' + $word + '，已自动恢复 Windows 更新锁定状态。'
-    if ($OriginalKind -eq 'install') { $notice += ' Windows 更新安装可能尚未完成，请稍后重新查询更新状态。' }
-    elseif ($OriginalKind -eq 'query') { $notice += ' 更新查询未完成。' }
-    elseif ($OriginalKind -eq 'unlock') { $notice += ' 系统已重新锁定，永久解锁未完成。' }
-    elseif ($OriginalKind -eq 'repair') { $notice += ' 修复未完成，请打开诊断与修复检查。' }
+    if ($Reason -eq 'timeout') { $notice = (T '后台任务已超时，已自动恢复 Windows 更新锁定状态。') }
+    else { $notice = (T '后台任务已取消，已自动恢复 Windows 更新锁定状态。') }
+    if ($OriginalKind -eq 'install') { $notice += (T ' Windows 更新安装可能尚未完成，请稍后重新查询更新状态。') }
+    elseif ($OriginalKind -eq 'query') { $notice += (T ' 更新查询未完成。') }
+    elseif ($OriginalKind -eq 'unlock') { $notice += (T ' 系统已重新锁定，永久解锁未完成。') }
+    elseif ($OriginalKind -eq 'repair') { $notice += (T ' 修复未完成，请打开诊断与修复检查。') }
     $script:JobRecoveryNotice = $notice
-    Start-UiJob -Kind 'recovery' -Internal -BusyText '正在恢复 Windows 更新锁定状态...' -Arguments @($script:CorePath, $script:JobStatusFile) -JobScript {
+    Start-UiJob -Kind 'recovery' -Internal -BusyText (T '正在恢复 Windows 更新锁定状态...') -Arguments @($script:CorePath, $script:JobStatusFile) -JobScript {
         param($corePath, $statusFile)
         $err = ''
         try {
@@ -1149,7 +1150,7 @@ function Show-UpdateSelection {
     $script:SelAutoRestart = $false
     $script:SelAutoRestartCheck = $null
     $script:SelDialog = New-Object System.Windows.Forms.Form
-    $script:SelDialog.Text = '选择要安装的更新'
+    $script:SelDialog.Text = (T '选择要安装的更新')
     $script:SelDialog.ClientSize = New-Object System.Drawing.Size(620, 430)
     $script:SelDialog.StartPosition = 'CenterParent'
     $script:SelDialog.FormBorderStyle = 'FixedDialog'
@@ -1158,11 +1159,11 @@ function Show-UpdateSelection {
     $script:SelDialog.BackColor = $script:UiPalette.Background
     $script:SelDialog.Font = Get-UiFont 9.5
 
-    $note = '请勾选要安装的更新。Windows 更新已临时开放，但自动更新任务保持关闭；取消会立即重新上锁。'
+    $note = (T '请勾选要安装的更新。Windows 更新已临时开放，但自动更新任务保持关闭；取消会立即重新上锁。')
     if ($FeatureCount -gt 0) {
-        $note += [Environment]::NewLine + ('有 ' + $FeatureCount + ' 个功能更新/大版本升级，默认隐藏；勾选“显示功能更新”后可选择。')
+        $note += [Environment]::NewLine + ((T '有 ') + $FeatureCount + (T ' 个功能更新/大版本升级，默认隐藏；勾选“显示功能更新”后可选择。'))
     }
-    $note += [Environment]::NewLine + ('如果 ' + $script:UpdateWatchdogMinutes + ' 分钟内不操作，将自动重新上锁。')
+    $note += [Environment]::NewLine + ((T '如果 ') + $script:UpdateWatchdogMinutes + (T ' 分钟内不操作，将自动重新上锁。'))
     $lbl = New-Object System.Windows.Forms.Label
     $lbl.Text = $note
     $lbl.Location = New-Object System.Drawing.Point(16, 14)
@@ -1184,7 +1185,7 @@ function Show-UpdateSelection {
     $script:SelDialog.Controls.Add($lbl)
 
     $script:SelFeatureCheck = New-Object System.Windows.Forms.CheckBox
-    $script:SelFeatureCheck.Text = '显示功能更新（大版本升级，可能耗时更长并需要重启）'
+    $script:SelFeatureCheck.Text = (T '显示功能更新（大版本升级，可能耗时更长并需要重启）')
     $script:SelFeatureCheck.Location = New-Object System.Drawing.Point(16, ($listY - 26))
     $script:SelFeatureCheck.AutoSize = $true
     $script:SelFeatureCheck.BackColor = $script:UiPalette.Background
@@ -1204,14 +1205,14 @@ function Show-UpdateSelection {
     Update-UpdateSelectionList
 
     $script:SelAutoRestartCheck = New-Object System.Windows.Forms.CheckBox
-    $script:SelAutoRestartCheck.Text = '更新完成后如需重启，60 秒后自动重启（可用 shutdown /a 取消）'
+    $script:SelAutoRestartCheck.Text = (T '更新完成后如需重启，60 秒后自动重启（可用 shutdown /a 取消）')
     $script:SelAutoRestartCheck.Location = New-Object System.Drawing.Point(16, 336)
     $script:SelAutoRestartCheck.AutoSize = $true
     $script:SelAutoRestartCheck.BackColor = $script:UiPalette.Background
     $script:SelDialog.Controls.Add($script:SelAutoRestartCheck)
 
     $btnAll = New-Object WulUi.FlatButton
-    $btnAll.Text = '全选'
+    $btnAll.Text = (T '全选')
     $btnAll.Location = New-Object System.Drawing.Point(16, 374)
     $btnAll.Size = New-Object System.Drawing.Size(76, 34)
     Set-UiButtonStyle -Button $btnAll -Style 'Secondary'
@@ -1221,7 +1222,7 @@ function Show-UpdateSelection {
     $script:SelDialog.Controls.Add($btnAll)
 
     $btnNone = New-Object WulUi.FlatButton
-    $btnNone.Text = '清空'
+    $btnNone.Text = (T '清空')
     $btnNone.Location = New-Object System.Drawing.Point(100, 374)
     $btnNone.Size = New-Object System.Drawing.Size(76, 34)
     Set-UiButtonStyle -Button $btnNone -Style 'Secondary'
@@ -1231,7 +1232,7 @@ function Show-UpdateSelection {
     $script:SelDialog.Controls.Add($btnNone)
 
     $btnSecurity = New-Object WulUi.FlatButton
-    $btnSecurity.Text = '只选安全更新'
+    $btnSecurity.Text = (T '只选安全更新')
     $btnSecurity.Location = New-Object System.Drawing.Point(188, 374)
     $btnSecurity.Size = New-Object System.Drawing.Size(120, 34)
     Set-UiButtonStyle -Button $btnSecurity -Style 'Secondary'
@@ -1243,7 +1244,7 @@ function Show-UpdateSelection {
             if ($it.PSObject.Properties['IsSecurity'] -and [bool]$it.IsSecurity) { $visibleSecurity++ }
         }
         if ($visibleSecurity -eq 0) {
-            Show-UiMessage '当前显示的项目中没有安全更新。' 'WinUpdateLock' 'Information'
+            Show-UiMessage (T '当前显示的项目中没有安全更新。') 'WinUpdateLock' 'Information'
             return
         }
         $script:SelList.BeginUpdate()
@@ -1260,9 +1261,9 @@ function Show-UpdateSelection {
     $script:SelDialog.Controls.Add($btnSecurity)
 
     $btnInstall = New-Object WulUi.FlatButton
-    $btnInstall.Text = '安装选中项'
-    $btnInstall.Location = New-Object System.Drawing.Point(376, 374)
-    $btnInstall.Size = New-Object System.Drawing.Size(120, 34)
+    $btnInstall.Text = (T '安装选中项')
+    $btnInstall.Location = New-Object System.Drawing.Point(368, 374)
+    $btnInstall.Size = New-Object System.Drawing.Size(112, 34)
     Set-UiButtonStyle -Button $btnInstall -Style 'Primary'
     $btnInstall.Add_Click({
         $sel = @()
@@ -1270,7 +1271,7 @@ function Show-UpdateSelection {
             if ($script:SelList.GetItemChecked($i)) { $sel += [int]$script:SelShownIndices[$i] }
         }
         if ($sel.Count -eq 0) {
-            Show-UiMessage '请至少选择一个更新。' 'WinUpdateLock' 'Warning'
+            Show-UiMessage (T '请至少选择一个更新。') 'WinUpdateLock' 'Warning'
             return
         }
         $script:SelResult = @($sel)
@@ -1281,9 +1282,9 @@ function Show-UpdateSelection {
     $script:SelDialog.AcceptButton = $btnInstall
 
     $btnCancel = New-Object WulUi.FlatButton
-    $btnCancel.Text = '取消并上锁'
-    $btnCancel.Location = New-Object System.Drawing.Point(504, 374)
-    $btnCancel.Size = New-Object System.Drawing.Size(100, 34)
+    $btnCancel.Text = (T '取消并上锁')
+    $btnCancel.Location = New-Object System.Drawing.Point(488, 374)
+    $btnCancel.Size = New-Object System.Drawing.Size(116, 34)
     Set-UiButtonStyle -Button $btnCancel -Style 'Secondary'
     $btnCancel.Add_Click({
         $script:SelResult = $null
@@ -1338,33 +1339,33 @@ function Show-UpdateSelection {
 function Invoke-UpdateQueryResult {
     Show-MainWindow
     if (-not (Test-Path -LiteralPath $script:QueryFile)) {
-        Show-UiMessage '查询结果文件不存在。' 'WinUpdateLock' 'Error'
+        Show-UiMessage (T '查询结果文件不存在。') 'WinUpdateLock' 'Error'
         return
     }
     $data = $null
     try {
         $data = Get-Content -LiteralPath $script:QueryFile -Raw -Encoding UTF8 | ConvertFrom-Json
     } catch {
-        Show-UiMessage ('读取查询结果失败: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
+        Show-UiMessage ((T '读取查询结果失败: ') + $_.Exception.Message) 'WinUpdateLock' 'Error'
         return
     }
     $items = @($data.Items)
     if ($items.Count -eq 0) {
-        Show-UiMessage '当前没有可用的 Windows 更新。' 'WinUpdateLock' 'Information'
+        Show-UiMessage (T '当前没有可用的 Windows 更新。') 'WinUpdateLock' 'Information'
         return
     }
     $featureCount = @($items | Where-Object { $_.PSObject.Properties['IsFeature'] -and [bool]$_.IsFeature }).Count
     $indices = Show-UpdateSelection -Items $items -FeatureCount $featureCount
     if ($script:SelTimedOut) {
         Update-UiState
-        Show-UiMessage '等待超时，Windows 更新已自动重新上锁，本次更新选择已取消。' 'WinUpdateLock' 'Information'
+        Show-UiMessage (T '等待超时，Windows 更新已自动重新上锁，本次更新选择已取消。') 'WinUpdateLock' 'Information'
     }
     if ($null -eq $indices) { $indices = @() }
     $indices = @($indices)
     $script:PendingAutoRestart = $false
     if ($indices.Count -gt 0) { $script:PendingAutoRestart = [bool]$script:SelAutoRestart }
     if ($indices.Count -eq 0) {
-        Start-UiJob -Kind 'relock' -BusyText '正在重新上锁...' -Arguments @($script:CorePath, $script:JobStatusFile, 'relock') -JobScript {
+        Start-UiJob -Kind 'relock' -BusyText (T '正在重新上锁...') -Arguments @($script:CorePath, $script:JobStatusFile, 'relock') -JobScript {
             param($corePath, $statusFile, $action)
             $err = ''
             try {
@@ -1383,7 +1384,7 @@ function Invoke-UpdateQueryResult {
     Initialize-AppData
     $selected | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:SelectionFile -Encoding UTF8
     Remove-Item -LiteralPath $script:InstallFile -Force -ErrorAction SilentlyContinue
-    Start-UiJob -Kind 'install' -BusyText '正在下载并安装更新，完成后会自动重新上锁...' -Arguments @($script:CorePath, $script:JobStatusFile, $script:SelectionFile, $script:InstallFile) -JobScript {
+    Start-UiJob -Kind 'install' -BusyText (T '正在下载并安装更新，完成后会自动重新上锁...') -Arguments @($script:CorePath, $script:JobStatusFile, $script:SelectionFile, $script:InstallFile) -JobScript {
         param($corePath, $statusFile, $selectionFile, $installFile)
         $err = ''
         $ok = $false
@@ -1410,23 +1411,23 @@ function Show-InstallResult {
     $pendingAutoRestart = [bool]$script:PendingAutoRestart
     $script:PendingAutoRestart = $false
     if (-not (Test-Path -LiteralPath $script:InstallFile)) {
-        Show-UiMessage '安装结果文件不存在。' 'WinUpdateLock' 'Error'
+        Show-UiMessage (T '安装结果文件不存在。') 'WinUpdateLock' 'Error'
         return
     }
     try {
         $r = Get-Content -LiteralPath $script:InstallFile -Raw -Encoding UTF8 | ConvertFrom-Json
     } catch {
-        Show-UiMessage ('读取安装结果失败: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
+        Show-UiMessage ((T '读取安装结果失败: ') + $_.Exception.Message) 'WinUpdateLock' 'Error'
         return
     }
     $lines = @()
-    if ($r.Error) { $lines += ('错误: ' + [string]$r.Error) }
-    $lines += ('下载: ' + [string]$r.DownloadText + '；安装: ' + [string]$r.InstallText)
-    if ($r.RebootRequired) { $lines += '系统需要重启才能完成安装（本工具已经重新上锁）。' }
-    else { $lines += '不需要重启。' }
+    if ($r.Error) { $lines += ((T '错误: ') + [string]$r.Error) }
+    $lines += ((T '下载: ') + [string]$r.DownloadText + (T '；安装: ') + [string]$r.InstallText)
+    if ($r.RebootRequired) { $lines += (T '系统需要重启才能完成安装（本工具已经重新上锁）。') }
+    else { $lines += (T '不需要重启。') }
     if ($r.Missing) {
         $missing = @($r.Missing)
-        if ($missing.Count -gt 0) { $lines += ('未找到的更新: ' + ($missing -join '; ')) }
+        if ($missing.Count -gt 0) { $lines += ((T '未找到的更新: ') + ($missing -join '; ')) }
     }
     foreach ($d in @($r.Details)) {
         if ($d) { $lines += ([string]$d.Title + ' -> ' + [string]$d.Text) }
@@ -1437,17 +1438,17 @@ function Show-InstallResult {
         if (Test-UpdateAutoRestartNeeded -InstallResult $r -Requested $true -LockState $lockState) {
             try {
                 Start-Process -FilePath 'shutdown.exe' -ArgumentList (Get-UpdateAutoRestartArguments) -WindowStyle Hidden -ErrorAction Stop
-                $lines += '已计划在 60 秒后自动重启（需要取消时，请在命令行运行 shutdown /a）。'
-                Write-AppLog '已安排 60 秒后自动重启。'
+                $lines += (T '已计划在 60 秒后自动重启（需要取消时，请在命令行运行 shutdown /a）。')
+                Write-AppLog (T '已安排 60 秒后自动重启。')
             } catch {
-                $lines += ('自动重启安排失败: ' + $_.Exception.Message)
-                Write-AppLog ('自动重启安排失败: ' + $_.Exception.Message) 'ERROR'
+                $lines += ((T '自动重启安排失败: ') + $_.Exception.Message)
+                Write-AppLog ((T '自动重启安排失败: ') + $_.Exception.Message) 'ERROR'
             }
         } elseif ($r.RebootRequired) {
-            $lines += '已勾选自动重启，但本次未自动重启（需要安装完全成功且系统已重新上锁）。'
+            $lines += (T '已勾选自动重启，但本次未自动重启（需要安装完全成功且系统已重新上锁）。')
         }
     }
-    Show-UiMessage ($lines -join [Environment]::NewLine) '更新结果'
+    Show-UiMessage ($lines -join [Environment]::NewLine) (T '更新结果')
 }
 
 function Check-UiJob {
@@ -1496,9 +1497,7 @@ function Check-UiJob {
     }
     $canceled = $cancelRequested -and (($state -eq 'Stopped') -or (-not $status) -or (-not $status.Ok))
     if ($canceled) {
-        $word = '取消'
         $isTimeout = ($cancelReason -eq 'timeout')
-        if ($isTimeout) { $word = '超时' }
         $recoveryKinds = @('lock', 'unlock', 'relock', 'query', 'install', 'repair')
         if ($recoveryKinds -contains $kind) {
             Start-UiRecoveryJob -OriginalKind $kind -Reason $cancelReason
@@ -1507,13 +1506,17 @@ function Check-UiJob {
         Set-UiBusy -Busy $false
         Update-UiState
         if ($kind -eq 'appinstall') {
-            $msg = '软件更新已' + $word + '，程序文件可能未完整更新。请重新打开程序并检查版本；如无法启动，请重新下载完整包。'
+            if ($isTimeout) { $msg = (T '软件更新已超时，程序文件可能未完整更新。请重新打开程序并检查版本；如无法启动，请重新下载完整包。') }
+            else { $msg = (T '软件更新已取消，程序文件可能未完整更新。请重新打开程序并检查版本；如无法启动，请重新下载完整包。') }
         } elseif ($kind -eq 'recovery') {
-            $msg = '恢复 Windows 更新锁定状态的任务已' + $word + '。请打开诊断与修复检查当前状态。'
+            if ($isTimeout) { $msg = (T '恢复 Windows 更新锁定状态的任务已超时。请打开诊断与修复检查当前状态。') }
+            else { $msg = (T '恢复 Windows 更新锁定状态的任务已取消。请打开诊断与修复检查当前状态。') }
         } elseif ($kind -eq 'appcheck') {
-            $msg = '软件更新检查已' + $word + '。'
+            if ($isTimeout) { $msg = (T '软件更新检查已超时。') }
+            else { $msg = (T '软件更新检查已取消。') }
         } else {
-            $msg = '后台任务已' + $word + '。'
+            if ($isTimeout) { $msg = (T '后台任务已超时。') }
+            else { $msg = (T '后台任务已取消。') }
         }
         $script:JobRecoveryNotice = ''
         $icon = 'Information'
@@ -1524,7 +1527,7 @@ function Check-UiJob {
     Set-UiBusy -Busy $false
     Update-UiState
     if (-not $status -or -not $status.Ok) {
-        $msg = '后台任务失败。'
+        $msg = (T '后台任务失败。')
         if ($status -and $status.Error) { $msg = [string]$status.Error }
         elseif ($jobErrors.Count -gt 0) { $msg = [string]$jobErrors[0] }
         if ($kind -eq 'recovery' -and $script:JobRecoveryNotice) {
@@ -1544,15 +1547,15 @@ function Check-UiJob {
         'recovery' {
             $notice = [string]$script:JobRecoveryNotice
             $script:JobRecoveryNotice = ''
-            if (-not $notice) { $notice = '已恢复 Windows 更新锁定状态。' }
+            if (-not $notice) { $notice = (T '已恢复 Windows 更新锁定状态。') }
             Show-UiMessage $notice 'WinUpdateLock' 'Information'
         }
         default {
             if (-not $script:Form.Visible -and $script:Tray) {
                 $st = Get-OverallState
-                $tip = '操作完成。'
-                if ($st -eq 'Locked') { $tip = 'Windows 更新已锁定。' }
-                elseif ($st -eq 'Unlocked') { $tip = 'Windows 更新已解锁（永久）。' }
+                $tip = (T '操作完成。')
+                if ($st -eq 'Locked') { $tip = (T 'Windows 更新已锁定。') }
+                elseif ($st -eq 'Unlocked') { $tip = (T 'Windows 更新已解锁（永久）。') }
                 $script:Tray.BalloonTipTitle = 'WinUpdateLock'
                 $script:Tray.BalloonTipText = $tip
                 $script:Tray.ShowBalloonTip(1500)
@@ -1565,7 +1568,7 @@ function Start-UpdateQuery {
     if ($script:Busy -or (Test-UiModalActive)) { return }
     $script:PendingAutoRestart = $false
     Remove-Item -LiteralPath $script:QueryFile -Force -ErrorAction SilentlyContinue
-    Start-UiJob -Kind 'query' -BusyText '正在解锁并查询 Windows 更新，请稍候...' -Arguments @($script:CorePath, $script:JobStatusFile, $script:QueryFile) -JobScript {
+    Start-UiJob -Kind 'query' -BusyText (T '正在解锁并查询 Windows 更新，请稍候...') -Arguments @($script:CorePath, $script:JobStatusFile, $script:QueryFile) -JobScript {
         param($corePath, $statusFile, $queryFile)
         $ok = $false
         $err = ''
@@ -1591,7 +1594,7 @@ function Start-UpdateQuery {
 
 function Start-RelockJob {
     if ($script:Busy) { return }
-    Start-UiJob -Kind 'relock' -BusyText '正在重新上锁...' -Arguments @($script:CorePath, $script:JobStatusFile) -JobScript {
+    Start-UiJob -Kind 'relock' -BusyText (T '正在重新上锁...') -Arguments @($script:CorePath, $script:JobStatusFile) -JobScript {
         param($corePath, $statusFile)
         $err = ''
         try {
@@ -1604,9 +1607,9 @@ function Start-RelockJob {
 
 function Invoke-LockFromUi {
     if ($script:Busy -or (Test-UiModalActive)) { return }
-    $ans = [System.Windows.Forms.MessageBox]::Show('锁定 Windows 更新？' + [Environment]::NewLine + '会备份当前状态并立即停止更新功能。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    $ans = [System.Windows.Forms.MessageBox]::Show((T '锁定 Windows 更新？') + [Environment]::NewLine + (T '会备份当前状态并立即停止更新功能。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-    Start-UiJob -Kind 'lock' -BusyText '正在锁定 Windows 更新...' -Arguments @($script:CorePath, $script:JobStatusFile, 'lock') -JobScript {
+    Start-UiJob -Kind 'lock' -BusyText (T '正在锁定 Windows 更新...') -Arguments @($script:CorePath, $script:JobStatusFile, 'lock') -JobScript {
         param($corePath, $statusFile, $action)
         $err = ''
         try { . $corePath; Invoke-Lock } catch { $err = [string]$_.Exception.Message }
@@ -1616,9 +1619,9 @@ function Invoke-LockFromUi {
 
 function Invoke-UnlockFromUi {
     if ($script:Busy -or (Test-UiModalActive)) { return }
-    $ans = [System.Windows.Forms.MessageBox]::Show('永久解锁？' + [Environment]::NewLine + '系统会恢复自动更新；以后需要手动再点“锁定更新”。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    $ans = [System.Windows.Forms.MessageBox]::Show((T '永久解锁？') + [Environment]::NewLine + (T '系统会恢复自动更新；以后需要手动再点“锁定更新”。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
     if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-    Start-UiJob -Kind 'unlock' -BusyText '正在解锁 Windows 更新...' -Arguments @($script:CorePath, $script:JobStatusFile, 'unlock') -JobScript {
+    Start-UiJob -Kind 'unlock' -BusyText (T '正在解锁 Windows 更新...') -Arguments @($script:CorePath, $script:JobStatusFile, 'unlock') -JobScript {
         param($corePath, $statusFile, $action)
         $err = ''
         try { . $corePath; Invoke-Unlock } catch { $err = [string]$_.Exception.Message }
@@ -1632,10 +1635,10 @@ function Invoke-CancelUiJobFromUi {
     $state = [string]$script:Job.State
     if (@('Completed', 'Failed', 'Stopped') -contains $state) { return }
     if ($script:JobKind -eq 'install') {
-        $ans = [System.Windows.Forms.MessageBox]::Show('取消正在进行的 Windows 更新安装，可能导致安装未完成。确定要停止等待并恢复锁定吗？', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        $ans = [System.Windows.Forms.MessageBox]::Show((T '取消正在进行的 Windows 更新安装，可能导致安装未完成。确定要停止等待并恢复锁定吗？'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     } elseif ($script:JobKind -eq 'appinstall') {
-        $ans = [System.Windows.Forms.MessageBox]::Show('取消软件更新可能导致程序文件不完整。确定要取消吗？', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        $ans = [System.Windows.Forms.MessageBox]::Show((T '取消软件更新可能导致程序文件不完整。确定要取消吗？'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     }
     Request-UiJobCancel -Reason 'cancel'
@@ -1643,22 +1646,22 @@ function Invoke-CancelUiJobFromUi {
 
 function Show-ShortcutHelp {
     $lines = @(
-        'WinUpdateLock 快捷键',
+        (T 'WinUpdateLock 快捷键'),
         '',
-        'F1            显示此帮助',
-        'F5            刷新状态',
-        'F6            诊断与修复（含自动查找）',
-        'F7            开启/关闭每月更新提醒',
-        'F8            设置...',
-        'Ctrl+F        筛选最近操作日志',
-        'Ctrl+E        我要更新...',
-        'Ctrl+L        锁定更新',
-        'Ctrl+U        永久解锁',
-        'Ctrl+Shift+U  检查软件更新',
+        (T 'F1            显示此帮助'),
+        (T 'F5            刷新状态'),
+        (T 'F6            诊断与修复（含自动查找）'),
+        (T 'F7            开启/关闭每月更新提醒'),
+        (T 'F8            设置...'),
+        (T 'Ctrl+F        筛选最近操作日志'),
+        (T 'Ctrl+E        我要更新...'),
+        (T 'Ctrl+L        锁定更新'),
+        (T 'Ctrl+U        永久解锁'),
+        (T 'Ctrl+Shift+U  检查软件更新'),
         '',
-        '“更多...”菜单中还有：设置、诊断与修复、每月更新提醒、卸载 WinUpdateLock。'
+        (T '“更多...”菜单中还有：设置、诊断与修复、每月更新提醒、卸载 WinUpdateLock。')
     )
-    Show-UiMessage ($lines -join [Environment]::NewLine) 'WinUpdateLock - 快捷键' 'Information'
+    Show-UiMessage ($lines -join [Environment]::NewLine) (T 'WinUpdateLock - 快捷键') 'Information'
 }
 
 function Open-SettingsDialog {
@@ -1669,25 +1672,53 @@ function Open-SettingsDialog {
 function Update-SettingsPathUi {
     $c = $script:SettingsUiControls
     if (-not $c -or -not $c.SettingsPathInfo) { return }
-    $c.SettingsPathInfo.Text = '设置保存在 ' + $script:SettingsFile + '。'
-    try { $c.SettingsTip.SetToolTip($c.SettingsPathInfo, ('设置保存在 ' + $script:SettingsFile + '；保存后立即生效。')) } catch { }
+    $c.SettingsPathInfo.Text = (T '设置保存在 ') + $script:SettingsFile + '。'
+    try { $c.SettingsTip.SetToolTip($c.SettingsPathInfo, ((T '设置保存在 ') + $script:SettingsFile + (T '；保存后立即生效。'))) } catch { }
 }
 
 function Update-SettingsLauncherHint {
     $c = $script:SettingsUiControls
     if (-not $c) { return }
     if ($c.LauncherNone.Checked) {
-        $c.LauncherPathLabel.Text = '保存后不会在桌面创建启动器；本程序创建的桌面启动器会被移除。'
+        $c.LauncherPathLabel.Text = (T '保存后不会在桌面创建启动器；本程序创建的桌面启动器会被移除。')
         return
     }
     $location = 'currentUser'
     if ($c.LauncherPublic.Checked) { $location = 'public' }
     try {
         $path = Get-UpdateDesktopLauncherPath -Location $location
-        $c.LauncherPathLabel.Text = '保存后创建/更新: ' + $path
+        $c.LauncherPathLabel.Text = (T '保存后创建/更新: ') + $path
     } catch {
-        $c.LauncherPathLabel.Text = ('无法确定桌面路径: ' + $_.Exception.Message)
+        $c.LauncherPathLabel.Text = ((T '无法确定桌面路径: ') + $_.Exception.Message)
     }
+}
+
+function Restart-WinUpdateLockGui {
+    if (-not $script:Form) { return }
+    if ($script:Busy) { Show-UiMessage (T '操作进行中，无法立即重启。请完成后关闭并重新打开程序。') 'WinUpdateLock' 'Warning'; return }
+    $mutex = $script:InstanceMutex
+    $script:InstanceMutex = $null
+    if ($mutex) {
+        try { $mutex.ReleaseMutex() } catch { }
+        try { $mutex.Dispose() } catch { }
+    }
+    $argList = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'))
+    $script:ExitRequested = $true
+    try {
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -WorkingDirectory $PSScriptRoot -ErrorAction Stop | Out-Null
+    } catch {
+        $err = [string]$_.Exception.Message
+        $script:ExitRequested = $false
+        try {
+            $createdNew = $false
+            $reacquired = [System.Threading.Mutex]::new($true, 'WinUpdateLock-GUI', [ref]$createdNew)
+            if ($createdNew) { $script:InstanceMutex = $reacquired }
+            else { try { $reacquired.Dispose() } catch { } }
+        } catch { }
+        Show-UiMessage ((T '自动重启失败，请手动关闭并重新打开 WinUpdateLock: ') + $err) 'WinUpdateLock' 'Error'
+        return
+    }
+    try { $script:Form.Close() } catch { }
 }
 
 function Show-SettingsDialog {
@@ -1696,7 +1727,7 @@ function Show-SettingsDialog {
     if (-not $settings) { try { $settings = Read-AppSettings } catch { $settings = Get-DefaultAppSettings } }
     $script:SettingsDialog = New-Object System.Windows.Forms.Form
     $dlg = $script:SettingsDialog
-    $dlg.Text = 'WinUpdateLock 设置'
+    $dlg.Text = (T 'WinUpdateLock 设置')
     $dlg.ClientSize = New-Object System.Drawing.Size(640, 620)
     $dlg.StartPosition = 'CenterParent'
     $dlg.FormBorderStyle = 'FixedDialog'
@@ -1710,20 +1741,50 @@ function Show-SettingsDialog {
     $script:SettingsUiControls = $controls
 
     $info = New-Object System.Windows.Forms.Label
-    $info.Text = '设置保存在 ' + $script:SettingsFile + '。'
+    $info.Text = (T '设置保存在 ') + $script:SettingsFile + '。'
     $info.Location = New-Object System.Drawing.Point(20, 14)
     $info.AutoSize = $false
-    $info.Size = New-Object System.Drawing.Size(342, 20)
+    $info.Size = New-Object System.Drawing.Size(180, 20)
     $info.AutoEllipsis = $true
     $info.ForeColor = $script:UiPalette.SecondaryText
     $dlg.Controls.Add($info)
     $settingsTip = New-Object System.Windows.Forms.ToolTip
-    $settingsTip.SetToolTip($info, ('设置保存在 ' + $script:SettingsFile + '；保存后立即生效。'))
+    $settingsTip.SetToolTip($info, ((T '设置保存在 ') + $script:SettingsFile + (T '；保存后立即生效。')))
     $controls.SettingsPathInfo = $info
     $controls.SettingsTip = $settingsTip
 
+    $languageLabel = New-Object System.Windows.Forms.Label
+    $languageLabel.Text = (T '语言')
+    $languageLabel.Location = New-Object System.Drawing.Point(210, 14)
+    $languageLabel.AutoSize = $true
+    $languageLabel.ForeColor = $script:UiPalette.SecondaryText
+    $dlg.Controls.Add($languageLabel)
+    $controls.LanguageLabel = $languageLabel
+
+    $languageCombo = New-Object System.Windows.Forms.ComboBox
+    $languageCombo.Name = 'LanguageCombo'
+    $languageCombo.DropDownStyle = 'DropDownList'
+    $languageCombo.Location = New-Object System.Drawing.Point(274, 9)
+    $languageCombo.Size = New-Object System.Drawing.Size(100, 25)
+    $languageCombo.BackColor = $script:UiPalette.Background
+    $languageCombo.ForeColor = $script:UiPalette.Text
+    [void]$languageCombo.Items.Add((T '跟随系统'))
+    [void]$languageCombo.Items.Add((T '简体中文'))
+    [void]$languageCombo.Items.Add('English')
+    $languageChoice = 'system'
+    if ($settings.PSObject.Properties['Language'] -and $settings.Language) { $languageChoice = Resolve-AppLanguageOption -Value ([string]$settings.Language) }
+    if (-not $languageChoice) { $languageChoice = 'system' }
+    $languageIndex = 0
+    if ($languageChoice -eq 'zh-CN') { $languageIndex = 1 }
+    elseif ($languageChoice -eq 'en-US') { $languageIndex = 2 }
+    $languageCombo.SelectedIndex = $languageIndex
+    $dlg.Controls.Add($languageCombo)
+    $controls.LanguageCombo = $languageCombo
+    $settingsTip.SetToolTip($languageLabel, (T '界面和日志语言；更改后程序会自动重新启动。'))
+    $settingsTip.SetToolTip($languageCombo, (T '界面和日志语言；更改后程序会自动重新启动。'))
+
     $themeLabel = New-Object System.Windows.Forms.Label
-    $themeLabel.Text = '主题'
+    $themeLabel.Text = (T '主题')
     $themeLabel.Location = New-Object System.Drawing.Point(382, 14)
     $themeLabel.AutoSize = $true
     $themeLabel.ForeColor = $script:UiPalette.SecondaryText
@@ -1731,7 +1792,7 @@ function Show-SettingsDialog {
 
     $themeSystem = New-Object System.Windows.Forms.RadioButton
     $themeSystem.Name = 'ThemeSystem'
-    $themeSystem.Text = '跟随系统'
+    $themeSystem.Text = (T '跟随系统')
     $themeSystem.Location = New-Object System.Drawing.Point(424, 11)
     $themeSystem.AutoSize = $true
     $themeSystem.BackColor = $script:UiPalette.Background
@@ -1741,7 +1802,7 @@ function Show-SettingsDialog {
 
     $themeLight = New-Object System.Windows.Forms.RadioButton
     $themeLight.Name = 'ThemeLight'
-    $themeLight.Text = '浅色'
+    $themeLight.Text = (T '浅色')
     $themeLight.Location = New-Object System.Drawing.Point(516, 11)
     $themeLight.AutoSize = $true
     $themeLight.BackColor = $script:UiPalette.Background
@@ -1751,7 +1812,7 @@ function Show-SettingsDialog {
 
     $themeDark = New-Object System.Windows.Forms.RadioButton
     $themeDark.Name = 'ThemeDark'
-    $themeDark.Text = '深色'
+    $themeDark.Text = (T '深色')
     $themeDark.Location = New-Object System.Drawing.Point(572, 11)
     $themeDark.AutoSize = $true
     $themeDark.BackColor = $script:UiPalette.Background
@@ -1766,7 +1827,7 @@ function Show-SettingsDialog {
     else { $themeSystem.Checked = $true }
 
     $startupGroup = New-Object WulUi.CardPanel
-    $startupGroup.Title = '启动与后台'
+    $startupGroup.Title = (T '启动与后台')
     $startupGroup.Location = New-Object System.Drawing.Point(16, 42)
     $startupGroup.Size = New-Object System.Drawing.Size(608, 156)
     $startupGroup.BackColor = $script:UiPalette.Background
@@ -1780,7 +1841,7 @@ function Show-SettingsDialog {
 
     $startupCheck = New-Object System.Windows.Forms.CheckBox
     $startupCheck.Name = 'StartupCheck'
-    $startupCheck.Text = '登录 Windows 时启动到托盘'
+    $startupCheck.Text = (T '登录 Windows 时启动到托盘')
     $startupCheck.Location = New-Object System.Drawing.Point(16, 26)
     $startupCheck.AutoSize = $true
     try { $startupCheck.Checked = [bool](Test-UpdateStartupEnabled) } catch { }
@@ -1788,7 +1849,7 @@ function Show-SettingsDialog {
     $controls.StartupCheck = $startupCheck
 
     $startupDesc = New-Object System.Windows.Forms.Label
-    $startupDesc.Text = '创建登录计划任务 WinUpdateLock-Startup，以管理员权限在托盘中启动（不弹出主窗口）。下次登录生效。'
+    $startupDesc.Text = (T '创建登录计划任务 WinUpdateLock-Startup，以管理员权限在托盘中启动（不弹出主窗口）。下次登录生效。')
     $startupDesc.Location = New-Object System.Drawing.Point(34, 50)
     $startupDesc.AutoSize = $true
     $startupDesc.MaximumSize = New-Object System.Drawing.Size(550, 0)
@@ -1797,7 +1858,7 @@ function Show-SettingsDialog {
 
     $closeTrayCheck = New-Object System.Windows.Forms.CheckBox
     $closeTrayCheck.Name = 'CloseTrayCheck'
-    $closeTrayCheck.Text = '关闭主窗口时最小化到托盘（而不是退出）'
+    $closeTrayCheck.Text = (T '关闭主窗口时最小化到托盘（而不是退出）')
     $closeTrayCheck.Location = New-Object System.Drawing.Point(16, 84)
     $closeTrayCheck.AutoSize = $true
     try { $closeTrayCheck.Checked = [bool]$settings.CloseToTray } catch { }
@@ -1805,7 +1866,7 @@ function Show-SettingsDialog {
     $controls.CloseTrayCheck = $closeTrayCheck
 
     $closeTrayDesc = New-Object System.Windows.Forms.Label
-    $closeTrayDesc.Text = '托盘菜单中的“退出”仍会完全退出程序；更新锁定状态在后台保持不变。'
+    $closeTrayDesc.Text = (T '托盘菜单中的“退出”仍会完全退出程序；更新锁定状态在后台保持不变。')
     $closeTrayDesc.Location = New-Object System.Drawing.Point(34, 108)
     $closeTrayDesc.AutoSize = $true
     $closeTrayDesc.MaximumSize = New-Object System.Drawing.Size(550, 0)
@@ -1813,7 +1874,7 @@ function Show-SettingsDialog {
     $startupGroup.Controls.Add($closeTrayDesc)
 
     $launcherGroup = New-Object WulUi.CardPanel
-    $launcherGroup.Title = '桌面启动器'
+    $launcherGroup.Title = (T '桌面启动器')
     $launcherGroup.Location = New-Object System.Drawing.Point(16, 208)
     $launcherGroup.Size = New-Object System.Drawing.Size(608, 190)
     $launcherGroup.BackColor = $script:UiPalette.Background
@@ -1826,7 +1887,7 @@ function Show-SettingsDialog {
     $dlg.Controls.Add($launcherGroup)
 
     $launcherDesc = New-Object System.Windows.Forms.Label
-    $launcherDesc.Text = '桌面启动器指向本程序的图形界面并使用程序图标。切换位置时，会删除另一位置由本程序创建的启动器。'
+    $launcherDesc.Text = (T '桌面启动器指向本程序的图形界面并使用程序图标。切换位置时，会删除另一位置由本程序创建的启动器。')
     $launcherDesc.Location = New-Object System.Drawing.Point(16, 22)
     $launcherDesc.AutoSize = $true
     $launcherDesc.MaximumSize = New-Object System.Drawing.Size(560, 0)
@@ -1835,7 +1896,7 @@ function Show-SettingsDialog {
 
     $launcherNone = New-Object System.Windows.Forms.RadioButton
     $launcherNone.Name = 'LauncherNone'
-    $launcherNone.Text = '不创建'
+    $launcherNone.Text = (T '不创建')
     $launcherNone.Location = New-Object System.Drawing.Point(16, 56)
     $launcherNone.AutoSize = $true
     $launcherGroup.Controls.Add($launcherNone)
@@ -1843,7 +1904,7 @@ function Show-SettingsDialog {
 
     $launcherCurrent = New-Object System.Windows.Forms.RadioButton
     $launcherCurrent.Name = 'LauncherCurrent'
-    $launcherCurrent.Text = '当前用户桌面'
+    $launcherCurrent.Text = (T '当前用户桌面')
     $launcherCurrent.Location = New-Object System.Drawing.Point(16, 84)
     $launcherCurrent.AutoSize = $true
     $launcherGroup.Controls.Add($launcherCurrent)
@@ -1851,7 +1912,7 @@ function Show-SettingsDialog {
 
     $launcherPublic = New-Object System.Windows.Forms.RadioButton
     $launcherPublic.Name = 'LauncherPublic'
-    $launcherPublic.Text = '公共桌面（所有用户）'
+    $launcherPublic.Text = (T '公共桌面（所有用户）')
     $launcherPublic.Location = New-Object System.Drawing.Point(16, 112)
     $launcherPublic.AutoSize = $true
     $launcherGroup.Controls.Add($launcherPublic)
@@ -1877,7 +1938,7 @@ function Show-SettingsDialog {
     $launcherPublic.Add_CheckedChanged({ Update-SettingsLauncherHint })
 
     $reminderGroup = New-Object WulUi.CardPanel
-    $reminderGroup.Title = '每月更新提醒'
+    $reminderGroup.Title = (T '每月更新提醒')
     $reminderGroup.Location = New-Object System.Drawing.Point(16, 408)
     $reminderGroup.Size = New-Object System.Drawing.Size(608, 152)
     $reminderGroup.BackColor = $script:UiPalette.Background
@@ -1891,7 +1952,7 @@ function Show-SettingsDialog {
 
     $reminderCheck = New-Object System.Windows.Forms.CheckBox
     $reminderCheck.Name = 'ReminderCheck'
-    $reminderCheck.Text = '启用每月更新提醒'
+    $reminderCheck.Text = (T '启用每月更新提醒')
     $reminderCheck.Location = New-Object System.Drawing.Point(16, 26)
     $reminderCheck.AutoSize = $true
     try { $reminderCheck.Checked = [bool](Test-UpdateReminderEnabled) } catch { }
@@ -1899,7 +1960,7 @@ function Show-SettingsDialog {
     $controls.ReminderCheck = $reminderCheck
 
     $dayLabel = New-Object System.Windows.Forms.Label
-    $dayLabel.Text = '每月'
+    $dayLabel.Text = (T '每月')
     $dayLabel.Location = New-Object System.Drawing.Point(34, 64)
     $dayLabel.AutoSize = $true
     $reminderGroup.Controls.Add($dayLabel)
@@ -1915,13 +1976,13 @@ function Show-SettingsDialog {
     $controls.ReminderDay = $reminderDay
 
     $daySuffix = New-Object System.Windows.Forms.Label
-    $daySuffix.Text = '日'
+    $daySuffix.Text = (T '日')
     $daySuffix.Location = New-Object System.Drawing.Point(140, 64)
     $daySuffix.AutoSize = $true
     $reminderGroup.Controls.Add($daySuffix)
 
     $timeLabel = New-Object System.Windows.Forms.Label
-    $timeLabel.Text = '时间'
+    $timeLabel.Text = (T '时间')
     $timeLabel.Location = New-Object System.Drawing.Point(182, 64)
     $timeLabel.AutoSize = $true
     $reminderGroup.Controls.Add($timeLabel)
@@ -1956,7 +2017,7 @@ function Show-SettingsDialog {
     $controls.ReminderMinute = $reminderMinute
 
     $reminderDesc = New-Object System.Windows.Forms.Label
-    $reminderDesc.Text = '提醒由计划任务 WinUpdateLock-Reminder 运行；窗口会显示锁状态自检结果，不会自动安装更新或改变锁定状态。'
+    $reminderDesc.Text = (T '提醒由计划任务 WinUpdateLock-Reminder 运行；窗口会显示锁状态自检结果，不会自动安装更新或改变锁定状态。')
     $reminderDesc.Location = New-Object System.Drawing.Point(34, 100)
     $reminderDesc.AutoSize = $true
     $reminderDesc.MaximumSize = New-Object System.Drawing.Size(550, 0)
@@ -1980,20 +2041,20 @@ function Show-SettingsDialog {
 
     $dataBtn = New-Object WulUi.FlatButton
     $dataBtn.Name = 'SettingsDataHistory'
-    $dataBtn.Text = '数据与历史...'
+    $dataBtn.Text = (T '数据与历史...')
     $dataBtn.Location = New-Object System.Drawing.Point(20, 570)
-    $dataBtn.Size = New-Object System.Drawing.Size(128, 32)
+    $dataBtn.Size = New-Object System.Drawing.Size(148, 32)
     $dataBtn.Add_Click({ Show-DataHistoryDialog })
     Set-UiButtonStyle -Button $dataBtn -Style 'Secondary'
     $dlg.Controls.Add($dataBtn)
 
     $diagnosticsBtn = New-Object WulUi.FlatButton
     $diagnosticsBtn.Name = 'SettingsDiagnostics'
-    $diagnosticsBtn.Text = '诊断与修复...'
-    $diagnosticsBtn.Location = New-Object System.Drawing.Point(156, 570)
-    $diagnosticsBtn.Size = New-Object System.Drawing.Size(128, 32)
+    $diagnosticsBtn.Text = (T '诊断与修复...')
+    $diagnosticsBtn.Location = New-Object System.Drawing.Point(176, 570)
+    $diagnosticsBtn.Size = New-Object System.Drawing.Size(180, 32)
     $diagnosticsBtn.Add_Click({
-        $ans = [System.Windows.Forms.MessageBox]::Show('将关闭设置并打开诊断与修复窗口。尚未保存的设置更改不会保留。是否继续？', 'WinUpdateLock - 设置', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        $ans = [System.Windows.Forms.MessageBox]::Show((T '将关闭设置并打开诊断与修复窗口。尚未保存的设置更改不会保留。是否继续？'), (T 'WinUpdateLock - 设置'), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         $script:PendingDiagnosticsOpen = $true
         if ($script:SettingsDialog) {
@@ -2006,14 +2067,14 @@ function Show-SettingsDialog {
 
     $saveBtn = New-Object WulUi.FlatButton
     $saveBtn.Name = 'SettingsSave'
-    $saveBtn.Text = '保存'
+    $saveBtn.Text = (T '保存')
     $saveBtn.Location = New-Object System.Drawing.Point(446, 570)
     $saveBtn.Size = New-Object System.Drawing.Size(84, 32)
     Set-UiButtonStyle -Button $saveBtn -Style 'Primary'
 
     $cancelBtn = New-Object WulUi.FlatButton
     $cancelBtn.Name = 'SettingsCancel'
-    $cancelBtn.Text = '取消'
+    $cancelBtn.Text = (T '取消')
     $cancelBtn.Location = New-Object System.Drawing.Point(538, 570)
     $cancelBtn.Size = New-Object System.Drawing.Size(84, 32)
     Set-UiButtonStyle -Button $cancelBtn -Style 'Secondary'
@@ -2029,8 +2090,15 @@ function Show-SettingsDialog {
         $c = $script:SettingsUiControls
         if (-not $c) { return }
         $errors = New-Object System.Collections.Generic.List[string]
+        $oldEffectiveLanguage = ''
+        try { $oldEffectiveLanguage = Resolve-AppLanguage -Setting ([string]$script:Settings.Language) } catch { }
+        $languageChoice = 'system'
+        if ($c.LanguageCombo) {
+            if ($c.LanguageCombo.SelectedIndex -eq 1) { $languageChoice = 'zh-CN' }
+            elseif ($c.LanguageCombo.SelectedIndex -eq 2) { $languageChoice = 'en-US' }
+        }
         $timeText = '10:00'
-        try { $timeText = ('{0:D2}:{1:D2}' -f [int]$c.ReminderHour.Value, [int]$c.ReminderMinute.Value) } catch { $errors.Add('读取提醒时间失败: ' + $_.Exception.Message) }
+        try { $timeText = ('{0:D2}:{1:D2}' -f [int]$c.ReminderHour.Value, [int]$c.ReminderMinute.Value) } catch { $errors.Add((T '读取提醒时间失败: ') + $_.Exception.Message) }
         $dayNumber = [int]$c.ReminderDay.Value
         $themeChoice = 'system'
         if ($c.ThemeLight.Checked) { $themeChoice = 'light' }
@@ -2041,32 +2109,38 @@ function Show-SettingsDialog {
             ReminderTime = $timeText
             LogDir = [string]$script:LogDir
             Theme = $themeChoice
+            Language = $languageChoice
         }
         $saved = $null
         $savedOk = $false
+        $languageRestart = $false
         try {
             $saved = Save-AppSettings -Settings $desired
             $savedOk = $true
-        } catch { $errors.Add('保存设置文件失败: ' + $_.Exception.Message) }
+            try {
+                $newEffectiveLanguage = Resolve-AppLanguage -Setting ([string]$saved.Language)
+                if ($newEffectiveLanguage -ne $oldEffectiveLanguage) { $languageRestart = $true }
+            } catch { }
+        } catch { $errors.Add((T '保存设置文件失败: ') + $_.Exception.Message) }
         if ($savedOk) {
             $location = 'none'
             if ($c.LauncherCurrent.Checked) { $location = 'currentUser' }
             elseif ($c.LauncherPublic.Checked) { $location = 'public' }
             try { Set-UpdateDesktopLauncher -Location $location }
-            catch { $errors.Add('桌面启动器: ' + $_.Exception.Message) }
+            catch { $errors.Add((T '桌面启动器: ') + $_.Exception.Message) }
 
             $startupDesired = [bool]$c.StartupCheck.Checked
             try {
                 $startupCurrent = [bool](Test-UpdateStartupEnabled)
                 if ($startupDesired -and -not $startupCurrent) { Enable-UpdateStartup }
                 elseif (-not $startupDesired -and $startupCurrent) { Disable-UpdateStartup }
-            } catch { $errors.Add('登录启动: ' + $_.Exception.Message) }
+            } catch { $errors.Add((T '登录启动: ') + $_.Exception.Message) }
 
             $reminderDesired = [bool]$c.ReminderCheck.Checked
             try {
                 if ($reminderDesired) { Enable-UpdateReminder -DayOfMonth $dayNumber -Time $timeText }
                 else { Disable-UpdateReminder }
-            } catch { $errors.Add('每月提醒: ' + $_.Exception.Message) }
+            } catch { $errors.Add((T '每月提醒: ') + $_.Exception.Message) }
         }
         if ($saved) {
             $script:Settings = $saved
@@ -2078,12 +2152,13 @@ function Show-SettingsDialog {
         } else { try { $script:Settings = Read-AppSettings } catch { } }
         if ($errors.Count -gt 0) {
             $message = $errors -join [Environment]::NewLine
-            if ($savedOk) { $message += [Environment]::NewLine + [Environment]::NewLine + '注意：设置文件已经保存；以上失败项目会在重新保存时重试。取消不会回滚已保存的设置。' }
-            Show-UiMessage $message 'WinUpdateLock - 设置' 'Error'
+            if ($savedOk) { $message += [Environment]::NewLine + [Environment]::NewLine + (T '注意：设置文件已经保存；以上失败项目会在重新保存时重试。取消不会回滚已保存的设置。') }
+            Show-UiMessage $message (T 'WinUpdateLock - 设置') 'Error'
             return
         }
-        Write-AppLog '设置已保存。'
+        Write-AppLog (T '设置已保存。')
         try { Update-UiState } catch { }
+        if ($languageRestart) { $script:LanguageRestartPending = $true }
         if ($script:SettingsDialog) {
             $script:SettingsDialog.DialogResult = [System.Windows.Forms.DialogResult]::OK
             $script:SettingsDialog.Close()
@@ -2101,7 +2176,10 @@ function Show-SettingsDialog {
     $script:SettingsUiControls = $null
     $pendingDiagnostics = [bool]$script:PendingDiagnosticsOpen
     $script:PendingDiagnosticsOpen = $false
+    $restartForLanguage = [bool]$script:LanguageRestartPending
+    $script:LanguageRestartPending = $false
     try { [void](Update-UiTheme) } catch { }
+    if ($restartForLanguage) { Restart-WinUpdateLockGui; return }
     if ($pendingDiagnostics) { Invoke-DiagnosticsFromUi }
 }
 
@@ -2115,7 +2193,7 @@ function Format-UpdateLogSize {
 
 function Update-LogPathUi {
     if ($script:FooterLabel) {
-        $script:FooterLabel.Text = 'v' + $script:Version + '   F1 快捷键   日志: ' + $script:LogFile
+        $script:FooterLabel.Text = 'v' + $script:Version + (T '   F1 快捷键   日志: ') + $script:LogFile
     }
 }
 
@@ -2123,30 +2201,30 @@ function Update-DataHistoryUi {
     $c = $script:DataHistoryUiControls
     if (-not $c) { return }
     try { $c.DataPathLabel.Text = [string]$script:DataDir } catch { }
-    try { $c.DataDefaultLabel.Text = '默认：' + [string]$script:DefaultDataDir } catch { }
+    try { $c.DataDefaultLabel.Text = (T '默认：') + [string]$script:DefaultDataDir } catch { }
     try { $c.DataResetButton.Enabled = [bool]$script:DataDirIsCustom } catch { }
     try { $c.ResetButton.Enabled = -not ([string]$script:LogDir).Equals([string]$script:DataDir, [System.StringComparison]::OrdinalIgnoreCase) } catch { }
     $summary = $null
     try { $summary = Get-UpdateLogSummary -Path $script:LogFile } catch { $summary = $null }
     $c.PathLabel.Text = [string]$script:LogDir
     if (-not $summary -or -not $summary.Exists) {
-        $c.SummaryLabel.Text = '暂无已保存的历史。'
+        $c.SummaryLabel.Text = (T '暂无已保存的历史。')
         $infoBytes = [long]0; $warnBytes = [long]0; $errorBytes = [long]0
         $c.ClearButton.Enabled = $false
     } else {
-        $summaryText = '占用 ' + (Format-UpdateLogSize -Bytes $summary.TotalBytes)
-        if ($summary.Earliest) { $summaryText += '，最早记录于 ' + $summary.Earliest.ToString('yyyy-MM-dd HH:mm') }
+        $summaryText = (T '占用 ') + (Format-UpdateLogSize -Bytes $summary.TotalBytes)
+        if ($summary.Earliest) { $summaryText += (T '，最早记录于 ') + $summary.Earliest.ToString('yyyy-MM-dd HH:mm') }
         $summaryText += '。'
-        if ($summary.Error) { $summaryText += ' 读取警告: ' + $summary.Error }
+        if ($summary.Error) { $summaryText += (T ' 读取警告: ') + $summary.Error }
         $c.SummaryLabel.Text = $summaryText
         $infoBytes = [long]$summary.InfoBytes
         $warnBytes = [long]$summary.WarnBytes
         $errorBytes = [long]$summary.ErrorBytes
         $c.ClearButton.Enabled = [bool]($summary.TotalBytes -gt 0)
     }
-    $c.InfoLegend.Text = '■ 信息 ' + (Format-UpdateLogSize -Bytes $infoBytes)
-    $c.WarnLegend.Text = '■ 警告 ' + (Format-UpdateLogSize -Bytes $warnBytes)
-    $c.ErrorLegend.Text = '■ 错误 ' + (Format-UpdateLogSize -Bytes $errorBytes)
+    $c.InfoLegend.Text = (T '■ 信息 ') + (Format-UpdateLogSize -Bytes $infoBytes)
+    $c.WarnLegend.Text = (T '■ 警告 ') + (Format-UpdateLogSize -Bytes $warnBytes)
+    $c.ErrorLegend.Text = (T '■ 错误 ') + (Format-UpdateLogSize -Bytes $errorBytes)
     $barWidth = 560
     $total = [double]($infoBytes + $warnBytes + $errorBytes)
     if ($total -le 0) {
@@ -2184,7 +2262,7 @@ function Update-UiAfterDataDirectoryChange {
     try { Update-UiState } catch { }
     Update-DataHistoryUi
     if ($Migration -and $Migration.OldDataRetainedReason) {
-        Show-UiMessage ('程序数据目录已切换，但旧数据目录未清理：' + [Environment]::NewLine + [string]$Migration.OldDataRetainedReason + [Environment]::NewLine + [Environment]::NewLine + '新目录：' + [string]$Migration.NewDataDir + [Environment]::NewLine + '旧数据保留在：' + [string]$Migration.OldDataDir) 'WinUpdateLock - 数据与历史' 'Warning'
+        Show-UiMessage ((T '程序数据目录已切换，但旧数据目录未清理：') + [Environment]::NewLine + [string]$Migration.OldDataRetainedReason + [Environment]::NewLine + [Environment]::NewLine + (T '新目录：') + [string]$Migration.NewDataDir + [Environment]::NewLine + (T '旧数据保留在：') + [string]$Migration.OldDataDir) (T 'WinUpdateLock - 数据与历史') 'Warning'
     }
 }
 
@@ -2193,7 +2271,7 @@ function Show-DataHistoryDialog {
     if ($script:DataHistoryDialog) { return }
     $dlg = New-Object System.Windows.Forms.Form
     $script:DataHistoryDialog = $dlg
-    $dlg.Text = 'WinUpdateLock 数据与历史'
+    $dlg.Text = (T 'WinUpdateLock 数据与历史')
     $dlg.ClientSize = New-Object System.Drawing.Size(640, 550)
     $dlg.StartPosition = 'CenterParent'
     $dlg.FormBorderStyle = 'FixedDialog'
@@ -2205,14 +2283,14 @@ function Show-DataHistoryDialog {
     $dlg.Icon = $script:AppIcon
 
     $info = New-Object System.Windows.Forms.Label
-    $info.Text = '数据与历史 — 以下操作会立即生效。'
+    $info.Text = (T '数据与历史 — 以下操作会立即生效。')
     $info.Location = New-Object System.Drawing.Point(20, 14)
     $info.AutoSize = $true
     $info.ForeColor = $script:UiPalette.SecondaryText
     $dlg.Controls.Add($info)
 
     $dataGroup = New-Object WulUi.CardPanel
-    $dataGroup.Title = '程序数据目录'
+    $dataGroup.Title = (T '程序数据目录')
     $dataGroup.Location = New-Object System.Drawing.Point(16, 42)
     $dataGroup.Size = New-Object System.Drawing.Size(608, 146)
     $dataGroup.BackColor = $script:UiPalette.Background
@@ -2235,7 +2313,7 @@ function Show-DataHistoryDialog {
 
     $dataOpenBtn = New-Object WulUi.FlatButton
     $dataOpenBtn.Name = 'DataRootOpen'
-    $dataOpenBtn.Text = '打开'
+    $dataOpenBtn.Text = (T '打开')
     $dataOpenBtn.Location = New-Object System.Drawing.Point(346, 22)
     $dataOpenBtn.Size = New-Object System.Drawing.Size(58, 28)
     Set-UiButtonStyle -Button $dataOpenBtn -Style 'Secondary' -ParentColor $script:UiPalette.Surface
@@ -2243,7 +2321,7 @@ function Show-DataHistoryDialog {
 
     $dataChangeBtn = New-Object WulUi.FlatButton
     $dataChangeBtn.Name = 'DataRootChange'
-    $dataChangeBtn.Text = '更改...'
+    $dataChangeBtn.Text = (T '更改...')
     $dataChangeBtn.Location = New-Object System.Drawing.Point(410, 22)
     $dataChangeBtn.Size = New-Object System.Drawing.Size(72, 28)
     Set-UiButtonStyle -Button $dataChangeBtn -Style 'Secondary' -ParentColor $script:UiPalette.Surface
@@ -2251,14 +2329,14 @@ function Show-DataHistoryDialog {
 
     $dataResetBtn = New-Object WulUi.FlatButton
     $dataResetBtn.Name = 'DataRootReset'
-    $dataResetBtn.Text = '恢复默认'
+    $dataResetBtn.Text = (T '恢复默认')
     $dataResetBtn.Location = New-Object System.Drawing.Point(488, 22)
     $dataResetBtn.Size = New-Object System.Drawing.Size(86, 28)
     Set-UiButtonStyle -Button $dataResetBtn -Style 'Secondary' -ParentColor $script:UiPalette.Surface
     $dataGroup.Controls.Add($dataResetBtn)
 
     $dataDesc = New-Object System.Windows.Forms.Label
-    $dataDesc.Text = '备份、设置、自动查找缓存、更新备份、任务临时文件和图标；日志默认也在这里。' + [Environment]::NewLine + '仅支持本地固定 NTFS/ReFS 磁盘上的空文件夹；更改时整体移动并校验。'
+    $dataDesc.Text = (T '备份、设置、自动查找缓存、更新备份、任务临时文件和图标；日志默认也在这里。') + [Environment]::NewLine + (T '仅支持本地固定 NTFS/ReFS 磁盘上的空文件夹；更改时整体移动并校验。')
     $dataDesc.Location = New-Object System.Drawing.Point(16, 68)
     $dataDesc.AutoSize = $true
     $dataDesc.MaximumSize = New-Object System.Drawing.Size(570, 0)
@@ -2275,7 +2353,7 @@ function Show-DataHistoryDialog {
     $dataGroup.Controls.Add($dataDefaultLabel)
 
     $locationGroup = New-Object WulUi.CardPanel
-    $locationGroup.Title = '日志保存位置'
+    $locationGroup.Title = (T '日志保存位置')
     $locationGroup.Location = New-Object System.Drawing.Point(16, 200)
     $locationGroup.Size = New-Object System.Drawing.Size(608, 120)
     $locationGroup.BackColor = $script:UiPalette.Background
@@ -2298,7 +2376,7 @@ function Show-DataHistoryDialog {
 
     $openBtn = New-Object WulUi.FlatButton
     $openBtn.Name = 'HistoryOpen'
-    $openBtn.Text = '打开'
+    $openBtn.Text = (T '打开')
     $openBtn.Location = New-Object System.Drawing.Point(346, 24)
     $openBtn.Size = New-Object System.Drawing.Size(58, 28)
     Set-UiButtonStyle -Button $openBtn -Style 'Secondary' -ParentColor $script:UiPalette.Surface
@@ -2306,7 +2384,7 @@ function Show-DataHistoryDialog {
 
     $changeBtn = New-Object WulUi.FlatButton
     $changeBtn.Name = 'HistoryChange'
-    $changeBtn.Text = '更改...'
+    $changeBtn.Text = (T '更改...')
     $changeBtn.Location = New-Object System.Drawing.Point(410, 24)
     $changeBtn.Size = New-Object System.Drawing.Size(72, 28)
     Set-UiButtonStyle -Button $changeBtn -Style 'Secondary' -ParentColor $script:UiPalette.Surface
@@ -2314,14 +2392,14 @@ function Show-DataHistoryDialog {
 
     $resetBtn = New-Object WulUi.FlatButton
     $resetBtn.Name = 'HistoryReset'
-    $resetBtn.Text = '恢复默认'
+    $resetBtn.Text = (T '恢复默认')
     $resetBtn.Location = New-Object System.Drawing.Point(488, 24)
     $resetBtn.Size = New-Object System.Drawing.Size(86, 28)
     Set-UiButtonStyle -Button $resetBtn -Style 'Secondary' -ParentColor $script:UiPalette.Surface
     $locationGroup.Controls.Add($resetBtn)
 
     $locationDesc = New-Object System.Windows.Forms.Label
-    $locationDesc.Text = '操作日志 update-lock.log 可单独存放；更改或恢复默认时会把现有日志一起移动。'
+    $locationDesc.Text = (T '操作日志 update-lock.log 可单独存放；更改或恢复默认时会把现有日志一起移动。')
     $locationDesc.Location = New-Object System.Drawing.Point(16, 82)
     $locationDesc.AutoSize = $true
     $locationDesc.MaximumSize = New-Object System.Drawing.Size(570, 0)
@@ -2329,7 +2407,7 @@ function Show-DataHistoryDialog {
     $locationGroup.Controls.Add($locationDesc)
 
     $historyGroup = New-Object WulUi.CardPanel
-    $historyGroup.Title = '已保存的历史'
+    $historyGroup.Title = (T '已保存的历史')
     $historyGroup.Location = New-Object System.Drawing.Point(16, 332)
     $historyGroup.Size = New-Object System.Drawing.Size(608, 160)
     $historyGroup.BackColor = $script:UiPalette.Background
@@ -2351,7 +2429,7 @@ function Show-DataHistoryDialog {
 
     $clearBtn = New-Object WulUi.FlatButton
     $clearBtn.Name = 'HistoryClear'
-    $clearBtn.Text = '清除'
+    $clearBtn.Text = (T '清除')
     $clearBtn.Location = New-Object System.Drawing.Point(518, 22)
     $clearBtn.Size = New-Object System.Drawing.Size(66, 28)
     Set-UiButtonStyle -Button $clearBtn -Style 'Danger' -ParentColor $script:UiPalette.Surface
@@ -2394,7 +2472,7 @@ function Show-DataHistoryDialog {
     $historyGroup.Controls.Add($errorLegend)
 
     $historyDesc = New-Object System.Windows.Forms.Label
-    $historyDesc.Text = '操作历史来自 update-lock.log；清除只删除日志文件，不会影响 Windows 更新备份、设置文件或锁定状态。'
+    $historyDesc.Text = (T '操作历史来自 update-lock.log；清除只删除日志文件，不会影响 Windows 更新备份、设置文件或锁定状态。')
     $historyDesc.Location = New-Object System.Drawing.Point(16, 112)
     $historyDesc.AutoSize = $true
     $historyDesc.MaximumSize = New-Object System.Drawing.Size(570, 0)
@@ -2407,7 +2485,7 @@ function Show-DataHistoryDialog {
 
     $closeBtn = New-Object WulUi.FlatButton
     $closeBtn.Name = 'HistoryClose'
-    $closeBtn.Text = '关闭'
+    $closeBtn.Text = (T '关闭')
     $closeBtn.Location = New-Object System.Drawing.Point(532, 504)
     $closeBtn.Size = New-Object System.Drawing.Size(84, 32)
     Set-UiButtonStyle -Button $closeBtn -Style 'Secondary'
@@ -2437,30 +2515,30 @@ function Show-DataHistoryDialog {
     $dataOpenBtn.Add_Click({
         try {
             if (-not (Test-Path -LiteralPath $script:DataDir -PathType Container)) {
-                Show-UiMessage ('程序数据目录不存在: ' + $script:DataDir) 'WinUpdateLock - 数据与历史' 'Error'
+                Show-UiMessage ((T '程序数据目录不存在: ') + $script:DataDir) (T 'WinUpdateLock - 数据与历史') 'Error'
                 return
             }
             Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $script:DataDir + '"')
-        } catch { Show-UiMessage ('打开程序数据目录失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error' }
+        } catch { Show-UiMessage ((T '打开程序数据目录失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error' }
     })
 
     $dataChangeBtn.Add_Click({
         $folderDlg = New-Object System.Windows.Forms.FolderBrowserDialog
         try {
-            $folderDlg.Description = '选择新的 WinUpdateLock 程序数据目录（请选择一个空文件夹）'
+            $folderDlg.Description = (T '选择新的 WinUpdateLock 程序数据目录（请选择一个空文件夹）')
             $folderDlg.SelectedPath = $script:DataDir
             $folderDlg.ShowNewFolderButton = $true
             if ($folderDlg.ShowDialog($script:DataHistoryDialog) -ne [System.Windows.Forms.DialogResult]::OK) { return }
             $newDir = [string]$folderDlg.SelectedPath
             if (-not $newDir -or $newDir.Equals($script:DataDir, [System.StringComparison]::OrdinalIgnoreCase)) { return }
             $confirm = [System.Windows.Forms.MessageBox]::Show(
-                ('更改 WinUpdateLock 程序数据目录？' + [Environment]::NewLine + [Environment]::NewLine +
-                 '从：' + $script:DataDir + [Environment]::NewLine +
-                 '到：' + $newDir + [Environment]::NewLine + [Environment]::NewLine +
-                 '将整体移动备份、设置、自动查找缓存、应用更新备份、日志（若日志在数据目录内）和启动器图标。' + [Environment]::NewLine +
-                 '新目录必须为空，并仅允许 Administrators 和 SYSTEM 写入；该磁盘之后必须始终可用。' + [Environment]::NewLine + [Environment]::NewLine +
-                 '继续？'),
-                'WinUpdateLock - 数据与历史',
+                ((T '更改 WinUpdateLock 程序数据目录？') + [Environment]::NewLine + [Environment]::NewLine +
+                 (T '从：') + $script:DataDir + [Environment]::NewLine +
+                 (T '到：') + $newDir + [Environment]::NewLine + [Environment]::NewLine +
+                 (T '将整体移动备份、设置、自动查找缓存、应用更新备份、日志（若日志在数据目录内）和启动器图标。') + [Environment]::NewLine +
+                 (T '新目录必须为空，并仅允许 Administrators 和 SYSTEM 写入；该磁盘之后必须始终可用。') + [Environment]::NewLine + [Environment]::NewLine +
+                 (T '继续？')),
+                (T 'WinUpdateLock - 数据与历史'),
                 [System.Windows.Forms.MessageBoxButtons]::YesNo,
                 [System.Windows.Forms.MessageBoxIcon]::Warning)
             if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
@@ -2470,12 +2548,12 @@ function Show-DataHistoryDialog {
                 $migration = Set-UpdateDataDirectory -NewDir $newDir
                 Update-UiAfterDataDirectoryChange -Migration $migration
             } catch {
-                Show-UiMessage ('更改程序数据目录失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error'
+                Show-UiMessage ((T '更改程序数据目录失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error'
             } finally {
                 $script:DataHistoryDialog.UseWaitCursor = $false
             }
         } catch {
-            Show-UiMessage ('更改程序数据目录失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error'
+            Show-UiMessage ((T '更改程序数据目录失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error'
         } finally { try { $folderDlg.Dispose() } catch { } }
     })
 
@@ -2484,13 +2562,13 @@ function Show-DataHistoryDialog {
         try {
             $target = [string]$script:DefaultDataDir
             $confirm = [System.Windows.Forms.MessageBox]::Show(
-                ('恢复默认程序数据目录？' + [Environment]::NewLine + [Environment]::NewLine +
-                 '从：' + $script:DataDir + [Environment]::NewLine +
-                 '到：' + $target + [Environment]::NewLine + [Environment]::NewLine +
-                 '备份、设置、自动查找缓存和图标会一起移动；日志若位于当前数据目录内也会一起移动。' + [Environment]::NewLine +
-                 '完成后会移除自定义数据目录并恢复 ProgramData 默认位置。' + [Environment]::NewLine + [Environment]::NewLine +
-                 '继续？'),
-                'WinUpdateLock - 数据与历史',
+                ((T '恢复默认程序数据目录？') + [Environment]::NewLine + [Environment]::NewLine +
+                 (T '从：') + $script:DataDir + [Environment]::NewLine +
+                 (T '到：') + $target + [Environment]::NewLine + [Environment]::NewLine +
+                 (T '备份、设置、自动查找缓存和图标会一起移动；日志若位于当前数据目录内也会一起移动。') + [Environment]::NewLine +
+                 (T '完成后会移除自定义数据目录并恢复 ProgramData 默认位置。') + [Environment]::NewLine + [Environment]::NewLine +
+                 (T '继续？')),
+                (T 'WinUpdateLock - 数据与历史'),
                 [System.Windows.Forms.MessageBoxButtons]::YesNo,
                 [System.Windows.Forms.MessageBoxIcon]::Question)
             if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
@@ -2500,12 +2578,12 @@ function Show-DataHistoryDialog {
                 $migration = Set-UpdateDataDirectory -NewDir $target
                 Update-UiAfterDataDirectoryChange -Migration $migration
             } catch {
-                Show-UiMessage ('恢复默认程序数据目录失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error'
+                Show-UiMessage ((T '恢复默认程序数据目录失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error'
             } finally {
                 $script:DataHistoryDialog.UseWaitCursor = $false
             }
         } catch {
-            Show-UiMessage ('恢复默认程序数据目录失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error'
+            Show-UiMessage ((T '恢复默认程序数据目录失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error'
         }
     })
 
@@ -2513,13 +2591,13 @@ function Show-DataHistoryDialog {
         try {
             if (-not (Test-Path -LiteralPath $script:LogDir)) { New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null }
             Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $script:LogDir + '"')
-        } catch { Show-UiMessage ('打开保存位置失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error' }
+        } catch { Show-UiMessage ((T '打开保存位置失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error' }
     })
 
     $changeBtn.Add_Click({
         $folderDlg = New-Object System.Windows.Forms.FolderBrowserDialog
         try {
-            $folderDlg.Description = '选择 WinUpdateLock 操作历史的保存位置'
+            $folderDlg.Description = (T '选择 WinUpdateLock 操作历史的保存位置')
             $folderDlg.SelectedPath = $script:LogDir
             $folderDlg.ShowNewFolderButton = $true
             if ($folderDlg.ShowDialog($script:DataHistoryDialog) -ne [System.Windows.Forms.DialogResult]::OK) { return }
@@ -2528,11 +2606,11 @@ function Show-DataHistoryDialog {
             try {
                 $saved = Set-UpdateLogDirectory -NewDir $newDir
                 $script:Settings = $saved
-                Write-AppLog ('已更改操作历史保存位置: ' + $saved.LogDir)
+                Write-AppLog ((T '已更改操作历史保存位置: ') + $saved.LogDir)
                 Update-LogPathUi
                 try { Update-UiState } catch { }
                 Update-DataHistoryUi
-            } catch { Show-UiMessage ('更改保存位置失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error' }
+            } catch { Show-UiMessage ((T '更改保存位置失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error' }
         } finally { try { $folderDlg.Dispose() } catch { } }
     })
 
@@ -2542,19 +2620,19 @@ function Show-DataHistoryDialog {
             if ([string]$script:LogDir -ne $defaultDir) {
                 $saved = Set-UpdateLogDirectory -NewDir $defaultDir
                 $script:Settings = $saved
-                Write-AppLog ('已恢复默认操作历史保存位置: ' + $saved.LogDir)
+                Write-AppLog ((T '已恢复默认操作历史保存位置: ') + $saved.LogDir)
                 Update-LogPathUi
                 try { Update-UiState } catch { }
                 Update-DataHistoryUi
             }
-        } catch { Show-UiMessage ('恢复默认保存位置失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error' }
+        } catch { Show-UiMessage ((T '恢复默认保存位置失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error' }
     })
 
     $clearBtn.Add_Click({
         if (-not $script:LogFile -or -not (Test-Path -LiteralPath $script:LogFile -PathType Leaf)) { Update-DataHistoryUi; return }
         $answer = [System.Windows.Forms.MessageBox]::Show(
-            ('清除已保存的操作历史？' + [Environment]::NewLine + [Environment]::NewLine + '将删除日志文件：' + [Environment]::NewLine + $script:LogFile + [Environment]::NewLine + [Environment]::NewLine + 'Windows 更新备份、设置文件和锁定状态不会受影响。此操作不可撤销。'),
-            'WinUpdateLock - 数据与历史',
+            ((T '清除已保存的操作历史？') + [Environment]::NewLine + [Environment]::NewLine + (T '将删除日志文件：') + [Environment]::NewLine + $script:LogFile + [Environment]::NewLine + [Environment]::NewLine + (T 'Windows 更新备份、设置文件和锁定状态不会受影响。此操作不可撤销。')),
+            (T 'WinUpdateLock - 数据与历史'),
             [System.Windows.Forms.MessageBoxButtons]::YesNo,
             [System.Windows.Forms.MessageBoxIcon]::Warning)
         if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
@@ -2562,7 +2640,7 @@ function Show-DataHistoryDialog {
             Clear-UpdateLogFile -Path $script:LogFile
             try { Update-UiState } catch { }
             Update-DataHistoryUi
-        } catch { Show-UiMessage ('清除操作历史失败: ' + $_.Exception.Message) 'WinUpdateLock - 数据与历史' 'Error' }
+        } catch { Show-UiMessage ((T '清除操作历史失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error' }
     })
 
     $closeBtn.Add_Click({
@@ -2586,95 +2664,95 @@ function Show-DataHistoryDialog {
 
 function Get-UpdateUiStateText {
     param([string]$State)
-    if ($State -eq 'Locked') { return '已锁定（Windows 更新已停用）' }
-    if ($State -eq 'Unlocked') { return '未锁定（Windows 更新正常运转）' }
-    return '混合状态（部分锁定，建议修复）'
+    if ($State -eq 'Locked') { return (T '已锁定（Windows 更新已停用）') }
+    if ($State -eq 'Unlocked') { return (T '未锁定（Windows 更新正常运转）') }
+    return (T '混合状态（部分锁定，建议修复）')
 }
 
 function Get-UpdateRepairModeText {
     param([string]$Mode)
     switch ($Mode) {
-        'Reapply' { return '重新应用锁定并保留现有备份' }
-        'Rebuild' { return '先永久解锁恢复 Windows 默认，再重新锁定并建立新备份' }
-        'Relock' { return '重新锁定并建立新备份' }
-        default { return '无需修复' }
+        'Reapply' { return (T '重新应用锁定并保留现有备份') }
+        'Rebuild' { return (T '先永久解锁恢复 Windows 默认，再重新锁定并建立新备份') }
+        'Relock' { return (T '重新锁定并建立新备份') }
+        default { return (T '无需修复') }
     }
 }
 
 function Format-UpdateDiscoveryReport {
     param($Diagnostics)
-    if (-not $Diagnostics) { return '尚未诊断。' }
+    if (-not $Diagnostics) { return (T '尚未诊断。') }
     $d = $Diagnostics.Discovery
     if (-not $d) {
-        $msg = '自动查找不可用。'
+        $msg = (T '自动查找不可用。')
         if ($Diagnostics.DiscoveryError) { $msg += [Environment]::NewLine + [Environment]::NewLine + [string]$Diagnostics.DiscoveryError }
         return $msg
     }
     $lines = New-Object System.Collections.Generic.List[string]
-    [void]$lines.Add('自动查找已扫描 Windows 更新相关服务、计划任务和策略。')
+    [void]$lines.Add((T '自动查找已扫描 Windows 更新相关服务、计划任务和策略。'))
     [void]$lines.Add('')
     $services = @($d.Services)
     $extraServices = @($services | Where-Object { -not $_.IsBaseline })
-    [void]$lines.Add('服务：共 ' + $services.Count + ' 个（额外 ' + $extraServices.Count + ' 个）')
-    foreach ($s in $extraServices) { [void]$lines.Add('  额外服务：' + [string]$s.Name + '（' + [string]$s.StartType + '）') }
+    [void]$lines.Add((T '服务：共 ') + $services.Count + (T ' 个（额外 ') + $extraServices.Count + (T ' 个）'))
+    foreach ($s in $extraServices) { [void]$lines.Add((T '  额外服务：') + [string]$s.Name + '（' + [string]$s.StartType + '）') }
     $tasks = @($d.Tasks)
     $baselineTasks = @($tasks | Where-Object { $_.IsBaseline })
     $extraTasks = @($tasks | Where-Object { -not $_.IsBaseline })
-    [void]$lines.Add('计划任务：共 ' + $tasks.Count + ' 个（内置 ' + $baselineTasks.Count + ' 个，额外 ' + $extraTasks.Count + ' 个）')
-    foreach ($t in $extraTasks) { [void]$lines.Add('  额外任务：' + [string]$t.TaskPath + [string]$t.TaskName + '（' + [string]$t.State + '）') }
+    [void]$lines.Add((T '计划任务：共 ') + $tasks.Count + (T ' 个（内置 ') + $baselineTasks.Count + (T ' 个，额外 ') + $extraTasks.Count + (T ' 个）'))
+    foreach ($t in $extraTasks) { [void]$lines.Add((T '  额外任务：') + [string]$t.TaskPath + [string]$t.TaskName + '（' + [string]$t.State + '）') }
     $policies = @($d.Policies)
     $extraPolicies = @($policies | Where-Object { -not $_.IsBaseline })
-    [void]$lines.Add('策略：共 ' + $policies.Count + ' 个（额外 ' + $extraPolicies.Count + ' 个；额外策略仅展示，不自动改写）')
-    foreach ($p in $extraPolicies) { [void]$lines.Add('  额外策略：' + [string]$p.Name + ' = ' + [string]$p.Value) }
-    if ($extraServices.Count -eq 0 -and $extraTasks.Count -eq 0 -and $extraPolicies.Count -eq 0) { [void]$lines.Add('没有发现额外的更新组件。') }
+    [void]$lines.Add((T '策略：共 ') + $policies.Count + (T ' 个（额外 ') + $extraPolicies.Count + (T ' 个；额外策略仅展示，不自动改写）'))
+    foreach ($p in $extraPolicies) { [void]$lines.Add((T '  额外策略：') + [string]$p.Name + ' = ' + [string]$p.Value) }
+    if ($extraServices.Count -eq 0 -and $extraTasks.Count -eq 0 -and $extraPolicies.Count -eq 0) { [void]$lines.Add((T '没有发现额外的更新组件。')) }
     if (-not $d.Complete) {
         [void]$lines.Add('')
-        [void]$lines.Add('注意：本次自动查找不完整。需要管理员权限，并确保服务注册表、策略树和任务计划程序目录可访问；自动修复会被禁用，锁定/更新模式会保留上一次完整查找到的目标。')
+        [void]$lines.Add((T '注意：本次自动查找不完整。需要管理员权限，并确保服务注册表、策略树和任务计划程序目录可访问；自动修复会被禁用，锁定/更新模式会保留上一次完整查找到的目标。'))
     } elseif (-not ($d.PSObject.Properties['Saved'] -and [bool]$d.Saved)) {
         [void]$lines.Add('')
-        [void]$lines.Add('注意：本次自动查找结果未能保存到 discovery.json；自动修复会被禁用，后续进程可能仍使用旧目标。')
+        [void]$lines.Add((T '注意：本次自动查找结果未能保存到 discovery.json；自动修复会被禁用，后续进程可能仍使用旧目标。'))
     }
     $errors = @($d.Errors)
     if ($errors.Count -gt 0) {
         [void]$lines.Add('')
-        [void]$lines.Add('查找提示：')
+        [void]$lines.Add((T '查找提示：'))
         foreach ($e in ($errors | Select-Object -First 5)) { [void]$lines.Add('  · ' + [string]$e) }
     }
     [void]$lines.Add('')
-    [void]$lines.Add('新发现的额外任务和服务会自动纳入发现后的锁定/修复目标；内置服务、任务和锁定策略仍按原规则处理。')
+    [void]$lines.Add((T '新发现的额外任务和服务会自动纳入发现后的锁定/修复目标；内置服务、任务和锁定策略仍按原规则处理。'))
     return ($lines -join [Environment]::NewLine)
 }
 
 function Format-UpdateDiagnosticsReport {
     param($Diagnostics)
-    if (-not $Diagnostics) { return '尚未诊断。' }
+    if (-not $Diagnostics) { return (T '尚未诊断。') }
     $lines = New-Object System.Collections.Generic.List[string]
-    [void]$lines.Add('当前状态：' + (Get-UpdateUiStateText -State ([string]$Diagnostics.State)))
-    $adminText = '否'
-    if ($Diagnostics.IsAdmin) { $adminText = '是' }
-    [void]$lines.Add('管理员权限：' + $adminText)
-    $backupText = '缺失、损坏或不完整'
-    if ($Diagnostics.BackupValid) { $backupText = '完整可用' }
-    [void]$lines.Add('备份文件：' + $backupText)
-    if ($Diagnostics.UpdateMode) { [void]$lines.Add('更新模式：进行中（完成或取消更新后才能修复）') }
+    [void]$lines.Add((T '当前状态：') + (Get-UpdateUiStateText -State ([string]$Diagnostics.State)))
+    $adminText = (T '否')
+    if ($Diagnostics.IsAdmin) { $adminText = (T '是') }
+    [void]$lines.Add((T '管理员权限：') + $adminText)
+    $backupText = (T '缺失、损坏或不完整')
+    if ($Diagnostics.BackupValid) { $backupText = (T '完整可用') }
+    [void]$lines.Add((T '备份文件：') + $backupText)
+    if ($Diagnostics.UpdateMode) { [void]$lines.Add((T '更新模式：进行中（完成或取消更新后才能修复）')) }
     [void]$lines.Add('')
     $sc = $Diagnostics.SelfCheck
     if ($sc -and $sc.Healthy) {
-        [void]$lines.Add('自检结果：通过，未发现问题。')
+        [void]$lines.Add((T '自检结果：通过，未发现问题。'))
     } elseif ($sc) {
-        [void]$lines.Add('发现问题（' + [int]$sc.IssueCount + '）：')
+        [void]$lines.Add((T '发现问题（') + [int]$sc.IssueCount + '）：')
         foreach ($issue in @($sc.Issues)) { [void]$lines.Add('  · ' + [string]$issue) }
     } else {
-        [void]$lines.Add('自检结果不可用。')
+        [void]$lines.Add((T '自检结果不可用。'))
     }
     [void]$lines.Add('')
     if ($Diagnostics.Repairable) {
-        [void]$lines.Add('修复方式：' + (Get-UpdateRepairModeText -Mode ([string]$Diagnostics.RepairMode)) + '。')
-        [void]$lines.Add('点击“修复...”会按上述方式执行，完成后重新校验。')
+        [void]$lines.Add((T '修复方式：') + (Get-UpdateRepairModeText -Mode ([string]$Diagnostics.RepairMode)) + '。')
+        [void]$lines.Add((T '点击“修复...”会按上述方式执行，完成后重新校验。'))
     } else {
-        [void]$lines.Add('修复提示：' + [string]$Diagnostics.RepairBlockedReason)
+        [void]$lines.Add((T '修复提示：') + [string]$Diagnostics.RepairBlockedReason)
     }
-    try { [void]$lines.Add('诊断时间：' + ([datetime]$Diagnostics.CheckedAt).ToString('yyyy-MM-dd HH:mm:ss')) } catch { }
+    try { [void]$lines.Add((T '诊断时间：') + ([datetime]$Diagnostics.CheckedAt).ToString('yyyy-MM-dd HH:mm:ss')) } catch { }
     return ($lines -join [Environment]::NewLine)
 }
 
@@ -2684,12 +2762,12 @@ function Update-DiagnosticsDialogView {
     if (-not $c) { return }
     $script:DiagnosticsLast = $Diagnostics
     if (-not $Diagnostics) {
-        $text = '诊断失败。'
-        if ($ErrorMessage) { $text = '诊断失败：' + $ErrorMessage }
+        $text = (T '诊断失败。')
+        if ($ErrorMessage) { $text = (T '诊断失败：') + $ErrorMessage }
         try {
             $c.AutoFindBox.Text = $text
             $c.DiagnosticsBox.Text = $text
-            $c.StatusLabel.Text = '诊断失败'
+            $c.StatusLabel.Text = (T '诊断失败')
             $c.StatusLabel.ForeColor = $script:UiPalette.Danger
             $c.StatusCard.AccentColor = $script:UiPalette.Danger
             $c.RepairButton.Enabled = $false
@@ -2697,8 +2775,8 @@ function Update-DiagnosticsDialogView {
         } catch { }
         return
     }
-    try { $c.AutoFindBox.Text = (Format-UpdateDiscoveryReport -Diagnostics $Diagnostics) } catch { $c.AutoFindBox.Text = ('格式化自动查找结果失败: ' + $_.Exception.Message) }
-    try { $c.DiagnosticsBox.Text = (Format-UpdateDiagnosticsReport -Diagnostics $Diagnostics) } catch { $c.DiagnosticsBox.Text = ('格式化诊断结果失败: ' + $_.Exception.Message) }
+    try { $c.AutoFindBox.Text = (Format-UpdateDiscoveryReport -Diagnostics $Diagnostics) } catch { $c.AutoFindBox.Text = ((T '格式化自动查找结果失败: ') + $_.Exception.Message) }
+    try { $c.DiagnosticsBox.Text = (Format-UpdateDiagnosticsReport -Diagnostics $Diagnostics) } catch { $c.DiagnosticsBox.Text = ((T '格式化诊断结果失败: ') + $_.Exception.Message) }
     try {
         $state = [string]$Diagnostics.State
         $stateColor = $script:UiPalette.Danger
@@ -2720,11 +2798,11 @@ function Update-DiagnosticsDialogData {
     try {
         $c.ScanButton.Enabled = $false
         $c.RepairButton.Enabled = $false
-        $c.StatusLabel.Text = '正在自动查找与诊断...'
+        $c.StatusLabel.Text = (T '正在自动查找与诊断...')
         $c.StatusLabel.ForeColor = $script:UiPalette.Accent
         $c.StatusCard.AccentColor = $script:UiPalette.Accent
-        $c.AutoFindBox.Text = '正在自动查找 Windows 更新相关服务、计划任务和策略...'
-        $c.DiagnosticsBox.Text = '正在检查锁定状态、策略、ACL 和备份...'
+        $c.AutoFindBox.Text = (T '正在自动查找 Windows 更新相关服务、计划任务和策略...')
+        $c.DiagnosticsBox.Text = (T '正在检查锁定状态、策略、ACL 和备份...')
         if ($c.Dialog) { $c.Dialog.UseWaitCursor = $true }
     } catch { }
     try {
@@ -2743,7 +2821,7 @@ function Show-DiagnosticsDialog {
     $script:DiagnosticsLast = $null
     $dlg = New-Object System.Windows.Forms.Form
     $script:DiagnosticsDialog = $dlg
-    $dlg.Text = 'WinUpdateLock 诊断与修复'
+    $dlg.Text = (T 'WinUpdateLock 诊断与修复')
     $dlg.ClientSize = New-Object System.Drawing.Size(700, 600)
     $dlg.StartPosition = 'CenterParent'
     $dlg.FormBorderStyle = 'FixedDialog'
@@ -2759,7 +2837,7 @@ function Show-DiagnosticsDialog {
     $script:DiagnosticsUiControls = $controls
 
     $info = New-Object System.Windows.Forms.Label
-    $info.Text = '自动查找 Windows 更新相关服务/任务/策略，并检查锁定状态；可自动修复漂移。'
+    $info.Text = (T '自动查找 Windows 更新相关服务/任务/策略，并检查锁定状态；可自动修复漂移。')
     $info.Location = New-Object System.Drawing.Point(20, 14)
     $info.AutoSize = $true
     $info.ForeColor = $script:UiPalette.SecondaryText
@@ -2778,7 +2856,7 @@ function Show-DiagnosticsDialog {
     $controls.StatusCard = $statusCard
 
     $statusCaption = New-Object System.Windows.Forms.Label
-    $statusCaption.Text = '当前状态'
+    $statusCaption.Text = (T '当前状态')
     $statusCaption.Location = New-Object System.Drawing.Point(22, 10)
     $statusCaption.AutoSize = $true
     $statusCaption.BackColor = $script:UiPalette.Surface
@@ -2786,7 +2864,7 @@ function Show-DiagnosticsDialog {
     $statusCard.Controls.Add($statusCaption)
 
     $statusLabel = New-Object System.Windows.Forms.Label
-    $statusLabel.Text = '正在扫描...'
+    $statusLabel.Text = (T '正在扫描...')
     $statusLabel.Location = New-Object System.Drawing.Point(22, 28)
     $statusLabel.AutoSize = $true
     $statusLabel.BackColor = $script:UiPalette.Surface
@@ -2796,7 +2874,7 @@ function Show-DiagnosticsDialog {
     $controls.StatusLabel = $statusLabel
 
     $autoCard = New-Object WulUi.CardPanel
-    $autoCard.Title = '自动查找'
+    $autoCard.Title = (T '自动查找')
     $autoCard.Location = New-Object System.Drawing.Point(16, 124)
     $autoCard.Size = New-Object System.Drawing.Size(668, 164)
     $autoCard.BackColor = $script:UiPalette.Background
@@ -2819,12 +2897,12 @@ function Show-DiagnosticsDialog {
     $autoBox.BackColor = $script:UiPalette.SurfaceMuted
     $autoBox.ForeColor = $script:UiPalette.Text
     $autoBox.Font = Get-UiFont 8.5
-    $autoBox.Text = '正在准备自动查找...'
+    $autoBox.Text = (T '正在准备自动查找...')
     $autoCard.Controls.Add($autoBox)
     $controls.AutoFindBox = $autoBox
 
     $diagCard = New-Object WulUi.CardPanel
-    $diagCard.Title = '诊断与修复'
+    $diagCard.Title = (T '诊断与修复')
     $diagCard.Location = New-Object System.Drawing.Point(16, 298)
     $diagCard.Size = New-Object System.Drawing.Size(668, 242)
     $diagCard.BackColor = $script:UiPalette.Background
@@ -2847,13 +2925,13 @@ function Show-DiagnosticsDialog {
     $diagBox.BackColor = $script:UiPalette.SurfaceMuted
     $diagBox.ForeColor = $script:UiPalette.Text
     $diagBox.Font = Get-UiFont 8.5
-    $diagBox.Text = '正在诊断...'
+    $diagBox.Text = (T '正在诊断...')
     $diagCard.Controls.Add($diagBox)
     $controls.DiagnosticsBox = $diagBox
 
     $scanBtn = New-Object WulUi.FlatButton
     $scanBtn.Name = 'DiagnosticsScan'
-    $scanBtn.Text = '重新查找并诊断'
+    $scanBtn.Text = (T '重新查找并诊断')
     $scanBtn.Location = New-Object System.Drawing.Point(16, 556)
     $scanBtn.Size = New-Object System.Drawing.Size(152, 34)
     $scanBtn.Add_Click({ Update-DiagnosticsDialogData })
@@ -2863,7 +2941,7 @@ function Show-DiagnosticsDialog {
 
     $repairBtn = New-Object WulUi.FlatButton
     $repairBtn.Name = 'DiagnosticsRepair'
-    $repairBtn.Text = '修复...'
+    $repairBtn.Text = (T '修复...')
     $repairBtn.Location = New-Object System.Drawing.Point(476, 556)
     $repairBtn.Size = New-Object System.Drawing.Size(100, 34)
     $repairBtn.Enabled = $false
@@ -2871,8 +2949,8 @@ function Show-DiagnosticsDialog {
         $last = $script:DiagnosticsLast
         if (-not $last -or -not $last.Repairable) { return }
         $modeText = Get-UpdateRepairModeText -Mode ([string]$last.RepairMode)
-        $msg = '修复方式：' + $modeText + '。' + [Environment]::NewLine + [Environment]::NewLine + '自动发现的额外更新任务/服务也会纳入修复后的锁定。是否继续？'
-        $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'WinUpdateLock - 修复', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        $msg = (T '修复方式：') + $modeText + '。' + [Environment]::NewLine + [Environment]::NewLine + (T '自动发现的额外更新任务/服务也会纳入修复后的锁定。是否继续？')
+        $ans = [System.Windows.Forms.MessageBox]::Show($msg, (T 'WinUpdateLock - 修复'), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         $script:DiagnosticsResult = 'repair'
         if ($script:DiagnosticsDialog) {
@@ -2886,7 +2964,7 @@ function Show-DiagnosticsDialog {
 
     $closeBtn = New-Object WulUi.FlatButton
     $closeBtn.Name = 'DiagnosticsClose'
-    $closeBtn.Text = '关闭'
+    $closeBtn.Text = (T '关闭')
     $closeBtn.Location = New-Object System.Drawing.Point(584, 556)
     $closeBtn.Size = New-Object System.Drawing.Size(100, 34)
     $closeBtn.Add_Click({
@@ -2922,7 +3000,7 @@ function Invoke-DiagnosticsFromUi {
     if ($script:Busy -or (Test-UiModalActive)) { return }
     $action = 'close'
     try { $action = Show-DiagnosticsDialog }
-    catch { Show-UiMessage ('打开诊断窗口失败: ' + $_.Exception.Message) 'WinUpdateLock - 诊断与修复' 'Error'; return }
+    catch { Show-UiMessage ((T '打开诊断窗口失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 诊断与修复') 'Error'; return }
     try { Update-UiState } catch { }
     if ($action -eq 'repair') { Start-UpdateRepairFromUi }
 }
@@ -2931,7 +3009,7 @@ function Start-UpdateRepairFromUi {
     if ($script:Busy -or (Test-UiModalActive)) { return }
     Initialize-AppData
     Remove-Item -LiteralPath $script:RepairFile -Force -ErrorAction SilentlyContinue
-    Start-UiJob -Kind 'repair' -BusyText '正在修复 Windows 更新锁定...' -Arguments @($script:CorePath, $script:JobStatusFile, $script:RepairFile) -JobScript {
+    Start-UiJob -Kind 'repair' -BusyText (T '正在修复 Windows 更新锁定...') -Arguments @($script:CorePath, $script:JobStatusFile, $script:RepairFile) -JobScript {
         param($corePath, $statusFile, $repairFile)
         $err = ''
         $ok = $false
@@ -2951,34 +3029,34 @@ function Show-UpdateRepairResult {
         try { $result = Get-Content -LiteralPath $script:RepairFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
     }
     if (-not $result) {
-        Show-UiMessage '修复任务已结束，但没有读取到修复结果。请打开日志查看详情。' 'WinUpdateLock - 修复结果' 'Warning'
+        Show-UiMessage (T '修复任务已结束，但没有读取到修复结果。请打开日志查看详情。') (T 'WinUpdateLock - 修复结果') 'Warning'
         return
     }
     $lines = New-Object System.Collections.Generic.List[string]
-    if ($result.Success) { [void]$lines.Add('修复完成。') } else { [void]$lines.Add('修复未完全成功。') }
+    if ($result.Success) { [void]$lines.Add((T '修复完成。')) } else { [void]$lines.Add((T '修复未完全成功。')) }
     if ($result.Message) { [void]$lines.Add([string]$result.Message) }
-    if ($result.Mode -and $result.Mode -ne 'None') { [void]$lines.Add('修复方式：' + (Get-UpdateRepairModeText -Mode ([string]$result.Mode)) + '。') }
+    if ($result.Mode -and $result.Mode -ne 'None') { [void]$lines.Add((T '修复方式：') + (Get-UpdateRepairModeText -Mode ([string]$result.Mode)) + '。') }
     if ($result.StateBefore -or $result.StateAfter) {
         $beforeText = Get-UpdateUiStateText -State ([string]$result.StateBefore)
         $afterText = Get-UpdateUiStateText -State ([string]$result.StateAfter)
-        [void]$lines.Add('状态变化：' + $beforeText + ' → ' + $afterText)
+        [void]$lines.Add((T '状态变化：') + $beforeText + ' → ' + $afterText)
     }
     $actions = @($result.Actions)
     if ($actions.Count -gt 0) {
         [void]$lines.Add('')
-        [void]$lines.Add('已执行：')
+        [void]$lines.Add((T '已执行：'))
         foreach ($a in $actions) { [void]$lines.Add('  · ' + [string]$a) }
     }
     $remaining = @($result.RemainingIssues)
     if ($remaining.Count -gt 0) {
         [void]$lines.Add('')
-        [void]$lines.Add('仍存在的问题（' + $remaining.Count + ' 个）：')
+        [void]$lines.Add((T '仍存在的问题（') + $remaining.Count + (T ' 个）：'))
         foreach ($issue in $remaining) { [void]$lines.Add('  · ' + [string]$issue) }
     }
     Remove-Item -LiteralPath $script:RepairFile -Force -ErrorAction SilentlyContinue
     $icon = 'Information'
     if (-not $result.Success -or $remaining.Count -gt 0) { $icon = 'Warning' }
-    Show-UiMessage ($lines -join [Environment]::NewLine) 'WinUpdateLock - 修复结果' $icon
+    Show-UiMessage ($lines -join [Environment]::NewLine) (T 'WinUpdateLock - 修复结果') $icon
 }
 
 function Invoke-ToggleReminderFromUi {
@@ -2986,25 +3064,25 @@ function Invoke-ToggleReminderFromUi {
     $enabled = $false
     try { $enabled = Test-UpdateReminderEnabled } catch { }
     if ($enabled) {
-        $ans = [System.Windows.Forms.MessageBox]::Show('关闭每月更新提醒？' + [Environment]::NewLine + '将删除 WinUpdateLock-Reminder 计划任务。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        $ans = [System.Windows.Forms.MessageBox]::Show((T '关闭每月更新提醒？') + [Environment]::NewLine + (T '将删除 WinUpdateLock-Reminder 计划任务。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         try {
             Disable-UpdateReminder
-            Show-UiMessage '已关闭每月更新提醒。下一次提醒不会再出现。' 'WinUpdateLock - 每月更新提醒' 'Information'
+            Show-UiMessage (T '已关闭每月更新提醒。下一次提醒不会再出现。') (T 'WinUpdateLock - 每月更新提醒') 'Information'
         } catch {
-            Show-UiMessage ('关闭每月更新提醒失败: ' + $_.Exception.Message) 'WinUpdateLock - 每月更新提醒' 'Error'
+            Show-UiMessage ((T '关闭每月更新提醒失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 每月更新提醒') 'Error'
         }
     } else {
         $reminderDay = 1
         $reminderTime = '10:00'
         if ($script:Settings) { $reminderDay = [int]$script:Settings.ReminderDay; $reminderTime = [string]$script:Settings.ReminderTime }
-        $ans = [System.Windows.Forms.MessageBox]::Show('开启每月更新提醒？' + [Environment]::NewLine + '将创建 WinUpdateLock-Reminder 计划任务，每月 ' + $reminderDay + ' 日 ' + $reminderTime + ' 提醒你检查 Windows 更新（需要登录 Windows 时才会显示）。' + [Environment]::NewLine + '提醒中也会显示锁状态自检结果；时间可在“设置...”中修改。', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        $ans = [System.Windows.Forms.MessageBox]::Show((T '开启每月更新提醒？') + [Environment]::NewLine + (T '将创建 WinUpdateLock-Reminder 计划任务，每月 ') + $reminderDay + (T ' 日 ') + $reminderTime + (T ' 提醒你检查 Windows 更新（需要登录 Windows 时才会显示）。') + [Environment]::NewLine + (T '提醒中也会显示锁状态自检结果；时间可在“设置...”中修改。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         try {
             Enable-UpdateReminder -DayOfMonth $reminderDay -Time $reminderTime
-            Show-UiMessage ('已开启每月更新提醒：每月 ' + $reminderDay + ' 日 ' + $reminderTime + '（需要登录 Windows 时才会显示）。') 'WinUpdateLock - 每月更新提醒' 'Information'
+            Show-UiMessage ((T '已开启每月更新提醒：每月 ') + $reminderDay + (T ' 日 ') + $reminderTime + (T '（需要登录 Windows 时才会显示）。')) (T 'WinUpdateLock - 每月更新提醒') 'Information'
         } catch {
-            Show-UiMessage ('开启每月更新提醒失败: ' + $_.Exception.Message) 'WinUpdateLock - 每月更新提醒' 'Error'
+            Show-UiMessage ((T '开启每月更新提醒失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 每月更新提醒') 'Error'
         }
     }
     Update-UiState
@@ -3017,35 +3095,35 @@ function Show-MoreMenu {
     }
     $script:MoreMenu = New-Object System.Windows.Forms.ContextMenuStrip
     $checkItem = New-Object System.Windows.Forms.ToolStripMenuItem
-    $checkItem.Text = '检查软件更新'
+    $checkItem.Text = (T '检查软件更新')
     $checkItem.ShortcutKeyDisplayString = 'Ctrl+Shift+U'
     $checkItem.Add_Click({ Invoke-CheckAppUpdateFromUi })
     [void]$script:MoreMenu.Items.Add($checkItem)
     $keysItem = New-Object System.Windows.Forms.ToolStripMenuItem
-    $keysItem.Text = '快捷键'
+    $keysItem.Text = (T '快捷键')
     $keysItem.ShortcutKeyDisplayString = 'F1'
     $keysItem.Add_Click({ Show-ShortcutHelp })
     [void]$script:MoreMenu.Items.Add($keysItem)
     $settingsItem = New-Object System.Windows.Forms.ToolStripMenuItem
-    $settingsItem.Text = '设置...'
+    $settingsItem.Text = (T '设置...')
     $settingsItem.ShortcutKeyDisplayString = 'F8'
     $settingsItem.Add_Click({ Open-SettingsDialog })
     [void]$script:MoreMenu.Items.Add($settingsItem)
     $selfCheckItem = New-Object System.Windows.Forms.ToolStripMenuItem
-    $selfCheckItem.Text = '诊断与修复...'
+    $selfCheckItem.Text = (T '诊断与修复...')
     $selfCheckItem.ShortcutKeyDisplayString = 'F6'
     $selfCheckItem.Add_Click({ Invoke-DiagnosticsFromUi })
     [void]$script:MoreMenu.Items.Add($selfCheckItem)
     $reminderEnabled = $false
     try { $reminderEnabled = Test-UpdateReminderEnabled } catch { }
     $reminderItem = New-Object System.Windows.Forms.ToolStripMenuItem
-    if ($reminderEnabled) { $reminderItem.Text = '每月更新提醒：已开启（点击关闭）' }
-    else { $reminderItem.Text = '每月更新提醒：未开启（点击开启）' }
+    if ($reminderEnabled) { $reminderItem.Text = (T '每月更新提醒：已开启（点击关闭）') }
+    else { $reminderItem.Text = (T '每月更新提醒：未开启（点击开启）') }
     $reminderItem.Add_Click({ Invoke-ToggleReminderFromUi })
     [void]$script:MoreMenu.Items.Add($reminderItem)
     [void]$script:MoreMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
     $uninstallItem = New-Object System.Windows.Forms.ToolStripMenuItem
-    $uninstallItem.Text = '卸载 WinUpdateLock...'
+    $uninstallItem.Text = (T '卸载 WinUpdateLock...')
     $uninstallItem.Add_Click({ Invoke-UninstallFromUi })
     [void]$script:MoreMenu.Items.Add($uninstallItem)
     [void]$script:MoreMenu.Show($script:MoreLink, (New-Object System.Drawing.Point(0, $script:MoreLink.Height)))
@@ -3055,7 +3133,7 @@ function Send-UpdateBalloon {
     param([string]$Text)
     if ($script:Tray) {
         try {
-            $script:Tray.BalloonTipTitle = 'WinUpdateLock - 软件更新'
+            $script:Tray.BalloonTipTitle = (T 'WinUpdateLock - 软件更新')
             $script:Tray.BalloonTipText = $Text
             $script:Tray.ShowBalloonTip(4000)
         } catch { }
@@ -3111,7 +3189,7 @@ function Show-AppUpdateNotice {
     $dlg.Controls.Add($messageLabel)
     if ($hasNotes) {
         $notesCaption = New-Object System.Windows.Forms.Label
-        $notesCaption.Text = '新版本更新内容：'
+        $notesCaption.Text = (T '新版本更新内容：')
         $notesCaption.Location = New-Object System.Drawing.Point(18, $notesCaptionY)
         $notesCaption.AutoSize = $true
         $notesCaption.BackColor = $script:UiPalette.Background
@@ -3131,7 +3209,7 @@ function Show-AppUpdateNotice {
         $dlg.Controls.Add($notesBox)
     }
     $urlCaption = New-Object System.Windows.Forms.Label
-    $urlCaption.Text = '手动更新地址（可以复制，也可点“打开下载地址”）：'
+    $urlCaption.Text = (T '手动更新地址（可以复制，也可点“打开下载地址”）：')
     $urlCaption.Location = New-Object System.Drawing.Point(18, $urlCaptionY)
     $urlCaption.AutoSize = $true
     $urlCaption.BackColor = $script:UiPalette.Background
@@ -3147,14 +3225,14 @@ function Show-AppUpdateNotice {
     $urlBox.Font = Get-UiFont 9.5
     $dlg.Controls.Add($urlBox)
     $openButton = New-Object WulUi.FlatButton
-    $openButton.Text = '打开下载地址'
+    $openButton.Text = (T '打开下载地址')
     $openButton.Location = New-Object System.Drawing.Point(18, $buttonY)
     $openButton.Size = New-Object System.Drawing.Size(120, 34)
     $openButton.Add_Click({ try { Start-Process $script:UpdateNoticeUrl } catch { } })
     Set-UiButtonStyle -Button $openButton -Style 'Secondary'
     $dlg.Controls.Add($openButton)
     $copyButton = New-Object WulUi.FlatButton
-    $copyButton.Text = '复制地址'
+    $copyButton.Text = (T '复制地址')
     $copyButton.Location = New-Object System.Drawing.Point(146, $buttonY)
     $copyButton.Size = New-Object System.Drawing.Size(100, 34)
     $copyButton.Add_Click({ try { [System.Windows.Forms.Clipboard]::SetText($script:UpdateNoticeUrl) } catch { } })
@@ -3162,7 +3240,7 @@ function Show-AppUpdateNotice {
     $dlg.Controls.Add($copyButton)
     if ($OfferUpdate) {
         $updateButton = New-Object WulUi.FlatButton
-        $updateButton.Text = '自动更新'
+        $updateButton.Text = (T '自动更新')
         $updateButton.Location = New-Object System.Drawing.Point(330, $buttonY)
         $updateButton.Size = New-Object System.Drawing.Size(110, 34)
         Set-UiButtonStyle -Button $updateButton -Style 'Primary'
@@ -3170,7 +3248,7 @@ function Show-AppUpdateNotice {
         $updateButton.Add_Click({ $script:UpdateNoticeResult = 'update'; $script:UpdateNoticeDialog.Close() })
         $dlg.Controls.Add($updateButton)
         $cancelButton = New-Object WulUi.FlatButton
-        $cancelButton.Text = '暂不更新'
+        $cancelButton.Text = (T '暂不更新')
         $cancelButton.Location = New-Object System.Drawing.Point(446, $buttonY)
         $cancelButton.Size = New-Object System.Drawing.Size(116, 34)
         Set-UiButtonStyle -Button $cancelButton -Style 'Secondary'
@@ -3182,7 +3260,7 @@ function Show-AppUpdateNotice {
         $dlg.ActiveControl = $updateButton
     } else {
         $closeButton = New-Object WulUi.FlatButton
-        $closeButton.Text = '关闭'
+        $closeButton.Text = (T '关闭')
         $closeButton.Location = New-Object System.Drawing.Point(462, $buttonY)
         $closeButton.Size = New-Object System.Drawing.Size(100, 34)
         Set-UiButtonStyle -Button $closeButton -Style 'Secondary'
@@ -3207,12 +3285,12 @@ function Read-UiJobJson {
 
 function Start-AppUpdateInstallJob {
     if ($script:Busy -or (Test-UiModalActive)) {
-        Show-UiMessage '当前有另一个操作或对话框正在进行，请稍后再试。' 'WinUpdateLock' 'Warning'
+        Show-UiMessage (T '当前有另一个操作或对话框正在进行，请稍后再试。') 'WinUpdateLock' 'Warning'
         return
     }
     Initialize-AppData
     Remove-Item -LiteralPath $script:AppUpdateInstallFile -Force -ErrorAction SilentlyContinue
-    Start-UiJob -Kind 'appinstall' -BusyText '正在下载并安装 WinUpdateLock 软件更新...' -Arguments @($script:CorePath, $script:JobStatusFile, $script:AppUpdateInstallFile) -JobScript {
+    Start-UiJob -Kind 'appinstall' -BusyText (T '正在下载并安装 WinUpdateLock 软件更新...') -Arguments @($script:CorePath, $script:JobStatusFile, $script:AppUpdateInstallFile) -JobScript {
         param($corePath, $statusFile, $resultFile)
         $err = ''
         $res = $null
@@ -3225,7 +3303,7 @@ function Start-AppUpdateInstallJob {
             [ordered]@{ Error = $err; Result = $res } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $resultFile -Encoding UTF8
         } catch {
             $resultOk = $false
-            if (-not $err) { $err = '写入软件更新结果失败: ' + $_.Exception.Message }
+            if (-not $err) { $err = (T '写入软件更新结果失败: ') + $_.Exception.Message }
         }
         [ordered]@{ Ok = $resultOk; Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
     }
@@ -3240,25 +3318,25 @@ function Show-AppUpdateCheckResult {
         if ($payload.PSObject.Properties['Error']) { $errText = [string]$payload.Error }
     }
     if (-not $info) {
-        if (-not $errText) { $errText = '未收到软件更新检查结果。' }
-        Send-UpdateBalloon ('自动检查软件更新失败。手动下载地址: ' + $script:AppRepositoryUrl)
-        [void](Show-AppUpdateNotice -TitleText 'WinUpdateLock 无法检查软件更新' -MessageText ('自动检查软件更新失败：' + $errText + [Environment]::NewLine + [Environment]::NewLine + '你可以打开下面的 GitHub 地址查看并手动下载新版本；是否更新由你决定。') -Url $script:AppRepositoryUrl)
+        if (-not $errText) { $errText = (T '未收到软件更新检查结果。') }
+        Send-UpdateBalloon ((T '自动检查软件更新失败。手动下载地址: ') + $script:AppRepositoryUrl)
+        [void](Show-AppUpdateNotice -TitleText (T 'WinUpdateLock 无法检查软件更新') -MessageText ((T '自动检查软件更新失败：') + $errText + [Environment]::NewLine + [Environment]::NewLine + (T '你可以打开下面的 GitHub 地址查看并手动下载新版本；是否更新由你决定。')) -Url $script:AppRepositoryUrl)
         return
     }
     if (-not $info.UpdateAvailable) {
-        Show-UiMessage ('当前已是最新版本 v' + $info.CurrentVersion + '。') 'WinUpdateLock' 'Information'
+        Show-UiMessage ((T '当前已是最新版本 v') + $info.CurrentVersion + '。') 'WinUpdateLock' 'Information'
         return
     }
-    $msg = '发现 WinUpdateLock 新版本 v' + $info.LatestVersion + '（当前 v' + $info.CurrentVersion + '）。' + [Environment]::NewLine + [Environment]::NewLine + '你可以点“自动更新”下载并安装，也可以打开下面的 GitHub 地址手动下载；是否更新由你决定。' + [Environment]::NewLine + '自动更新会备份旧程序文件，Windows 更新锁定状态不受影响。'
+    $msg = (T '发现 WinUpdateLock 新版本 v') + $info.LatestVersion + (T '（当前 v') + $info.CurrentVersion + '）。' + [Environment]::NewLine + [Environment]::NewLine + (T '你可以点“自动更新”下载并安装，也可以打开下面的 GitHub 地址手动下载；是否更新由你决定。') + [Environment]::NewLine + (T '自动更新会备份旧程序文件，Windows 更新锁定状态不受影响。')
     $notesText = [string]$info.Notes
     if ([string]::IsNullOrWhiteSpace($notesText)) {
-        $notesText = '未能读取该版本的更新说明。'
+        $notesText = (T '未能读取该版本的更新说明。')
         if (-not [string]::IsNullOrWhiteSpace([string]$info.NotesError)) { $notesText += ' ' + [string]$info.NotesError }
-        $notesText += [Environment]::NewLine + '可以打开下面的下载地址查看完整更新说明。'
+        $notesText += [Environment]::NewLine + (T '可以打开下面的下载地址查看完整更新说明。')
     }
     $url = [string]$info.RepositoryUrl
     if (-not $url) { $url = $script:AppRepositoryUrl }
-    $choice = Show-AppUpdateNotice -TitleText ('WinUpdateLock 新版本 v' + $info.LatestVersion) -MessageText $msg -Url $url -OfferUpdate -Notes $notesText
+    $choice = Show-AppUpdateNotice -TitleText ((T 'WinUpdateLock 新版本 v') + $info.LatestVersion) -MessageText $msg -Url $url -OfferUpdate -Notes $notesText
     if ($choice -ne 'update') { return }
     Start-AppUpdateInstallJob
 }
@@ -3272,13 +3350,13 @@ function Show-AppUpdateInstallResult {
         if ($payload.PSObject.Properties['Error']) { $errText = [string]$payload.Error }
     }
     if (-not $res) {
-        if (-not $errText) { $errText = '未收到软件更新结果。' }
-        Send-UpdateBalloon ('自动更新失败。手动下载地址: ' + $script:AppRepositoryUrl)
-        [void](Show-AppUpdateNotice -TitleText 'WinUpdateLock 自动更新失败' -MessageText ('自动更新失败：' + $errText + [Environment]::NewLine + [Environment]::NewLine + '你可以打开下面的地址手动更新；是否更新由你决定。') -Url $script:AppRepositoryUrl)
+        if (-not $errText) { $errText = (T '未收到软件更新结果。') }
+        Send-UpdateBalloon ((T '自动更新失败。手动下载地址: ') + $script:AppRepositoryUrl)
+        [void](Show-AppUpdateNotice -TitleText (T 'WinUpdateLock 自动更新失败') -MessageText ((T '自动更新失败：') + $errText + [Environment]::NewLine + [Environment]::NewLine + (T '你可以打开下面的地址手动更新；是否更新由你决定。')) -Url $script:AppRepositoryUrl)
         return
     }
     if ($res.Installed) {
-        Show-UiMessage ('WinUpdateLock 已更新到 v' + $res.NewVersion + '。' + [Environment]::NewLine + '请退出并重新打开程序以使用新版本。' + [Environment]::NewLine + '旧程序文件已备份到: ' + $res.BackupDir) 'WinUpdateLock' 'Information'
+        Show-UiMessage ((T 'WinUpdateLock 已更新到 v') + $res.NewVersion + '。' + [Environment]::NewLine + (T '请退出并重新打开程序以使用新版本。') + [Environment]::NewLine + (T '旧程序文件已备份到: ') + $res.BackupDir) 'WinUpdateLock' 'Information'
     } else {
         Show-UiMessage ([string]$res.Message) 'WinUpdateLock' 'Information'
     }
@@ -3287,12 +3365,12 @@ function Show-AppUpdateInstallResult {
 function Invoke-CheckAppUpdateFromUi {
     if ($script:Busy -or (Test-UiModalActive)) { return }
     if (Test-UpdateModeActive) {
-        Show-UiMessage '请先完成当前 Windows 更新流程，再检查软件更新。' 'WinUpdateLock' 'Warning'
+        Show-UiMessage (T '请先完成当前 Windows 更新流程，再检查软件更新。') 'WinUpdateLock' 'Warning'
         return
     }
     Initialize-AppData
     Remove-Item -LiteralPath $script:AppUpdateCheckFile -Force -ErrorAction SilentlyContinue
-    Start-UiJob -Kind 'appcheck' -BusyText '正在检查软件更新...' -Arguments @($script:CorePath, $script:JobStatusFile, $script:AppUpdateCheckFile) -JobScript {
+    Start-UiJob -Kind 'appcheck' -BusyText (T '正在检查软件更新...') -Arguments @($script:CorePath, $script:JobStatusFile, $script:AppUpdateCheckFile) -JobScript {
         param($corePath, $statusFile, $resultFile)
         $err = ''
         $info = $null
@@ -3305,7 +3383,7 @@ function Invoke-CheckAppUpdateFromUi {
             [ordered]@{ Error = $err; Info = $info } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $resultFile -Encoding UTF8
         } catch {
             $resultOk = $false
-            if (-not $err) { $err = '写入软件更新检查结果失败: ' + $_.Exception.Message }
+            if (-not $err) { $err = (T '写入软件更新检查结果失败: ') + $_.Exception.Message }
         }
         [ordered]@{ Ok = $resultOk; Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
     }
@@ -3313,19 +3391,19 @@ function Invoke-CheckAppUpdateFromUi {
 
 function Invoke-UninstallFromUi {
     if ($script:Busy -or (Test-UiModalActive)) { return }
-    $msg = '确定要卸载 WinUpdateLock 吗？' + [Environment]::NewLine + '将永久恢复 Windows 自动更新，并删除本程序的计划任务、快捷方式、数据和应用文件。' + [Environment]::NewLine + '此操作不可撤销。'
+    $msg = (T '确定要卸载 WinUpdateLock 吗？') + [Environment]::NewLine + (T '将永久恢复 Windows 自动更新，并删除本程序的计划任务、快捷方式、数据和应用文件。') + [Environment]::NewLine + (T '此操作不可撤销。')
     $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
     if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     $uninstaller = Join-Path $PSScriptRoot 'Uninstall.ps1'
     if (-not (Test-Path -LiteralPath $uninstaller)) {
-        Show-UiMessage '未找到 Uninstall.ps1。' 'WinUpdateLock' 'Error'
+        Show-UiMessage (T '未找到 Uninstall.ps1。') 'WinUpdateLock' 'Error'
         return
     }
     $argLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $uninstaller + '" -Force -WaitForPid ' + $PID
     try {
         Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine | Out-Null
     } catch {
-        Show-UiMessage ('启动卸载程序失败: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
+        Show-UiMessage ((T '启动卸载程序失败: ') + $_.Exception.Message) 'WinUpdateLock' 'Error'
         return
     }
     $script:ExitRequested = $true
@@ -3389,7 +3467,7 @@ $title.ForeColor = $script:UiPalette.HeaderText
 $headerPanel.Controls.Add($title)
 
 $subtitle = New-Object System.Windows.Forms.Label
-$subtitle.Text = 'Windows 更新只在你点击的时候发生'
+$subtitle.Text = (T 'Windows 更新只在你点击的时候发生')
 $subtitle.Location = New-Object System.Drawing.Point(86, 52)
 $subtitle.AutoSize = $true
 $subtitle.BackColor = $script:UiPalette.Header
@@ -3397,7 +3475,7 @@ $subtitle.ForeColor = $script:UiPalette.HeaderMuted
 $headerPanel.Controls.Add($subtitle)
 
 $settingsButton = New-Object WulUi.FlatButton
-$settingsButton.Text = '设置...'
+$settingsButton.Text = (T '设置...')
 $settingsButton.Location = New-Object System.Drawing.Point(524, 30)
 $settingsButton.Size = New-Object System.Drawing.Size(72, 32)
 $settingsButton.Font = Get-UiFont 9
@@ -3407,7 +3485,7 @@ Set-UiButtonStyle -Button $settingsButton -Style 'HeaderGhost' -ParentColor $scr
 $headerPanel.Controls.Add($settingsButton)
 
 $moreButton = New-Object WulUi.FlatButton
-$moreButton.Text = '更多...'
+$moreButton.Text = (T '更多...')
 $moreButton.Location = New-Object System.Drawing.Point(604, 30)
 $moreButton.Size = New-Object System.Drawing.Size(64, 32)
 $moreButton.Font = Get-UiFont 9
@@ -3441,7 +3519,7 @@ $script:StatusCard = $statusCard
 $script:Form.Controls.Add($statusCard)
 
 $stateCaption = New-Object System.Windows.Forms.Label
-$stateCaption.Text = '当前状态'
+$stateCaption.Text = (T '当前状态')
 $stateCaption.Location = New-Object System.Drawing.Point(24, 16)
 $stateCaption.AutoSize = $true
 $stateCaption.BackColor = $script:UiPalette.Surface
@@ -3449,7 +3527,7 @@ $stateCaption.ForeColor = $script:UiPalette.Muted
 $statusCard.Controls.Add($stateCaption)
 
 $script:StatusLabel = New-Object System.Windows.Forms.Label
-$script:StatusLabel.Text = '正在读取...'
+$script:StatusLabel.Text = (T '正在读取...')
 $script:StatusLabel.Location = New-Object System.Drawing.Point(24, 32)
 $script:StatusLabel.AutoSize = $true
 $script:StatusLabel.BackColor = $script:UiPalette.Surface
@@ -3478,38 +3556,38 @@ $script:OverviewSummaryLabel.AutoEllipsis = $true
 $script:OverviewSummaryLabel.BackColor = $script:UiPalette.Surface
 $script:OverviewSummaryLabel.ForeColor = $script:UiPalette.Muted
 $script:OverviewSummaryLabel.Font = Get-UiFont 9
-$script:OverviewSummaryLabel.Text = '正在读取保护详情...'
+$script:OverviewSummaryLabel.Text = (T '正在读取保护详情...')
 $statusCard.Controls.Add($script:OverviewSummaryLabel)
 
 $script:UpdateButton = New-Object WulUi.FlatButton
-$script:UpdateButton.Text = '我要更新...'
+$script:UpdateButton.Text = (T '我要更新...')
 $script:UpdateButton.Location = New-Object System.Drawing.Point(20, 280)
-$script:UpdateButton.Size = New-Object System.Drawing.Size(192, 44)
+$script:UpdateButton.Size = New-Object System.Drawing.Size(176, 44)
 $script:UpdateButton.Font = Get-UiFont 10 -Bold
 $script:UpdateButton.Add_Click({ Start-UpdateQuery })
 Set-UiButtonStyle -Button $script:UpdateButton -Style 'Primary' -ParentColor $script:UiPalette.Background
 $script:Form.Controls.Add($script:UpdateButton)
 
 $script:LockButton = New-Object WulUi.FlatButton
-$script:LockButton.Text = '锁定更新'
-$script:LockButton.Location = New-Object System.Drawing.Point(224, 280)
-$script:LockButton.Size = New-Object System.Drawing.Size(124, 44)
+$script:LockButton.Text = (T '锁定更新')
+$script:LockButton.Location = New-Object System.Drawing.Point(208, 280)
+$script:LockButton.Size = New-Object System.Drawing.Size(112, 44)
 $script:LockButton.Font = Get-UiFont 9.5
 $script:LockButton.Add_Click({ Invoke-LockFromUi })
 Set-UiButtonStyle -Button $script:LockButton -Style 'Secondary' -ParentColor $script:UiPalette.Background
 $script:Form.Controls.Add($script:LockButton)
 
 $script:UnlockButton = New-Object WulUi.FlatButton
-$script:UnlockButton.Text = '永久解锁'
-$script:UnlockButton.Location = New-Object System.Drawing.Point(360, 280)
-$script:UnlockButton.Size = New-Object System.Drawing.Size(124, 44)
+$script:UnlockButton.Text = (T '永久解锁')
+$script:UnlockButton.Location = New-Object System.Drawing.Point(332, 280)
+$script:UnlockButton.Size = New-Object System.Drawing.Size(140, 44)
 $script:UnlockButton.Font = Get-UiFont 9.5
 $script:UnlockButton.Add_Click({ Invoke-UnlockFromUi })
 Set-UiButtonStyle -Button $script:UnlockButton -Style 'Secondary' -ParentColor $script:UiPalette.Background
 $script:Form.Controls.Add($script:UnlockButton)
 
 $script:RefreshButton = New-Object WulUi.FlatButton
-$script:RefreshButton.Text = '刷新状态'
+$script:RefreshButton.Text = (T '刷新状态')
 $script:RefreshButton.Location = New-Object System.Drawing.Point(600, 280)
 $script:RefreshButton.Size = New-Object System.Drawing.Size(120, 44)
 $script:RefreshButton.Font = Get-UiFont 9.5
@@ -3518,9 +3596,9 @@ Set-UiButtonStyle -Button $script:RefreshButton -Style 'Secondary' -ParentColor 
 $script:Form.Controls.Add($script:RefreshButton)
 
 $script:CancelButton = New-Object WulUi.FlatButton
-$script:CancelButton.Text = '取消任务'
-$script:CancelButton.Location = New-Object System.Drawing.Point(496, 280)
-$script:CancelButton.Size = New-Object System.Drawing.Size(96, 44)
+$script:CancelButton.Text = (T '取消任务')
+$script:CancelButton.Location = New-Object System.Drawing.Point(484, 280)
+$script:CancelButton.Size = New-Object System.Drawing.Size(104, 44)
 $script:CancelButton.Font = Get-UiFont 9
 $script:CancelButton.Visible = $false
 $script:CancelButton.Add_Click({ Invoke-CancelUiJobFromUi })
@@ -3553,7 +3631,7 @@ $logCard.BorderThickness = 1
 $script:Form.Controls.Add($logCard)
 
 $logTitle = New-Object System.Windows.Forms.Label
-$logTitle.Text = '最近操作'
+$logTitle.Text = (T '最近操作')
 $logTitle.Location = New-Object System.Drawing.Point(24, 14)
 $logTitle.AutoSize = $true
 $logTitle.BackColor = $script:UiPalette.Surface
@@ -3580,7 +3658,7 @@ $script:LogSearchBox.ForeColor = $script:UiPalette.Text
 $script:LogSearchBox.BorderStyle = 'FixedSingle'
 $script:LogSearchBox.Font = Get-UiFont 9
 $script:LogSearchBox.Name = 'LogSearchBox'
-$script:LogSearchBox.AccessibleName = '筛选日志'
+$script:LogSearchBox.AccessibleName = (T '筛选日志')
 $script:LogSearchBox.Add_TextChanged({ Update-LogView })
 $logCard.Controls.Add($script:LogSearchBox)
 
@@ -3608,7 +3686,7 @@ $script:LogBox.Name = 'LogBox'
 $logAreaCard.Controls.Add($script:LogBox)
 
 $footer = New-Object System.Windows.Forms.Label
-$footer.Text = 'v' + $script:Version + '   F1 快捷键   日志: ' + $script:LogFile
+$footer.Text = 'v' + $script:Version + (T '   F1 快捷键   日志: ') + $script:LogFile
 $script:FooterLabel = $footer
 $footer.Location = New-Object System.Drawing.Point(20, 590)
 $footer.Size = New-Object System.Drawing.Size(620, 20)
@@ -3620,7 +3698,7 @@ $footer.Font = Get-UiFont 8.5
 $script:Form.Controls.Add($footer)
 
 $script:ExitButton = New-Object WulUi.FlatButton
-$script:ExitButton.Text = '退出'
+$script:ExitButton.Text = (T '退出')
 $script:ExitButton.Location = New-Object System.Drawing.Point(660, 584)
 $script:ExitButton.Size = New-Object System.Drawing.Size(80, 32)
 $script:ExitButton.Font = Get-UiFont 9
@@ -3633,16 +3711,16 @@ $script:UiToolTip.AutoPopDelay = 6000
 $script:UiToolTip.InitialDelay = 500
 $script:UiToolTip.ReshowDelay = 100
 try {
-    $script:UiToolTip.SetToolTip($settingsButton, '设置（F8）')
-    $script:UiToolTip.SetToolTip($moreButton, '更多操作')
-    $script:UiToolTip.SetToolTip($githubButton, '打开 GitHub 仓库')
-    $script:UiToolTip.SetToolTip($script:UpdateButton, '选择并安装 Windows 更新，完成后会自动重新上锁')
-    $script:UiToolTip.SetToolTip($script:LockButton, '立即恢复锁定（Ctrl+L）')
-    $script:UiToolTip.SetToolTip($script:UnlockButton, '永久解除更新锁定（Ctrl+U）；之后需要手动重新锁定')
-    $script:UiToolTip.SetToolTip($script:RefreshButton, '刷新状态（F5）')
-if ($script:CancelButton) { $script:UiToolTip.SetToolTip($script:CancelButton, '取消当前后台任务') }
-    $script:UiToolTip.SetToolTip($script:LogSearchBox, '筛选日志内容（Ctrl+F）')
-    $script:UiToolTip.SetToolTip($script:LogBox, '显示最近 25 条日志；输入筛选词后会在最近 500 条中查找')
+    $script:UiToolTip.SetToolTip($settingsButton, (T '设置（F8）'))
+    $script:UiToolTip.SetToolTip($moreButton, (T '更多操作'))
+    $script:UiToolTip.SetToolTip($githubButton, (T '打开 GitHub 仓库'))
+    $script:UiToolTip.SetToolTip($script:UpdateButton, (T '选择并安装 Windows 更新，完成后会自动重新上锁'))
+    $script:UiToolTip.SetToolTip($script:LockButton, (T '立即恢复锁定（Ctrl+L）'))
+    $script:UiToolTip.SetToolTip($script:UnlockButton, (T '永久解除更新锁定（Ctrl+U）；之后需要手动重新锁定'))
+    $script:UiToolTip.SetToolTip($script:RefreshButton, (T '刷新状态（F5）'))
+if ($script:CancelButton) { $script:UiToolTip.SetToolTip($script:CancelButton, (T '取消当前后台任务')) }
+    $script:UiToolTip.SetToolTip($script:LogSearchBox, (T '筛选日志内容（Ctrl+F）'))
+    $script:UiToolTip.SetToolTip($script:LogBox, (T '显示最近 25 条日志；输入筛选词后会在最近 500 条中查找'))
 } catch { }
 
 try {
@@ -3718,7 +3796,7 @@ $script:Form.Add_Resize({
             $script:Form.WindowState = [System.Windows.Forms.FormWindowState]::Normal
             if ($script:Tray) {
                 $script:Tray.BalloonTipTitle = 'WinUpdateLock'
-                $script:Tray.BalloonTipText = '已最小化到托盘。双击托盘图标可以重新打开。'
+                $script:Tray.BalloonTipText = (T '已最小化到托盘。双击托盘图标可以重新打开。')
                 $script:Tray.ShowBalloonTip(1500)
             }
         } finally { $script:HidingToTray = $false }
@@ -3731,34 +3809,34 @@ $script:Tray.Text = 'WinUpdateLock'
 $script:Tray.Add_DoubleClick({ Show-MainWindow })
 $script:TrayMenu = New-Object System.Windows.Forms.ContextMenuStrip
 $script:TrayStatusItem = New-Object System.Windows.Forms.ToolStripMenuItem
-$script:TrayStatusItem.Text = '状态: 读取中'
+$script:TrayStatusItem.Text = (T '状态: 读取中')
 $script:TrayStatusItem.Enabled = $false
 [void]$script:TrayMenu.Items.Add($script:TrayStatusItem)
 [void]$script:TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $openItem = New-Object System.Windows.Forms.ToolStripMenuItem
-$openItem.Text = '打开 WinUpdateLock'
+$openItem.Text = (T '打开 WinUpdateLock')
 $openItem.Add_Click({ Show-MainWindow })
 [void]$script:TrayMenu.Items.Add($openItem)
 $script:TrayLockItem = New-Object System.Windows.Forms.ToolStripMenuItem
-$script:TrayLockItem.Text = '锁定更新'
+$script:TrayLockItem.Text = (T '锁定更新')
 $script:TrayLockItem.Add_Click({ Invoke-LockFromUi })
 [void]$script:TrayMenu.Items.Add($script:TrayLockItem)
 $script:TrayUnlockItem = New-Object System.Windows.Forms.ToolStripMenuItem
-$script:TrayUnlockItem.Text = '永久解锁'
+$script:TrayUnlockItem.Text = (T '永久解锁')
 $script:TrayUnlockItem.Add_Click({ Invoke-UnlockFromUi })
 [void]$script:TrayMenu.Items.Add($script:TrayUnlockItem)
 [void]$script:TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $trayCheckItem = New-Object System.Windows.Forms.ToolStripMenuItem
-$trayCheckItem.Text = '检查软件更新'
+$trayCheckItem.Text = (T '检查软件更新')
 $trayCheckItem.Add_Click({ Invoke-CheckAppUpdateFromUi })
 [void]$script:TrayMenu.Items.Add($trayCheckItem)
 $trayUninstallItem = New-Object System.Windows.Forms.ToolStripMenuItem
-$trayUninstallItem.Text = '卸载 WinUpdateLock...'
+$trayUninstallItem.Text = (T '卸载 WinUpdateLock...')
 $trayUninstallItem.Add_Click({ Invoke-UninstallFromUi })
 [void]$script:TrayMenu.Items.Add($trayUninstallItem)
 [void]$script:TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $exitItem = New-Object System.Windows.Forms.ToolStripMenuItem
-$exitItem.Text = '退出'
+$exitItem.Text = (T '退出')
 $exitItem.Add_Click({
     if ($script:Busy -or (Test-UiModalActive)) { return }
     $script:ExitRequested = $true; $script:Form.Close()
@@ -3767,9 +3845,9 @@ $exitItem.Add_Click({
 $script:TrayMenu.Add_Opening({
     if ($script:TrayStatusItem) {
         $st = Get-OverallState
-        if ($st -eq 'Locked') { $script:TrayStatusItem.Text = '状态: 已锁定' }
-        elseif ($st -eq 'Unlocked') { $script:TrayStatusItem.Text = '状态: 未锁定' }
-        else { $script:TrayStatusItem.Text = '状态: 混合' }
+        if ($st -eq 'Locked') { $script:TrayStatusItem.Text = (T '状态: 已锁定') }
+        elseif ($st -eq 'Unlocked') { $script:TrayStatusItem.Text = (T '状态: 未锁定') }
+        else { $script:TrayStatusItem.Text = (T '状态: 混合') }
         if ($script:TrayLockItem) { $script:TrayLockItem.Enabled = ((-not $script:Busy) -and (-not $script:SelDialog) -and ($st -ne 'Locked')) }
         if ($script:TrayUnlockItem) { $script:TrayUnlockItem.Enabled = ((-not $script:Busy) -and (-not $script:SelDialog) -and ($st -ne 'Unlocked')) }
     }
@@ -3780,7 +3858,7 @@ $script:Tray.Visible = $true
 $script:Form.Add_Shown({
     try { [WulUi.Native]::UseDarkTitleBar($script:Form) } catch { }
     try { Update-UiControlWindowThemes -Control $script:Form -Dark ($script:EffectiveUiTheme -eq 'dark') } catch { }
-    if ($script:LogSearchBox) { try { [WulUi.Native]::SetCueBanner($script:LogSearchBox, '筛选日志 (Ctrl+F)') } catch { } }
+    if ($script:LogSearchBox) { try { [WulUi.Native]::SetCueBanner($script:LogSearchBox, (T '筛选日志 (Ctrl+F)')) } catch { } }
     Update-UiState
     if ($script:UiTimer) { $script:UiTimer.Start() }
 })
@@ -3789,7 +3867,7 @@ $script:Form.Add_FormClosing({
     param($sender, $e)
     if ($script:Busy) {
         $e.Cancel = $true
-        Show-UiMessage '操作进行中，请取消任务或等待完成后再关闭。' 'WinUpdateLock' 'Warning'
+        Show-UiMessage (T '操作进行中，请取消任务或等待完成后再关闭。') 'WinUpdateLock' 'Warning'
         return
     }
     if ($script:Settings -and $script:Settings.CloseToTray -and (-not $script:ExitRequested) -and ($e.CloseReason -eq [System.Windows.Forms.CloseReason]::UserClosing)) {
@@ -3798,7 +3876,7 @@ $script:Form.Add_FormClosing({
         $script:Form.ShowInTaskbar = $false
         if ($script:Tray) {
             $script:Tray.BalloonTipTitle = 'WinUpdateLock'
-            $script:Tray.BalloonTipText = '程序仍在托盘运行。双击托盘图标可以重新打开，右键菜单可退出。'
+            $script:Tray.BalloonTipText = (T '程序仍在托盘运行。双击托盘图标可以重新打开，右键菜单可退出。')
             $script:Tray.ShowBalloonTip(1500)
         }
         return

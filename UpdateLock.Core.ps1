@@ -11,6 +11,8 @@ try {
 } catch { }
 
 $script:Version = '0.10.0'
+$script:AppRoot = $PSScriptRoot
+. (Join-Path $script:AppRoot 'UpdateLock.Localization.ps1')
 $defaultDataDir = [IO.Path]::GetFullPath((Join-Path $env:ProgramData 'WinUpdateLock'))
 if ($defaultDataDir.Length -gt 3) { $defaultDataDir = $defaultDataDir.TrimEnd('\') }
 $script:DefaultDataDir = $defaultDataDir
@@ -24,11 +26,11 @@ if (Test-Path -LiteralPath $script:DataDirPointerFile -PathType Leaf) {
         $pointerDir = ''
         if ($pointerRaw -and $pointerRaw.PSObject.Properties['DataDir']) { $pointerDir = ([string]$pointerRaw.DataDir).Trim() }
         if (-not $pointerDir) {
-            $script:DataDirResolutionWarning = 'data-dir.json 缺少 DataDir'
+            $script:DataDirResolutionWarning = (T 'data-dir.json 缺少 DataDir')
         } elseif ($pointerDir -match '^[\\/]{2}') {
-            $script:DataDirResolutionWarning = 'data-dir.json 的 DataDir 是 UNC/网络路径，已忽略'
+            $script:DataDirResolutionWarning = (T 'data-dir.json 的 DataDir 是 UNC/网络路径，已忽略')
         } elseif (-not [IO.Path]::IsPathRooted($pointerDir)) {
-            $script:DataDirResolutionWarning = 'data-dir.json 的 DataDir 不是绝对路径，已忽略'
+            $script:DataDirResolutionWarning = (T 'data-dir.json 的 DataDir 不是绝对路径，已忽略')
         } else {
             $pointerFull = [IO.Path]::GetFullPath($pointerDir)
             if ($pointerFull.Length -gt 3) { $pointerFull = $pointerFull.TrimEnd('\') }
@@ -36,12 +38,12 @@ if (Test-Path -LiteralPath $script:DataDirPointerFile -PathType Leaf) {
                 $script:DataDir = $pointerFull
                 $script:DataDirIsCustom = $true
                 if (-not (Test-Path -LiteralPath $pointerFull -PathType Container)) {
-                    $script:DataDirResolutionWarning = '自定义数据目录不可用: ' + $pointerFull
+                    $script:DataDirResolutionWarning = (T '自定义数据目录不可用: ') + $pointerFull
                 }
             }
         }
     } catch {
-        $script:DataDirResolutionWarning = '读取 data-dir.json 失败: ' + $_.Exception.Message
+        $script:DataDirResolutionWarning = (T '读取 data-dir.json 失败: ') + $_.Exception.Message
     }
 }
 $script:BackupFile = Join-Path $script:DataDir 'backup.json'
@@ -101,7 +103,7 @@ function Test-IsAdministrator {
 function Initialize-AppData {
     if (-not (Test-Path -LiteralPath $script:DataDir -PathType Container)) {
         if ($script:DataDirIsCustom) {
-            throw ('自定义数据目录不存在或不可访问: ' + $script:DataDir + '。请恢复该磁盘/目录，或删除 ' + $script:DataDirPointerFile + ' 后恢复默认数据目录。')
+            throw ((T '自定义数据目录不存在或不可访问: ') + $script:DataDir + (T '。请恢复该磁盘/目录，或删除 ') + $script:DataDirPointerFile + (T ' 后恢复默认数据目录。'))
         }
         New-Item -ItemType Directory -Force -Path $script:DataDir | Out-Null
     }
@@ -127,7 +129,7 @@ function Enter-UpdateOperationLock {
     try {
         $mutex = New-Object System.Threading.Mutex($false, $script:OperationLockName)
     } catch {
-        throw ('无法访问全机操作锁: ' + $_.Exception.Message)
+        throw ((T '无法访问全机操作锁: ') + $_.Exception.Message)
     }
     $acquired = $false
     try {
@@ -214,7 +216,7 @@ function Set-ServiceStartNumber {
             try { Set-Service -Name $Name -StartupType $mapping[$Start] -ErrorAction Stop }
             catch {
                 if ($Name -ne 'WaaSMedicSvc') {
-                    Write-AppLog ("设置服务 " + $Name + " 启动类型失败（可能是受保护服务）: " + $_.Exception.Message) 'WARN'
+                    Write-AppLog ((T '设置服务 ') + $Name + (T ' 启动类型失败（可能是受保护服务）: ') + $_.Exception.Message) 'WARN'
                 }
             }
         }
@@ -222,7 +224,7 @@ function Set-ServiceStartNumber {
     try {
         Set-ItemProperty -Path ('HKLM:\SYSTEM\CurrentControlSet\Services\' + $Name) -Name Start -Value $Start -ErrorAction Stop
     } catch {
-        Write-AppLog ("写入服务 " + $Name + " 的注册表 Start 失败: " + $_.Exception.Message) 'WARN'
+        Write-AppLog ((T '写入服务 ') + $Name + (T ' 的注册表 Start 失败: ') + $_.Exception.Message) 'WARN'
     }
 }
 
@@ -230,7 +232,7 @@ function Get-ServiceKeyDaclSddl {
     param([string]$Name)
     $sub = 'SYSTEM\CurrentControlSet\Services\' + $Name
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($sub, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadSubTree)
-    if (-not $key) { throw ('无法打开服务键 ' + $Name) }
+    if (-not $key) { throw ((T '无法打开服务键 ') + $Name) }
     try {
         $security = $key.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Access)
         return $security.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]::Access)
@@ -253,7 +255,7 @@ function Set-ServiceKeyLockedAcl {
         [System.Security.AccessControl.RegistryRights]::TakeOwnership
     $sub = 'SYSTEM\CurrentControlSet\Services\' + $Name
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($sub, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, $openRights)
-    if (-not $key) { throw ('无法打开服务键 ' + $Name) }
+    if (-not $key) { throw ((T '无法打开服务键 ') + $Name) }
     try {
         $acl = $key.GetAccessControl()
         $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
@@ -279,7 +281,7 @@ function Restore-ServiceKeyAcl {
         [System.Security.AccessControl.RegistryRights]::TakeOwnership
     $sub = 'SYSTEM\CurrentControlSet\Services\' + $Name
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($sub, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, $openRights)
-    if (-not $key) { throw ('无法打开服务键 ' + $Name) }
+    if (-not $key) { throw ((T '无法打开服务键 ') + $Name) }
     try {
         if ($Sddl) {
             try {
@@ -288,7 +290,7 @@ function Restore-ServiceKeyAcl {
                 $key.SetAccessControl($security)
                 return
             } catch {
-                Write-AppLog ("还原 " + $Name + " 原始 ACL 失败，使用兼容还原: " + $_.Exception.Message) 'WARN'
+                Write-AppLog ((T '还原 ') + $Name + (T ' 原始 ACL 失败，使用兼容还原: ') + $_.Exception.Message) 'WARN'
             }
         }
         $acl = $key.GetAccessControl()
@@ -411,16 +413,16 @@ function Save-UpdateDiscoveryCache {
         $script:DiscoveryCacheLoaded = $true
         return $true
     } catch {
-        Write-AppLog ('保存更新组件查找结果失败: ' + $_.Exception.Message) 'WARN'
+        Write-AppLog ((T '保存更新组件查找结果失败: ') + $_.Exception.Message) 'WARN'
         return $false
     }
 }
 
 function Write-UpdateDiscoveryNotice {
     param($Discovery, [string]$Prefix = '')
-    if (-not $Discovery) { Write-AppLog ($Prefix + '自动查找失败，将使用上一次保存的查找目标。') 'WARN'; return }
-    if (-not $Discovery.Complete) { Write-AppLog ($Prefix + '自动查找不完整；本次操作会保留上一次完整查找到的目标并使用当前扫描结果，可能遗漏额外更新组件。') 'WARN' }
-    elseif (-not $Discovery.Saved) { Write-AppLog ($Prefix + '自动查找结果未能保存；本次操作使用当前扫描结果，后续进程可能需要重新查找。') 'WARN' }
+    if (-not $Discovery) { Write-AppLog ($Prefix + (T '自动查找失败，将使用上一次保存的查找目标。')) 'WARN'; return }
+    if (-not $Discovery.Complete) { Write-AppLog ($Prefix + (T '自动查找不完整；本次操作会保留上一次完整查找到的目标并使用当前扫描结果，可能遗漏额外更新组件。')) 'WARN' }
+    elseif (-not $Discovery.Saved) { Write-AppLog ($Prefix + (T '自动查找结果未能保存；本次操作使用当前扫描结果，后续进程可能需要重新查找。')) 'WARN' }
 }
 
 function Test-UpdateDiscoveryComplete {
@@ -731,8 +733,8 @@ function Get-UpdateDiscovery {
     $serviceRootError = ''
     try { $serviceRootKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services') } catch { $serviceRootError = [string]$_.Exception.Message }
     if (-not $serviceRootKey) {
-        if (-not $serviceRootError) { $serviceRootError = '未找到服务注册表键' }
-        [void]$errors.Add('无法打开服务注册表键: ' + $serviceRootError)
+        if (-not $serviceRootError) { $serviceRootError = (T '未找到服务注册表键') }
+        [void]$errors.Add((T '无法打开服务注册表键: ') + $serviceRootError)
     } else {
         $serviceRegistryAvailable = $true
     }
@@ -770,7 +772,7 @@ function Get-UpdateDiscovery {
                     }
                 } catch {
                     $serviceReadErrors++
-                    if ($serviceReadErrors -le 3) { [void]$errors.Add('无法读取服务 ' + $name + ': ' + $_.Exception.Message) }
+                    if ($serviceReadErrors -le 3) { [void]$errors.Add((T '无法读取服务 ') + $name + ': ' + $_.Exception.Message) }
                 } finally {
                     if ($paramsKey) { try { $paramsKey.Close() } catch { } }
                     if ($subKey) { try { $subKey.Close() } catch { } }
@@ -805,11 +807,11 @@ function Get-UpdateDiscovery {
     } catch {
         $folderErrors++
         $scheduler = $null
-        $errors.Add('无法连接任务计划程序: ' + $_.Exception.Message)
+        $errors.Add((T '无法连接任务计划程序: ') + $_.Exception.Message)
     }
     if ($scheduler) {
         $stack = New-Object System.Collections.Stack
-        try { $stack.Push($scheduler.GetFolder('\')) } catch { $folderErrors++; $errors.Add('无法打开任务计划程序根目录: ' + $_.Exception.Message) }
+        try { $stack.Push($scheduler.GetFolder('\')) } catch { $folderErrors++; $errors.Add((T '无法打开任务计划程序根目录: ') + $_.Exception.Message) }
         while ($stack.Count -gt 0) {
             $folder = $stack.Pop()
             $folderPath = [string]$folder.Path
@@ -819,14 +821,14 @@ function Get-UpdateDiscovery {
                 foreach ($sub in $folder.GetFolders(0)) { $stack.Push($sub) }
             } catch {
                 $folderErrors++
-                $errors.Add('无法枚举任务子目录 ' + $folderPath + ': ' + $_.Exception.Message)
+                $errors.Add((T '无法枚举任务子目录 ') + $folderPath + ': ' + $_.Exception.Message)
             }
             $folderTasks = $null
             try {
                 $folderTasks = $folder.GetTasks(1)
             } catch {
                 $folderErrors++
-                $errors.Add('无法读取任务目录 ' + $folderPath + ': ' + $_.Exception.Message)
+                $errors.Add((T '无法读取任务目录 ') + $folderPath + ': ' + $_.Exception.Message)
                 continue
             }
             foreach ($t in $folderTasks) {
@@ -859,7 +861,7 @@ function Get-UpdateDiscovery {
         $policyItems.Add($policyRootItem)
         try {
             foreach ($sub in (Get-ChildItem -LiteralPath $script:PolicyRoot -Recurse -ErrorAction Stop)) { $policyItems.Add($sub) }
-        } catch { $policyEnumerationErrors++; [void]$errors.Add('无法枚举 Windows Update 策略: ' + $_.Exception.Message) }
+        } catch { $policyEnumerationErrors++; [void]$errors.Add((T '无法枚举 Windows Update 策略: ') + $_.Exception.Message) }
     }
     foreach ($item in $policyItems) {
         $itemPath = [string]$item.PSPath
@@ -867,7 +869,7 @@ function Get-UpdateDiscovery {
         $props = $null
         try { $props = Get-ItemProperty -LiteralPath $itemPath -ErrorAction Stop } catch {
             $policyEnumerationErrors++
-            if ($policyEnumerationErrors -le 3) { [void]$errors.Add('无法读取策略键 ' + $itemPath + ': ' + $_.Exception.Message) }
+            if ($policyEnumerationErrors -le 3) { [void]$errors.Add((T '无法读取策略键 ') + $itemPath + ': ' + $_.Exception.Message) }
             continue
         }
         if (-not $props) { continue }
@@ -938,7 +940,7 @@ function Invoke-SystemTaskAction {
     if (-not $TaskStates -or $TaskStates.Count -eq 0) { return $null }
     Initialize-AppData
     if (-not (Test-Path -LiteralPath $script:HelperSource)) {
-        throw ('缺少辅助脚本: ' + $script:HelperSource)
+        throw ((T '缺少辅助脚本: ') + $script:HelperSource)
     }
     Copy-Item -LiteralPath $script:HelperSource -Destination $script:HelperCopy -Force
     Remove-Item -LiteralPath $script:TaskResult -Force -ErrorAction SilentlyContinue
@@ -965,7 +967,7 @@ function Invoke-SystemTaskAction {
         Unregister-ScheduledTask -TaskName $script:SystemTaskName -Confirm:$false -ErrorAction SilentlyContinue
     }
     if (-not (Test-Path -LiteralPath $script:TaskResult)) {
-        throw 'SYSTEM 任务操作超时，没有拿到结果。'
+        throw (T 'SYSTEM 任务操作超时，没有拿到结果。')
     }
     $result = Get-Content -LiteralPath $script:TaskResult -Raw -Encoding UTF8 | ConvertFrom-Json
     Remove-Item -LiteralPath $script:TaskRequest -Force -ErrorAction SilentlyContinue
@@ -973,7 +975,7 @@ function Invoke-SystemTaskAction {
     if ($result.Results) {
         foreach ($r in @($result.Results)) {
             if (-not $r.Success) {
-                Write-AppLog ("任务 " + $r.TaskName + " 设置失败: " + $r.Error) 'WARN'
+                Write-AppLog ((T '任务 ') + $r.TaskName + (T ' 设置失败: ') + $r.Error) 'WARN'
             }
         }
     }
@@ -1020,7 +1022,7 @@ function Restore-PolicySnapshot {
                 if (-not (Test-Path -LiteralPath $script:PolicyRoot)) { New-Item -Path $script:PolicyRoot -Force | Out-Null }
                 New-ItemProperty -Path $script:PolicyRoot -Name $n -Value ([int]$value) -PropertyType DWord -Force | Out-Null
             }
-        } catch { Write-AppLog ("恢复策略 " + $n + " 失败: " + $_.Exception.Message) 'WARN' }
+        } catch { Write-AppLog ((T '恢复策略 ') + $n + (T ' 失败: ') + $_.Exception.Message) 'WARN' }
     }
     foreach ($n in $script:PolicyAuNames) {
         $value = $null
@@ -1034,7 +1036,7 @@ function Restore-PolicySnapshot {
                 if (-not (Test-Path -LiteralPath $script:PolicyAu)) { New-Item -Path $script:PolicyAu -Force | Out-Null }
                 New-ItemProperty -Path $script:PolicyAu -Name $n -Value ([int]$value) -PropertyType DWord -Force | Out-Null
             }
-        } catch { Write-AppLog ("恢复策略 " + $n + " 失败: " + $_.Exception.Message) 'WARN' }
+        } catch { Write-AppLog ((T '恢复策略 ') + $n + (T ' 失败: ') + $_.Exception.Message) 'WARN' }
     }
 }
 
@@ -1076,35 +1078,35 @@ function Get-OverallState {
 function Get-LockSelfCheck {
     param($Discovery = $null)
     $issues = New-Object System.Collections.Generic.List[string]
-    if (-not (Test-IsAdministrator)) { $issues.Add('当前进程未以管理员身份运行，无法完整检查或管理系统级配置') }
-    if ($script:DataDirResolutionWarning) { $issues.Add('数据目录引导异常: ' + $script:DataDirResolutionWarning) }
-    elseif ($script:DataDirIsCustom -and -not (Test-Path -LiteralPath $script:DataDir -PathType Container)) { $issues.Add('自定义数据目录不可用: ' + $script:DataDir) }
+    if (-not (Test-IsAdministrator)) { $issues.Add((T '当前进程未以管理员身份运行，无法完整检查或管理系统级配置')) }
+    if ($script:DataDirResolutionWarning) { $issues.Add((T '数据目录引导异常: ') + $script:DataDirResolutionWarning) }
+    elseif ($script:DataDirIsCustom -and -not (Test-Path -LiteralPath $script:DataDir -PathType Container)) { $issues.Add((T '自定义数据目录不可用: ') + $script:DataDir) }
     $state = Get-OverallState -Discovery $Discovery
-    if ($state -ne 'Locked') { $issues.Add('总体状态不是已锁定: ' + $state) }
+    if ($state -ne 'Locked') { $issues.Add((T '总体状态不是已锁定: ') + $state) }
     $serviceNames = @(Get-UpdateServiceTargets -Discovery $Discovery)
     foreach ($n in $serviceNames) {
         $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
-        if (-not $svc) { $issues.Add(($n + ': 服务不存在')); continue }
+        if (-not $svc) { $issues.Add(($n + (T ': 服务不存在'))); continue }
         $regStart = Get-ServiceStartNumber -Name $n
-        if ($svc.StartType -ne 'Disabled' -or $regStart -ne 4) { $issues.Add(($n + ': 启动类型未完全禁用')) }
-        if ($svc.Status -ne 'Stopped') { $issues.Add(($n + ': 服务当前在运行')) }
-        if (-not (Test-ServiceKeyAclLocked -Name $n)) { $issues.Add(($n + ': 服务键 ACL 未锁定')) }
+        if ($svc.StartType -ne 'Disabled' -or $regStart -ne 4) { $issues.Add(($n + (T ': 启动类型未完全禁用'))) }
+        if ($svc.Status -ne 'Stopped') { $issues.Add(($n + (T ': 服务当前在运行'))) }
+        if (-not (Test-ServiceKeyAclLocked -Name $n)) { $issues.Add(($n + (T ': 服务键 ACL 未锁定'))) }
     }
     $tasks = Get-TaskSnapshot -Discovery $Discovery
     $badTasks = @($tasks | Where-Object { $_.State -ne 'Disabled' }).Count
-    if ($badTasks -gt 0) { $issues.Add(('有 ' + $badTasks + ' 个 Windows 更新任务未禁用')) }
-    if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'DisableWindowsUpdateAccess') -ne 1) { $issues.Add('策略 DisableWindowsUpdateAccess 未启用') }
-    if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'SetDisableUXWUAccess') -ne 1) { $issues.Add('策略 SetDisableUXWUAccess 未启用') }
-    if ((Get-PropertyOrNull -Path $script:PolicyAu -Name 'NoAutoUpdate') -ne 1) { $issues.Add('策略 NoAutoUpdate 未启用') }
+    if ($badTasks -gt 0) { $issues.Add(((T '有 ') + $badTasks + (T ' 个 Windows 更新任务未禁用'))) }
+    if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'DisableWindowsUpdateAccess') -ne 1) { $issues.Add((T '策略 DisableWindowsUpdateAccess 未启用')) }
+    if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'SetDisableUXWUAccess') -ne 1) { $issues.Add((T '策略 SetDisableUXWUAccess 未启用')) }
+    if ((Get-PropertyOrNull -Path $script:PolicyAu -Name 'NoAutoUpdate') -ne 1) { $issues.Add((T '策略 NoAutoUpdate 未启用')) }
     if (-not (Test-Path -LiteralPath $script:BackupFile)) {
-        $issues.Add('备份文件 backup.json 不存在')
+        $issues.Add((T '备份文件 backup.json 不存在'))
     } else {
         $backup = Read-Backup
-        if (-not $backup) { $issues.Add('备份文件 backup.json 损坏或无法读取') }
-        elseif (-not (Test-BackupIntegrity -Backup $backup)) { $issues.Add('备份文件内容不完整，无法完整还原系统状态') }
+        if (-not $backup) { $issues.Add((T '备份文件 backup.json 损坏或无法读取')) }
+        elseif (-not (Test-BackupIntegrity -Backup $backup)) { $issues.Add((T '备份文件内容不完整，无法完整还原系统状态')) }
     }
-    if (Test-UpdateModeActive) { $issues.Add('当前处于更新模式（更新会话进行中）') }
-    if (Test-ScheduledTaskExists -TaskName $script:AutoRelockTaskName) { $issues.Add('更新超时守护任务仍在计划中') }
+    if (Test-UpdateModeActive) { $issues.Add((T '当前处于更新模式（更新会话进行中）')) }
+    if (Test-ScheduledTaskExists -TaskName $script:AutoRelockTaskName) { $issues.Add((T '更新超时守护任务仍在计划中')) }
     return [pscustomobject]@{
         CheckedAt = (Get-Date).ToString('o')
         State = $state
@@ -1116,7 +1118,7 @@ function Get-LockSelfCheck {
 
 function Normalize-AppDirectoryPath {
     param([string]$Path)
-    if (-not $Path) { throw '路径为空。' }
+    if (-not $Path) { throw (T '路径为空。') }
     $full = [IO.Path]::GetFullPath($Path)
     if ($full.Length -gt 3) { $full = $full.TrimEnd('\') }
     return $full
@@ -1124,10 +1126,10 @@ function Normalize-AppDirectoryPath {
 
 function ConvertTo-UpdateReminderTime {
     param([string]$Time)
-    if ($Time -notmatch '^\s*(\d{1,2}):(\d{2})\s*$') { throw '提醒时间格式应为 HH:mm。' }
+    if ($Time -notmatch '^\s*(\d{1,2}):(\d{2})\s*$') { throw (T '提醒时间格式应为 HH:mm。') }
     $hour = [int]$Matches[1]
     $minute = [int]$Matches[2]
-    if ($hour -lt 0 -or $hour -gt 23 -or $minute -lt 0 -or $minute -gt 59) { throw '提醒时间格式应为 HH:mm（00:00-23:59）。' }
+    if ($hour -lt 0 -or $hour -gt 23 -or $minute -lt 0 -or $minute -gt 59) { throw (T '提醒时间格式应为 HH:mm（00:00-23:59）。') }
     return ('{0:00}:{1:00}' -f $hour, $minute)
 }
 
@@ -1139,6 +1141,7 @@ function Get-DefaultAppSettings {
         ReminderTime = '10:00'
         LogDir = $script:DataDir
         Theme = 'system'
+        Language = 'system'
     }
 }
 
@@ -1151,7 +1154,7 @@ function Read-AppSettings {
     } catch {
         $bad = $script:SettingsFile + '.bad'
         try { Copy-Item -LiteralPath $script:SettingsFile -Destination $bad -Force } catch { }
-        Write-AppLog ('读取设置失败，使用默认值；原文件备份到 ' + $bad + ': ' + $_.Exception.Message) 'WARN'
+        Write-AppLog ((T '读取设置失败，使用默认值；原文件备份到 ') + $bad + ': ' + $_.Exception.Message) 'WARN'
         return $settings
     }
     if ($raw) {
@@ -1170,6 +1173,10 @@ function Read-AppSettings {
             $themeName = ([string]$raw.Theme).ToLowerInvariant()
             if ($script:AllowedThemeNames -contains $themeName) { $settings.Theme = $themeName }
         }
+        if ($raw.PSObject.Properties['Language'] -and $raw.Language) {
+            $languageName = Resolve-AppLanguageOption -Value ([string]$raw.Language)
+            if ($languageName) { $settings.Language = $languageName }
+        }
     }
     return $settings
 }
@@ -1181,20 +1188,26 @@ function Save-AppSettings {
         $existing = Read-AppSettings
         if ($existing -and $existing.LogDir) { $normalized.LogDir = $existing.LogDir }
         if ($existing -and $existing.Theme) { $normalized.Theme = $existing.Theme }
+        if ($existing -and $existing.PSObject.Properties['Language'] -and $existing.Language) { $normalized.Language = [string]$existing.Language }
     } catch { }
     if ($Settings) {
         if ($Settings.PSObject.Properties['CloseToTray']) { $normalized.CloseToTray = [bool]$Settings.CloseToTray }
         if ($Settings.PSObject.Properties['ReminderDay']) {
             $day = 0
-            if (-not [int]::TryParse([string]$Settings.ReminderDay, [ref]$day) -or $day -lt 1 -or $day -gt 28) { throw '每月提醒日期必须在 1-28 之间。' }
+            if (-not [int]::TryParse([string]$Settings.ReminderDay, [ref]$day) -or $day -lt 1 -or $day -gt 28) { throw (T '每月提醒日期必须在 1-28 之间。') }
             $normalized.ReminderDay = $day
         }
         if ($Settings.PSObject.Properties['ReminderTime']) { $normalized.ReminderTime = ConvertTo-UpdateReminderTime -Time ([string]$Settings.ReminderTime) }
         if ($Settings.PSObject.Properties['LogDir'] -and $Settings.LogDir) { $normalized.LogDir = Normalize-AppDirectoryPath -Path ([string]$Settings.LogDir) }
         if ($Settings.PSObject.Properties['Theme'] -and $Settings.Theme) {
             $themeName = ([string]$Settings.Theme).ToLowerInvariant()
-            if ($script:AllowedThemeNames -notcontains $themeName) { throw '主题设置无效。' }
+            if ($script:AllowedThemeNames -notcontains $themeName) { throw (T '主题设置无效。') }
             $normalized.Theme = $themeName
+        }
+        if ($Settings.PSObject.Properties['Language']) {
+            $languageName = Resolve-AppLanguageOption -Value ([string]$Settings.Language)
+            if (-not $languageName) { throw (T '语言设置无效。') }
+            $normalized.Language = $languageName
         }
     }
     Initialize-AppData
@@ -1224,7 +1237,7 @@ function Move-UpdateLogFile {
     $to = Join-Path $toDirPath 'update-lock.log'
     if ($from.Equals($to, [System.StringComparison]::OrdinalIgnoreCase)) { return $to }
     if (-not (Test-Path -LiteralPath $toDirPath)) { New-Item -ItemType Directory -Force -Path $toDirPath | Out-Null }
-    if (-not (Test-Path -LiteralPath $toDirPath -PathType Container)) { throw ('日志位置不是文件夹: ' + $toDirPath) }
+    if (-not (Test-Path -LiteralPath $toDirPath -PathType Container)) { throw ((T '日志位置不是文件夹: ') + $toDirPath) }
     if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { return $to }
     if (Test-Path -LiteralPath $to -PathType Leaf) {
         $sourceText = [IO.File]::ReadAllText($from, (New-Object System.Text.UTF8Encoding($false)))
@@ -1244,7 +1257,7 @@ function Set-UpdateLogDirectory {
     param([string]$NewDir)
     $target = Normalize-AppDirectoryPath -Path $NewDir
     if (-not (Test-Path -LiteralPath $target)) { New-Item -ItemType Directory -Force -Path $target | Out-Null }
-    if (-not (Test-Path -LiteralPath $target -PathType Container)) { throw ('日志保存位置不是文件夹: ' + $target) }
+    if (-not (Test-Path -LiteralPath $target -PathType Container)) { throw ((T '日志保存位置不是文件夹: ') + $target) }
     $current = Read-AppSettings
     $oldDir = $current.LogDir
     if (-not $oldDir) { $oldDir = $script:DataDir }
@@ -1263,9 +1276,9 @@ function Set-UpdateLogDirectory {
                 $rollback.LogDir = $oldDir
                 [void](Save-AppSettings -Settings $rollback)
             } catch {
-                $rollbackNote = '；回滚设置失败: ' + $_.Exception.Message
+                $rollbackNote = (T '；回滚设置失败: ') + $_.Exception.Message
             }
-            throw ('移动日志失败: ' + $moveError + $rollbackNote)
+            throw ((T '移动日志失败: ') + $moveError + $rollbackNote)
         }
     }
     $script:LogDir = $saved.LogDir
@@ -1377,44 +1390,44 @@ function Update-UpdateDataDirectoryRuntime {
 
 function Set-UpdateDataDirectory {
     param([string]$NewDir)
-    if (-not (Test-IsAdministrator)) { throw '需要管理员权限才能更改程序数据目录。' }
-    if ([string]::IsNullOrWhiteSpace($NewDir)) { throw '数据目录不能为空。' }
+    if (-not (Test-IsAdministrator)) { throw (T '需要管理员权限才能更改程序数据目录。') }
+    if ([string]::IsNullOrWhiteSpace($NewDir)) { throw (T '数据目录不能为空。') }
     $requested = $NewDir.Trim()
-    if ($requested -notmatch '^[A-Za-z]:[\\/]') { throw '数据目录必须是本地固定磁盘上的绝对路径。' }
+    if ($requested -notmatch '^[A-Za-z]:[\\/]') { throw (T '数据目录必须是本地固定磁盘上的绝对路径。') }
     $oldDataDir = Normalize-AppDirectoryPath -Path $script:DataDir
     $target = Normalize-AppDirectoryPath -Path $requested
     $defaultDir = Normalize-AppDirectoryPath -Path $script:DefaultDataDir
     $oldIsDefault = $oldDataDir.Equals($defaultDir, [System.StringComparison]::OrdinalIgnoreCase)
     $targetIsDefault = $target.Equals($defaultDir, [System.StringComparison]::OrdinalIgnoreCase)
-    if ($target.Equals($oldDataDir, [System.StringComparison]::OrdinalIgnoreCase)) { throw '新目录与当前程序数据目录相同。' }
-    if ($target.Length -gt 200) { throw '数据目录路径过长，请使用更短的本机路径。' }
-    if (-not (Test-Path -LiteralPath $oldDataDir -PathType Container)) { throw ('当前程序数据目录不存在: ' + $oldDataDir) }
-    if ((Test-UpdatePathUnder -Path $target -Root $oldDataDir) -or (Test-UpdatePathUnder -Path $oldDataDir -Root $target)) { throw '新目录不能位于当前数据目录内，也不能包含当前数据目录。' }
+    if ($target.Equals($oldDataDir, [System.StringComparison]::OrdinalIgnoreCase)) { throw (T '新目录与当前程序数据目录相同。') }
+    if ($target.Length -gt 200) { throw (T '数据目录路径过长，请使用更短的本机路径。') }
+    if (-not (Test-Path -LiteralPath $oldDataDir -PathType Container)) { throw ((T '当前程序数据目录不存在: ') + $oldDataDir) }
+    if ((Test-UpdatePathUnder -Path $target -Root $oldDataDir) -or (Test-UpdatePathUnder -Path $oldDataDir -Root $target)) { throw (T '新目录不能位于当前数据目录内，也不能包含当前数据目录。') }
     foreach ($forbidden in @($env:SystemRoot, $env:ProgramFiles, [Environment]::GetEnvironmentVariable('ProgramFiles(x86)'), $script:AppRoot)) {
-        if ($forbidden -and (Test-UpdatePathUnder -Path $target -Root $forbidden)) { throw ('不能把数据目录放在系统或程序目录内: ' + $forbidden) }
+        if ($forbidden -and (Test-UpdatePathUnder -Path $target -Root $forbidden)) { throw ((T '不能把数据目录放在系统或程序目录内: ') + $forbidden) }
     }
     $targetRoot = [IO.Path]::GetPathRoot($target)
-    if (-not $targetRoot -or $targetRoot.Equals($target, [System.StringComparison]::OrdinalIgnoreCase)) { throw '不能把磁盘根目录本身作为数据目录，请选择一个文件夹。' }
+    if (-not $targetRoot -or $targetRoot.Equals($target, [System.StringComparison]::OrdinalIgnoreCase)) { throw (T '不能把磁盘根目录本身作为数据目录，请选择一个文件夹。') }
     try {
         $targetDrive = New-Object System.IO.DriveInfo($targetRoot)
     } catch {
-        throw ('无法读取目标磁盘信息: ' + $_.Exception.Message)
+        throw ((T '无法读取目标磁盘信息: ') + $_.Exception.Message)
     }
-    if ($targetDrive.DriveType -ne [System.IO.DriveType]::Fixed) { throw '数据目录只能放在本地固定磁盘上（不能是网络盘、移动盘或光盘）。' }
-    if (@('NTFS', 'ReFS') -notcontains $targetDrive.DriveFormat) { throw ('目标磁盘文件系统必须是 NTFS 或 ReFS，当前为 ' + $targetDrive.DriveFormat) }
+    if ($targetDrive.DriveType -ne [System.IO.DriveType]::Fixed) { throw (T '数据目录只能放在本地固定磁盘上（不能是网络盘、移动盘或光盘）。') }
+    if (@('NTFS', 'ReFS') -notcontains $targetDrive.DriveFormat) { throw ((T '目标磁盘文件系统必须是 NTFS 或 ReFS，当前为 ') + $targetDrive.DriveFormat) }
     $targetExists = Test-Path -LiteralPath $target
     $targetWasCreated = $false
     if ($targetExists) {
         $existingTarget = Get-Item -LiteralPath $target -Force -ErrorAction Stop
-        if (-not $existingTarget.PSIsContainer) { throw ('目标路径不是文件夹: ' + $target) }
-        if (($existingTarget.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw '目标文件夹不能是符号链接或目录联接。' }
+        if (-not $existingTarget.PSIsContainer) { throw ((T '目标路径不是文件夹: ') + $target) }
+        if (($existingTarget.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw (T '目标文件夹不能是符号链接或目录联接。') }
         $entries = @(Get-ChildItem -LiteralPath $target -Force -ErrorAction Stop)
         if ($targetIsDefault) {
             $pointerLeaf = Split-Path -Leaf $script:DataDirPointerFile
             $unexpected = @($entries | Where-Object { -not ((-not $_.PSIsContainer) -and $_.Name.Equals($pointerLeaf, [System.StringComparison]::OrdinalIgnoreCase)) })
-            if ($unexpected.Count -gt 0) { throw '默认数据目录中仍有其他文件，无法恢复默认数据目录；请先手动清理旧数据。' }
+            if ($unexpected.Count -gt 0) { throw (T '默认数据目录中仍有其他文件，无法恢复默认数据目录；请先手动清理旧数据。') }
         } elseif ($entries.Count -gt 0) {
-            throw '目标文件夹必须为空，请新建一个空文件夹后再选择。'
+            throw (T '目标文件夹必须为空，请新建一个空文件夹后再选择。')
         }
     }
     $sourceItems = @(Get-ChildItem -LiteralPath $oldDataDir -Force -ErrorAction Stop)
@@ -1428,11 +1441,11 @@ function Set-UpdateDataDirectory {
     }
     if ($targetIsDefault -and -not $oldIsDefault) {
         $nameConflict = @($sourceItems | Where-Object { $_.Name.Equals((Split-Path -Leaf $script:DataDirPointerFile), [System.StringComparison]::OrdinalIgnoreCase) })
-        if ($nameConflict.Count -gt 0) { throw '当前数据目录中有名为 data-dir.json 的文件或文件夹，与默认位置的引导指针文件冲突；请先重命名后再恢复默认目录。' }
+        if ($nameConflict.Count -gt 0) { throw (T '当前数据目录中有名为 data-dir.json 的文件或文件夹，与默认位置的引导指针文件冲突；请先重命名后再恢复默认目录。') }
     }
     $sourceBytes = [long]0
     foreach ($entry in $sourceEntries) { if (-not $entry.PSIsContainer) { $sourceBytes += [long]$entry.Length } }
-    if ($targetDrive.AvailableFreeSpace -lt ($sourceBytes + 16MB)) { throw '目标磁盘剩余空间不足，无法完整复制数据目录。' }
+    if ($targetDrive.AvailableFreeSpace -lt ($sourceBytes + 16MB)) { throw (T '目标磁盘剩余空间不足，无法完整复制数据目录。') }
 
     $currentSettings = Read-AppSettings
     $oldLogDir = $oldDataDir
@@ -1473,12 +1486,12 @@ function Set-UpdateDataDirectory {
             $relative = $entry.FullName.Substring($oldDataDir.Length).TrimStart('\')
             $dest = Join-Path $target $relative
             if ($entry.PSIsContainer) {
-                if (-not (Test-Path -LiteralPath $dest -PathType Container)) { throw ('复制校验失败，缺少文件夹: ' + $relative) }
+                if (-not (Test-Path -LiteralPath $dest -PathType Container)) { throw ((T '复制校验失败，缺少文件夹: ') + $relative) }
             } else {
-                if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { throw ('复制校验失败，缺少文件: ' + $relative) }
+                if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { throw ((T '复制校验失败，缺少文件: ') + $relative) }
                 if (-not $entry.Name.Equals('update-lock.log', [System.StringComparison]::OrdinalIgnoreCase)) {
                     $destLength = (Get-Item -LiteralPath $dest -Force).Length
-                    if ([long]$destLength -ne [long]$entry.Length) { throw ('复制校验失败，文件大小不一致: ' + $relative) }
+                    if ([long]$destLength -ne [long]$entry.Length) { throw ((T '复制校验失败，文件大小不一致: ') + $relative) }
                 }
             }
         }
@@ -1486,10 +1499,10 @@ function Set-UpdateDataDirectory {
             $sourceKey = Join-Path $oldDataDir $keyName
             if (Test-Path -LiteralPath $sourceKey -PathType Leaf) {
                 $destKey = Join-Path $target $keyName
-                if (-not (Test-Path -LiteralPath $destKey -PathType Leaf)) { throw ('复制校验失败，缺少关键文件: ' + $keyName) }
+                if (-not (Test-Path -LiteralPath $destKey -PathType Leaf)) { throw ((T '复制校验失败，缺少关键文件: ') + $keyName) }
                 $sourceHash = (Get-FileHash -LiteralPath $sourceKey -Algorithm SHA256).Hash
                 $destHash = (Get-FileHash -LiteralPath $destKey -Algorithm SHA256).Hash
-                if ($sourceHash -ne $destHash) { throw ('复制校验失败，关键文件哈希不一致: ' + $keyName) }
+                if ($sourceHash -ne $destHash) { throw ((T '复制校验失败，关键文件哈希不一致: ') + $keyName) }
             }
         }
         $currentSettings.LogDir = $newLogDir
@@ -1533,9 +1546,9 @@ function Set-UpdateDataDirectory {
     $oldDataRemoved = $false
     $oldDataRetainedReason = ''
     if ($launcherDetectionError) {
-        $oldDataRetainedReason = '无法检测桌面启动器: ' + $launcherDetectionError
+        $oldDataRetainedReason = (T '无法检测桌面启动器: ') + $launcherDetectionError
     } elseif (($launcherLocation -ne 'none') -and -not $launcherUpdated) {
-        $oldDataRetainedReason = '无法更新桌面启动器图标: ' + $launcherError
+        $oldDataRetainedReason = (T '无法更新桌面启动器图标: ') + $launcherError
     } else {
         try {
             if ($oldIsDefault) {
@@ -1548,7 +1561,7 @@ function Set-UpdateDataDirectory {
             }
             $oldDataRemoved = $true
         } catch {
-            $oldDataRetainedReason = '旧数据目录清理失败: ' + $_.Exception.Message
+            $oldDataRetainedReason = (T '旧数据目录清理失败: ') + $_.Exception.Message
         }
     }
     $result = [pscustomobject]@{
@@ -1567,9 +1580,9 @@ function Set-UpdateDataDirectory {
         ChangedAt = (Get-Date).ToString('o')
     }
     if ($oldDataRetainedReason) {
-        Write-AppLog ('数据目录已切换为 ' + $target + '，但旧数据目录未清理: ' + $oldDataRetainedReason) 'WARN'
+        Write-AppLog ((T '数据目录已切换为 ') + $target + (T '，但旧数据目录未清理: ') + $oldDataRetainedReason) 'WARN'
     } else {
-        Write-AppLog ('程序数据目录已更改: ' + $oldDataDir + ' -> ' + $target) 'OK'
+        Write-AppLog ((T '程序数据目录已更改: ') + $oldDataDir + ' -> ' + $target) 'OK'
     }
     return $result
 }
@@ -1625,7 +1638,7 @@ function Get-UpdateDesktopLauncherPath {
     } else {
         $folder = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
     }
-    if (-not $folder) { throw ('无法确定桌面文件夹: ' + $Location) }
+    if (-not $folder) { throw ((T '无法确定桌面文件夹: ') + $Location) }
     return (Join-Path $folder 'Windows更新开关.lnk')
 }
 
@@ -1666,16 +1679,16 @@ function Set-UpdateDesktopLauncher {
             if (Test-UpdateDesktopLauncherOwned -Path $p) {
                 Remove-Item -LiteralPath $p -Force -ErrorAction Stop
             } elseif ($Location -ne 'none' -and $p.Equals($targetPath, [System.StringComparison]::OrdinalIgnoreCase)) {
-                throw ('目标位置存在不是本程序创建的快捷方式: ' + $p)
+                throw ((T '目标位置存在不是本程序创建的快捷方式: ') + $p)
             }
         }
     }
     if ($Location -eq 'none') {
-        Write-AppLog '已移除桌面启动器。'
+        Write-AppLog (T '已移除桌面启动器。')
         return
     }
     $folder = Split-Path -Parent $targetPath
-    if (-not (Test-Path -LiteralPath $folder)) { throw ('桌面目录不存在: ' + $folder) }
+    if (-not (Test-Path -LiteralPath $folder)) { throw ((T '桌面目录不存在: ') + $folder) }
     $wsh = New-Object -ComObject WScript.Shell
     $shortcut = $wsh.CreateShortcut($targetPath)
     $shortcut.TargetPath = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
@@ -1686,13 +1699,13 @@ function Set-UpdateDesktopLauncher {
         Initialize-AppData
         $launcherIcon = Join-Path $script:DataDir 'win-updatelock.ico'
         Copy-Item -LiteralPath $sourceIcon -Destination $launcherIcon -Force -ErrorAction Stop
-        if (-not (Test-Path -LiteralPath $launcherIcon)) { throw '复制桌面启动器图标失败。' }
+        if (-not (Test-Path -LiteralPath $launcherIcon)) { throw (T '复制桌面启动器图标失败。') }
         $shortcut.IconLocation = ($launcherIcon + ',0')
     }
-    $shortcut.Description = 'WinUpdateLock - 默认锁定 Windows 更新，想更新时点一下（图形界面）'
+    $shortcut.Description = (T 'WinUpdateLock - 默认锁定 Windows 更新，想更新时点一下（图形界面）')
     $shortcut.Save()
-    if (-not (Test-Path -LiteralPath $targetPath)) { throw '创建桌面启动器后未找到快捷方式文件。' }
-    Write-AppLog ('已创建桌面启动器: ' + $targetPath)
+    if (-not (Test-Path -LiteralPath $targetPath)) { throw (T '创建桌面启动器后未找到快捷方式文件。') }
+    Write-AppLog ((T '已创建桌面启动器: ') + $targetPath)
 }
 
 function Test-UpdateStartupEnabled {
@@ -1701,7 +1714,7 @@ function Test-UpdateStartupEnabled {
 
 function Enable-UpdateStartup {
     $scriptFile = Join-Path $script:AppRoot 'UpdateLock.GUI.ps1'
-    if (-not (Test-Path -LiteralPath $scriptFile)) { throw '找不到 UpdateLock.GUI.ps1。' }
+    if (-not (Test-Path -LiteralPath $scriptFile)) { throw (T '找不到 UpdateLock.GUI.ps1。') }
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $argLine = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $scriptFile + '" -Hidden'
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
@@ -1709,7 +1722,7 @@ function Enable-UpdateStartup {
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
     Register-ScheduledTask -TaskName $script:StartupTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-    Write-AppLog '已开启登录 Windows 时启动到托盘。'
+    Write-AppLog (T '已开启登录 Windows 时启动到托盘。')
 }
 
 function Disable-UpdateStartup {
@@ -1717,9 +1730,9 @@ function Disable-UpdateStartup {
     if ($task) {
         try {
             Unregister-ScheduledTask -TaskName $script:StartupTaskName -Confirm:$false -ErrorAction Stop
-            Write-AppLog '已关闭登录 Windows 时启动。'
+            Write-AppLog (T '已关闭登录 Windows 时启动。')
         } catch {
-            throw ('关闭登录启动任务失败: ' + $_.Exception.Message)
+            throw ((T '关闭登录启动任务失败: ') + $_.Exception.Message)
         }
     }
 }
@@ -1731,13 +1744,13 @@ function Test-UpdateReminderEnabled {
 function Enable-UpdateReminder {
     param([int]$DayOfMonth = 1, [string]$Time = '10:00')
     $scriptFile = Join-Path $script:AppRoot 'UpdateLock.Reminder.ps1'
-    if (-not (Test-Path -LiteralPath $scriptFile)) { throw '找不到 UpdateLock.Reminder.ps1。' }
-    if ($DayOfMonth -lt 1 -or $DayOfMonth -gt 28) { throw '每月提醒日期必须在 1-28 之间。' }
+    if (-not (Test-Path -LiteralPath $scriptFile)) { throw (T '找不到 UpdateLock.Reminder.ps1。') }
+    if ($DayOfMonth -lt 1 -or $DayOfMonth -gt 28) { throw (T '每月提醒日期必须在 1-28 之间。') }
     $normalizedTime = ConvertTo-UpdateReminderTime -Time $Time
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $schArgs = @('/Create', '/TN', $script:ReminderTaskName, '/TR', 'cmd.exe /c exit', '/SC', 'MONTHLY', '/D', [string]$DayOfMonth, '/ST', $normalizedTime, '/RL', 'HIGHEST', '/RU', $user, '/IT', '/F')
     $out = & schtasks.exe @schArgs 2>&1
-    if ($LASTEXITCODE -ne 0) { throw ('创建每月提醒计划任务失败: ' + ($out -join ' ')) }
+    if ($LASTEXITCODE -ne 0) { throw ((T '创建每月提醒计划任务失败: ') + ($out -join ' ')) }
     try {
         $argLine = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $scriptFile + '"'
         $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
@@ -1745,9 +1758,9 @@ function Enable-UpdateReminder {
         Set-ScheduledTask -TaskName $script:ReminderTaskName -Action $action -Settings $settings -ErrorAction Stop | Out-Null
     } catch {
         try { Unregister-ScheduledTask -TaskName $script:ReminderTaskName -Confirm:$false -ErrorAction SilentlyContinue } catch { }
-        throw ('设置每月提醒计划任务失败: ' + $_.Exception.Message)
+        throw ((T '设置每月提醒计划任务失败: ') + $_.Exception.Message)
     }
-    Write-AppLog ('已开启每月更新提醒（每月 ' + $DayOfMonth + ' 日 ' + $normalizedTime + '）。')
+    Write-AppLog ((T '已开启每月更新提醒（每月 ') + $DayOfMonth + (T ' 日 ') + $normalizedTime + '）。')
 }
 
 function Disable-UpdateReminder {
@@ -1755,9 +1768,9 @@ function Disable-UpdateReminder {
     if ($task) {
         try {
             Unregister-ScheduledTask -TaskName $script:ReminderTaskName -Confirm:$false -ErrorAction Stop
-            Write-AppLog '已关闭每月更新提醒。'
+            Write-AppLog (T '已关闭每月更新提醒。')
         } catch {
-            throw ('关闭每月提醒计划任务失败: ' + $_.Exception.Message)
+            throw ((T '关闭每月提醒计划任务失败: ') + $_.Exception.Message)
         }
     }
 }
@@ -1767,7 +1780,7 @@ function Read-Backup {
     try {
         return (Get-Content -LiteralPath $script:BackupFile -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch {
-        Write-AppLog ("读取备份失败: " + $_.Exception.Message) 'WARN'
+        Write-AppLog ((T '读取备份失败: ') + $_.Exception.Message) 'WARN'
         return $null
     }
 }
@@ -1884,11 +1897,11 @@ function Write-Get-Status {
     param($Discovery = $null)
     $state = Get-OverallState -Discovery $Discovery
     $stateText = switch ($state) {
-        'Locked' { '已锁定（Windows 更新已停用）' }
-        'Unlocked' { '未锁定（Windows 更新正常功能）' }
-        default { '混合状态（部分锁定，建议重新执行上锁）' }
+        'Locked' { (T '已锁定（Windows 更新已停用）') }
+        'Unlocked' { (T '未锁定（Windows 更新正常功能）') }
+        default { (T '混合状态（部分锁定，建议重新执行上锁）') }
     }
-    Write-AppLog ("当前状态: " + $stateText)
+    Write-AppLog ((T '当前状态: ') + $stateText)
     $serviceNames = @(Get-UpdateServiceTargets -Discovery $Discovery)
     foreach ($n in $serviceNames) {
         $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
@@ -1899,18 +1912,18 @@ function Write-Get-Status {
     $tasks = Get-TaskSnapshot -Discovery $Discovery
     $disabled = @($tasks | Where-Object { $_.State -eq 'Disabled' }).Count
     $enabled = @($tasks | Where-Object { $_.State -ne 'Disabled' }).Count
-    Write-Host ("  更新计划任务: 共 " + $tasks.Count + " 项，可用/就绪=" + $enabled + "，禁用=" + $disabled)
+    Write-Host ((T '  更新计划任务: 共 ') + $tasks.Count + (T ' 项，可用/就绪=') + $enabled + (T '，禁用=') + $disabled)
     $polRoot = Get-ItemProperty -Path $script:PolicyRoot -ErrorAction SilentlyContinue
     $polAu = Get-ItemProperty -Path $script:PolicyAu -ErrorAction SilentlyContinue
-    Write-Host ("  策略: DisableWindowsUpdateAccess=" + $polRoot.DisableWindowsUpdateAccess + " SetDisableUXWUAccess=" + $polRoot.SetDisableUXWUAccess + " NoAutoUpdate=" + $polAu.NoAutoUpdate)
-    if (Test-UpdateModeActive) { Write-Host '  更新模式: 是（自动更新任务/策略保持关闭，更新结束后保留原备份）' }
+    Write-Host ((T '  策略: DisableWindowsUpdateAccess=') + $polRoot.DisableWindowsUpdateAccess + " SetDisableUXWUAccess=" + $polRoot.SetDisableUXWUAccess + " NoAutoUpdate=" + $polAu.NoAutoUpdate)
+    if (Test-UpdateModeActive) { Write-Host (T '  更新模式: 是（自动更新任务/策略保持关闭，更新结束后保留原备份）') }
     $backup = Read-Backup
     if ($backup) {
-        Write-Host ("  备份: 存在（" + $backup.CreatedAt + "，服务启动值/任务状态/策略/DACL 已记录）")
+        Write-Host ((T '  备份: 存在（') + $backup.CreatedAt + (T '，服务启动值/任务状态/策略/DACL 已记录）'))
     } else {
-        Write-Host '  备份: 不存在（解锁时将使用 Windows 默认值）'
+        Write-Host (T '  备份: 不存在（解锁时将使用 Windows 默认值）')
     }
-    Write-Host ("  日志: " + $script:LogFile)
+    Write-Host ((T '  日志: ') + $script:LogFile)
 }
 
 function Register-UpdateWatchdog {
@@ -1923,7 +1936,7 @@ function Register-UpdateWatchdog {
     $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
     Register-ScheduledTask -TaskName $script:AutoRelockTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-    Write-AppLog ('更新超时守护已设置: ' + $Minutes + ' 分钟后自动上锁。')
+    Write-AppLog ((T '更新超时守护已设置: ') + $Minutes + (T ' 分钟后自动上锁。'))
 }
 
 function Remove-UpdateWatchdog {
@@ -1931,9 +1944,9 @@ function Remove-UpdateWatchdog {
     if ($task) {
         try {
             Unregister-ScheduledTask -TaskName $script:AutoRelockTaskName -Confirm:$false -ErrorAction Stop
-            Write-AppLog '已取消更新超时守护。'
+            Write-AppLog (T '已取消更新超时守护。')
         } catch {
-            Write-AppLog ('取消更新超时守护失败: ' + $_.Exception.Message) 'WARN'
+            Write-AppLog ((T '取消更新超时守护失败: ') + $_.Exception.Message) 'WARN'
         }
     }
 }
@@ -1946,14 +1959,14 @@ function Get-AppReleaseNotes {
         $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
         $raw = [string]$response.Content
     } catch {
-        throw ('无法读取 CHANGELOG.md: ' + $_.Exception.Message)
+        throw ((T '无法读取 CHANGELOG.md: ') + $_.Exception.Message)
     }
     $lines = $raw -split "\r?\n"
     $start = -1
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match ('^##\s+v?' + [regex]::Escape($version) + '(\s|$)')) { $start = $i; break }
     }
-    if ($start -lt 0) { throw ('CHANGELOG.md 中没有 v' + $version + ' 的更新内容。') }
+    if ($start -lt 0) { throw ((T 'CHANGELOG.md 中没有 v') + $version + (T ' 的更新内容。')) }
     $out = New-Object System.Collections.Generic.List[string]
     for ($i = $start + 1; $i -lt $lines.Count; $i++) {
         $line = $lines[$i]
@@ -1964,7 +1977,7 @@ function Get-AppReleaseNotes {
         $out.Add($line)
     }
     $result = ($out -join [Environment]::NewLine).Trim()
-    if (-not $result) { throw ('CHANGELOG.md 中的 v' + $version + ' 更新内容为空。') }
+    if (-not $result) { throw ((T 'CHANGELOG.md 中的 v') + $version + (T ' 更新内容为空。')) }
     return $result
 }
 
@@ -1976,7 +1989,7 @@ function Get-AppUpdateInfo {
         $parsedTags = $response.Content | ConvertFrom-Json
         $tags = @($parsedTags)
     } catch {
-        throw ('无法连接 GitHub 检查更新: ' + $_.Exception.Message)
+        throw ((T '无法连接 GitHub 检查更新: ') + $_.Exception.Message)
     }
     $best = $null
     foreach ($tag in $tags) {
@@ -1990,7 +2003,7 @@ function Get-AppUpdateInfo {
             }
         }
     }
-    if (-not $best) { throw '无法从 GitHub 标签中确定最新版本。' }
+    if (-not $best) { throw (T '无法从 GitHub 标签中确定最新版本。') }
     $current = [version]$script:Version
     $notes = ''
     $notesError = ''
@@ -2020,11 +2033,11 @@ function Invoke-AppUpdate {
             NewVersion = $info.LatestVersion
             LatestTag = $info.LatestTag
             BackupDir = ''
-            Message = ('当前已是最新版本 ' + $info.CurrentVersion)
+            Message = ((T '当前已是最新版本 ') + $info.CurrentVersion)
         }
     }
     if (Test-UpdateModeActive) {
-        throw '当前正在 Windows 更新会话中，请先完成或取消更新，再安装软件更新。'
+        throw (T '当前正在 Windows 更新会话中，请先完成或取消更新，再安装软件更新。')
     }
     $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('WinUpdateLockUpdate-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
@@ -2032,32 +2045,32 @@ function Invoke-AppUpdate {
         $zipPath = Join-Path $tempRoot 'release.zip'
         $extractDir = Join-Path $tempRoot 'extract'
         $zipUrl = 'https://github.com/' + $info.Repository + '/archive/refs/tags/' + $info.LatestTag + '.zip'
-        Write-AppLog ('开始下载软件更新 ' + $info.LatestTag + '...')
+        Write-AppLog ((T '开始下载软件更新 ') + $info.LatestTag + '...')
         $ProgressPreference = 'SilentlyContinue'
         Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
         Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force -ErrorAction Stop
         $candidate = Get-ChildItem -LiteralPath $extractDir -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'UpdateLock.Core.ps1') } | Select-Object -First 1
-        if (-not $candidate) { throw '下载包中没有找到 UpdateLock.Core.ps1。' }
+        if (-not $candidate) { throw (T '下载包中没有找到 UpdateLock.Core.ps1。') }
         $newRoot = $candidate.FullName
-        foreach ($required in @('UpdateLock.Core.ps1', 'UpdateLock.GUI.ps1', 'UpdateLock.ps1', 'SystemTaskAction.ps1', 'UpdateLock.cmd', 'UpdateLock.GUI.cmd')) {
+        foreach ($required in @('UpdateLock.Core.ps1', 'UpdateLock.GUI.ps1', 'UpdateLock.ps1', 'UpdateLock.Localization.ps1', 'SystemTaskAction.ps1', 'UpdateLock.cmd', 'UpdateLock.GUI.cmd', 'locales\en-US.json')) {
             if (-not (Test-Path -LiteralPath (Join-Path $newRoot $required))) {
-                throw ('下载包缺少必需文件: ' + $required)
+                throw ((T '下载包缺少必需文件: ') + $required)
             }
         }
         $remoteCoreText = Get-Content -LiteralPath (Join-Path $newRoot 'UpdateLock.Core.ps1') -Raw -Encoding UTF8
         if ($remoteCoreText -notmatch "Version\s*=\s*'([0-9]+\.[0-9]+\.[0-9]+)'") {
-            throw '无法读取下载包的版本号。'
+            throw (T '无法读取下载包的版本号。')
         }
         $newVersionText = $Matches[1]
         if ([version]$newVersionText -ne [version]$info.LatestVersion) {
-            throw ('下载包版本 ' + $newVersionText + ' 与标签 ' + $info.LatestVersion + ' 不一致。')
+            throw ((T '下载包版本 ') + $newVersionText + (T ' 与标签 ') + $info.LatestVersion + (T ' 不一致。'))
         }
         foreach ($ps1 in Get-ChildItem -LiteralPath $newRoot -Filter '*.ps1' -File -Recurse) {
             $tokens = $null
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile($ps1.FullName, [ref]$tokens, [ref]$errors) | Out-Null
             if ($errors -and $errors.Count -gt 0) {
-                throw ('下载的 ' + $ps1.Name + ' 无法通过语法检查。')
+                throw ((T '下载的 ') + $ps1.Name + (T ' 无法通过语法检查。'))
             }
         }
         $backupDir = Join-Path $script:DataDir ('app-backups\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $script:Version)
@@ -2066,26 +2079,26 @@ function Invoke-AppUpdate {
             if ($item.Name -eq '.git') { continue }
             Copy-Item -LiteralPath $item.FullName -Destination $backupDir -Recurse -Force
         }
-        Write-AppLog ('已备份当前程序文件到 ' + $backupDir)
+        Write-AppLog ((T '已备份当前程序文件到 ') + $backupDir)
         try {
             foreach ($item in Get-ChildItem -LiteralPath $newRoot -Force) {
                 Copy-Item -LiteralPath $item.FullName -Destination $script:AppRoot -Recurse -Force
             }
         } catch {
-            Write-AppLog ('更新文件时出错，尝试回滚: ' + $_.Exception.Message) 'ERROR'
+            Write-AppLog ((T '更新文件时出错，尝试回滚: ') + $_.Exception.Message) 'ERROR'
             foreach ($item in Get-ChildItem -LiteralPath $backupDir -Force) {
                 Copy-Item -LiteralPath $item.FullName -Destination $script:AppRoot -Recurse -Force
             }
             throw
         }
-        Write-AppLog ('软件更新已安装: ' + $info.LatestVersion + '（需要重新打开程序）')
+        Write-AppLog ((T '软件更新已安装: ') + $info.LatestVersion + (T '（需要重新打开程序）'))
         return [pscustomobject]@{
             Installed = $true
             CurrentVersion = $info.CurrentVersion
             NewVersion = $info.LatestVersion
             LatestTag = $info.LatestTag
             BackupDir = $backupDir
-            Message = ('已更新到 ' + $info.LatestVersion)
+            Message = ((T '已更新到 ') + $info.LatestVersion)
         }
     } finally {
         try { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue } catch { }
@@ -2118,13 +2131,13 @@ function Set-UpdateModePolicy {
 function Enter-UpdateMode {
     Initialize-AppData
     $discovery = $null
-    try { $discovery = Get-UpdateDiscovery } catch { Write-AppLog ('更新模式自动查找更新组件失败: ' + $_.Exception.Message) 'WARN' }
-    Write-UpdateDiscoveryNotice -Discovery $discovery -Prefix '更新模式前：'
+    try { $discovery = Get-UpdateDiscovery } catch { Write-AppLog ((T '更新模式自动查找更新组件失败: ') + $_.Exception.Message) 'WARN' }
+    Write-UpdateDiscoveryNotice -Discovery $discovery -Prefix (T '更新模式前：')
     $serviceTargets = @(Get-UpdateServiceTargets -Discovery $discovery)
     $state = Get-OverallState -Discovery $discovery
     $alreadyInMode = Test-UpdateModeActive
     $discoveryComplete = Test-UpdateDiscoveryComplete -Discovery $discovery
-    Write-AppLog '进入更新模式（自动更新任务/策略保持关闭）...'
+    Write-AppLog (T '进入更新模式（自动更新任务/策略保持关闭）...')
 
     $preserveExistingBaseline = $false
     if (-not $alreadyInMode -and $state -eq 'Unlocked' -and -not $discoveryComplete) {
@@ -2133,9 +2146,9 @@ function Enter-UpdateMode {
         if ($candidateBackup) { try { $candidateValid = Test-BackupIntegrity -Backup $candidateBackup } catch { $candidateValid = $false } }
         if ($candidateValid) {
             $preserveExistingBaseline = $true
-            Write-AppLog '自动查找不完整；按当前可见目标运行更新模式，保留现有有效备份，不用不完整扫描覆盖它。' 'WARN'
+            Write-AppLog (T '自动查找不完整；按当前可见目标运行更新模式，保留现有有效备份，不用不完整扫描覆盖它。') 'WARN'
         } else {
-            Write-AppLog '自动查找不完整且没有有效备份；将按当前可见目标建立更新前备份（可能不完整）。' 'WARN'
+            Write-AppLog (T '自动查找不完整且没有有效备份；将按当前可见目标建立更新前备份（可能不完整）。') 'WARN'
         }
     }
 
@@ -2158,7 +2171,7 @@ function Enter-UpdateMode {
         }
         $baseline.Tasks = Get-TaskSnapshot -Discovery $discovery
         Save-Backup -Snapshot $baseline
-        Write-AppLog '已保存更新前的正常状态备份。'
+        Write-AppLog (T '已保存更新前的正常状态备份。')
     }
 
     if (-not $alreadyInMode -and ($state -ne 'Unlocked' -or $preserveExistingBaseline)) {
@@ -2168,11 +2181,11 @@ function Enter-UpdateMode {
         if ($existingBackupValid) {
             try {
                 if (Merge-UpdateTargetsIntoBackup -Backup $existingBackup -Discovery $discovery) {
-                    Write-AppLog '更新模式：已把自动发现的更新服务/任务补充进现有备份。'
+                    Write-AppLog (T '更新模式：已把自动发现的更新服务/任务补充进现有备份。')
                 }
-            } catch { Write-AppLog ('更新模式补充备份目标失败: ' + $_.Exception.Message) 'WARN' }
+            } catch { Write-AppLog ((T '更新模式补充备份目标失败: ') + $_.Exception.Message) 'WARN' }
         } else {
-            Write-AppLog '更新模式：现有备份缺失或不可用，无法补充自动发现的目标；不会用更新模式中的状态覆盖备份。' 'WARN'
+            Write-AppLog (T '更新模式：现有备份缺失或不可用，无法补充自动发现的目标；不会用更新模式中的状态覆盖备份。') 'WARN'
         }
     }
 
@@ -2190,7 +2203,7 @@ function Enter-UpdateMode {
                 if ($p) { $sddl = [string]$p.Value }
             }
             try { Restore-ServiceKeyAcl -Name $n -Sddl $sddl }
-            catch { Write-AppLog ("更新模式恢复 " + $n + " 的 ACL 失败: " + $_.Exception.Message) 'ERROR' }
+            catch { Write-AppLog ((T '更新模式恢复 ') + $n + (T ' 的 ACL 失败: ') + $_.Exception.Message) 'ERROR' }
         }
         foreach ($n in $restoreServiceNames) {
             $start = Get-ServiceDefaultStartNumber -Name $n
@@ -2205,7 +2218,7 @@ function Enter-UpdateMode {
     Clear-PauseSettings
     foreach ($n in @('UsoSvc', 'wuauserv')) {
         try { Start-Service -Name $n -ErrorAction Stop }
-        catch { Write-AppLog ("更新模式启动服务 " + $n + " 失败: " + $_.Exception.Message) 'WARN' }
+        catch { Write-AppLog ((T '更新模式启动服务 ') + $n + (T ' 失败: ') + $_.Exception.Message) 'WARN' }
     }
 
     # Disable after starting the update services: Windows may re-enable a couple of update tasks when they start.
@@ -2215,41 +2228,41 @@ function Enter-UpdateMode {
         $requests = @($tasks | ForEach-Object { [ordered]@{ TaskPath = [string]$_.TaskPath; TaskName = [string]$_.TaskName; State = 'Disabled' } })
         try {
             $result = Invoke-SystemTaskAction -TaskStates $requests
-            if ($result -and -not $result.Success) { Write-AppLog '更新模式：部分更新任务禁用失败。' 'WARN' }
-        } catch { Write-AppLog ("更新模式禁用更新任务失败: " + $_.Exception.Message) 'ERROR' }
+            if ($result -and -not $result.Success) { Write-AppLog (T '更新模式：部分更新任务禁用失败。') 'WARN' }
+        } catch { Write-AppLog ((T '更新模式禁用更新任务失败: ') + $_.Exception.Message) 'ERROR' }
     }
 
-    Write-AppLog '更新模式已开启：Windows 更新可手动查询/安装，自动更新保持关闭。'
+    Write-AppLog (T '更新模式已开启：Windows 更新可手动查询/安装，自动更新保持关闭。')
 }
 
 function Invoke-Lock {
     Initialize-AppData
     $discovery = $null
-    try { $discovery = Get-UpdateDiscovery } catch { Write-AppLog ('锁定前自动查找更新组件失败: ' + $_.Exception.Message) 'WARN' }
-    Write-UpdateDiscoveryNotice -Discovery $discovery -Prefix '锁定前：'
+    try { $discovery = Get-UpdateDiscovery } catch { Write-AppLog ((T '锁定前自动查找更新组件失败: ') + $_.Exception.Message) 'WARN' }
+    Write-UpdateDiscoveryNotice -Discovery $discovery -Prefix (T '锁定前：')
     $serviceTargets = @(Get-UpdateServiceTargets -Discovery $discovery)
     $state = Get-OverallState -Discovery $discovery
     $discoveryComplete = Test-UpdateDiscoveryComplete -Discovery $discovery
     if ($state -eq 'Locked') {
         $currentBackup = Read-Backup
         if (-not $currentBackup -or -not (Test-BackupIntegrity -Backup $currentBackup)) {
-            Write-AppLog 'Windows 更新已经处于锁定状态，但 backup.json 缺失、损坏或不完整。请先使用“永久解锁”恢复系统默认，再重新锁定以建立可信备份。' 'WARN'
+            Write-AppLog (T 'Windows 更新已经处于锁定状态，但 backup.json 缺失、损坏或不完整。请先使用“永久解锁”恢复系统默认，再重新锁定以建立可信备份。') 'WARN'
         } else {
             if (-not (Test-UpdateModeActive)) {
                 try {
                     if (Merge-UpdateTargetsIntoBackup -Backup $currentBackup -Discovery $discovery) {
-                        Write-AppLog '已把自动发现的更新服务/任务补充进现有备份。'
+                        Write-AppLog (T '已把自动发现的更新服务/任务补充进现有备份。')
                     }
-                } catch { Write-AppLog ('补充备份目标失败: ' + $_.Exception.Message) 'WARN' }
+                } catch { Write-AppLog ((T '补充备份目标失败: ') + $_.Exception.Message) 'WARN' }
             }
-            Write-AppLog 'Windows 更新已经处于锁定状态。'
+            Write-AppLog (T 'Windows 更新已经处于锁定状态。')
         }
         Remove-UpdateWatchdog
         Clear-UpdateModeMarker
         Write-Get-Status -Discovery $discovery
         return
     }
-    Write-AppLog '开始锁定 Windows 更新...'
+    Write-AppLog (T '开始锁定 Windows 更新...')
     $backupPathExists = Test-Path -LiteralPath $script:BackupFile
     $backupValid = $false
     $existingBackup = $null
@@ -2259,30 +2272,30 @@ function Invoke-Lock {
     }
     $createNewBackup = $false
     if (Test-UpdateModeActive) {
-        Write-AppLog '从更新模式重新锁定：保留进入更新模式前的备份。'
-        if (-not $backupValid) { Write-AppLog '现有备份缺失或不可用；不会用更新模式中的状态覆盖它，请稍后运行锁状态自检。' 'WARN' }
+        Write-AppLog (T '从更新模式重新锁定：保留进入更新模式前的备份。')
+        if (-not $backupValid) { Write-AppLog (T '现有备份缺失或不可用；不会用更新模式中的状态覆盖它，请稍后运行锁状态自检。') 'WARN' }
     } elseif ($state -eq 'Unlocked') {
         if (-not $discoveryComplete -and $backupValid) {
-            Write-AppLog '自动查找不完整；当前未锁定，保留现有有效备份，不用不完整扫描覆盖它。' 'WARN'
+            Write-AppLog (T '自动查找不完整；当前未锁定，保留现有有效备份，不用不完整扫描覆盖它。') 'WARN'
         } else {
-            if (-not $discoveryComplete) { Write-AppLog '自动查找不完整且没有有效备份；将按当前可见目标建立新备份（可能不完整）。' 'WARN' }
+            if (-not $discoveryComplete) { Write-AppLog (T '自动查找不完整且没有有效备份；将按当前可见目标建立新备份（可能不完整）。') 'WARN' }
             $createNewBackup = $true
         }
     } elseif ($state -eq 'Mixed') {
         if ($backupValid) {
-            Write-AppLog '从部分锁定状态重新锁定：保留现有备份，避免覆盖最初保存的系统状态。'
+            Write-AppLog (T '从部分锁定状态重新锁定：保留现有备份，避免覆盖最初保存的系统状态。')
         } elseif ($backupPathExists) {
-            Write-AppLog '从部分锁定状态重新锁定：现有备份无法读取或不完整，已保留原文件以等待修复。' 'WARN'
+            Write-AppLog (T '从部分锁定状态重新锁定：现有备份无法读取或不完整，已保留原文件以等待修复。') 'WARN'
         } else {
-            Write-AppLog '当前是部分锁定状态且没有可用备份；不会把半锁定状态保存为基线。请先永久解锁再重新锁定，以建立新的备份。' 'WARN'
+            Write-AppLog (T '当前是部分锁定状态且没有可用备份；不会把半锁定状态保存为基线。请先永久解锁再重新锁定，以建立新的备份。') 'WARN'
         }
     }
     if ($backupValid -and -not $createNewBackup -and -not (Test-UpdateModeActive)) {
         try {
             if (Merge-UpdateTargetsIntoBackup -Backup $existingBackup -Discovery $discovery) {
-                Write-AppLog '已把自动发现的更新服务/任务补充进现有备份。'
+                Write-AppLog (T '已把自动发现的更新服务/任务补充进现有备份。')
             }
-        } catch { Write-AppLog ('补充备份目标失败: ' + $_.Exception.Message) 'WARN' }
+        } catch { Write-AppLog ((T '补充备份目标失败: ') + $_.Exception.Message) 'WARN' }
     }
     if ($createNewBackup) {
         $snapshot = [ordered]@{
@@ -2303,13 +2316,13 @@ function Invoke-Lock {
         }
         $snapshot.Tasks = Get-TaskSnapshot -Discovery $discovery
         Save-Backup -Snapshot $snapshot
-        Write-AppLog ("已备份当前状态到 " + $script:BackupFile)
+        Write-AppLog ((T '已备份当前状态到 ') + $script:BackupFile)
     }
     foreach ($n in $serviceTargets) {
         try {
             $svc = Get-Service -Name $n -ErrorAction Stop
             if ($svc.Status -ne 'Stopped') { Stop-Service -Name $n -Force -ErrorAction Stop }
-        } catch { Write-AppLog ("停止服务 " + $n + " 失败: " + $_.Exception.Message) 'WARN' }
+        } catch { Write-AppLog ((T '停止服务 ') + $n + (T ' 失败: ') + $_.Exception.Message) 'WARN' }
     }
     foreach ($n in $serviceTargets) {
         Set-ServiceStartNumber -Name $n -Start 4
@@ -2317,7 +2330,7 @@ function Invoke-Lock {
     Set-PolicyLock
     foreach ($n in $serviceTargets) {
         try { Set-ServiceKeyLockedAcl -Name $n }
-        catch { Write-AppLog ("锁定 " + $n + " 的 ACL 失败: " + $_.Exception.Message) 'ERROR' }
+        catch { Write-AppLog ((T '锁定 ') + $n + (T ' 的 ACL 失败: ') + $_.Exception.Message) 'ERROR' }
     }
     $allTasks = Get-TaskSnapshot -Discovery $discovery
     if ($allTasks.Count -gt 0) {
@@ -2325,14 +2338,14 @@ function Invoke-Lock {
         try {
             $result = Invoke-SystemTaskAction -TaskStates $requests
             if ($result -and -not $result.Success) {
-                Write-AppLog '部分更新任务禁用失败，详见上方警告。' 'WARN'
+                Write-AppLog (T '部分更新任务禁用失败，详见上方警告。') 'WARN'
             }
-        } catch { Write-AppLog ("禁用更新任务失败: " + $_.Exception.Message) 'ERROR' }
+        } catch { Write-AppLog ((T '禁用更新任务失败: ') + $_.Exception.Message) 'ERROR' }
     }
     foreach ($n in $serviceTargets) {
         try { Stop-Service -Name $n -Force -ErrorAction SilentlyContinue } catch { }
     }
-    Write-AppLog '锁定完成。' 'OK'
+    Write-AppLog (T '锁定完成。') 'OK'
     Remove-UpdateWatchdog
     Clear-UpdateModeMarker
     Write-Get-Status -Discovery $discovery
@@ -2340,10 +2353,10 @@ function Invoke-Lock {
 
 function Invoke-Unlock {
     Initialize-AppData
-    Write-AppLog '开始解锁 Windows 更新...'
+    Write-AppLog (T '开始解锁 Windows 更新...')
     $backup = Read-Backup
     if (-not $backup) {
-        Write-AppLog '没有找到备份，将按 Windows 默认值恢复。' 'WARN'
+        Write-AppLog (T '没有找到备份，将按 Windows 默认值恢复。') 'WARN'
     }
     $serviceNames = @(Get-UpdateRestoreServiceNames -Backup $backup)
     $restoreRows = New-Object System.Collections.Generic.List[object]
@@ -2374,7 +2387,7 @@ function Invoke-Unlock {
     }
     foreach ($row in $restoreRows) {
         try { Restore-ServiceKeyAcl -Name $row.Name -Sddl $row.AclSddl }
-        catch { Write-AppLog ("恢复 " + $row.Name + " 的 ACL 失败: " + $_.Exception.Message) 'ERROR' }
+        catch { Write-AppLog ((T '恢复 ') + $row.Name + (T ' 的 ACL 失败: ') + $_.Exception.Message) 'ERROR' }
     }
     foreach ($row in $restoreRows) {
         $start = Get-ServiceDefaultStartNumber -Name $row.Name
@@ -2393,14 +2406,14 @@ function Invoke-Unlock {
         $requests = @($backup.Tasks | ForEach-Object { [ordered]@{ TaskPath = [string]$_.TaskPath; TaskName = [string]$_.TaskName; State = [string]$_.State } })
         if ($requests.Count -gt 0) {
             try { [void](Invoke-SystemTaskAction -TaskStates $requests) }
-            catch { Write-AppLog ("恢复更新任务失败: " + $_.Exception.Message) 'ERROR' }
+            catch { Write-AppLog ((T '恢复更新任务失败: ') + $_.Exception.Message) 'ERROR' }
         }
     } else {
         $current = Get-TaskSnapshot
         $requests = @($current | ForEach-Object { [ordered]@{ TaskPath = $_.TaskPath; TaskName = $_.TaskName; State = 'Ready' } })
         if ($requests.Count -gt 0) {
             try { [void](Invoke-SystemTaskAction -TaskStates $requests) }
-            catch { Write-AppLog ("恢复更新任务失败: " + $_.Exception.Message) 'ERROR' }
+            catch { Write-AppLog ((T '恢复更新任务失败: ') + $_.Exception.Message) 'ERROR' }
         }
     }
     foreach ($row in $restoreRows) {
@@ -2409,18 +2422,18 @@ function Invoke-Unlock {
         if ($row.BackupEntry -and $row.BackupEntry.PSObject.Properties['Running']) { $running = [bool]$row.BackupEntry.Running }
         if ($row.Name -ne 'WaaSMedicSvc' -and $running) {
             try { Start-Service -Name $row.Name -ErrorAction Stop }
-            catch { Write-AppLog ("启动服务 " + $row.Name + " 失败: " + $_.Exception.Message) 'WARN' }
+            catch { Write-AppLog ((T '启动服务 ') + $row.Name + (T ' 失败: ') + $_.Exception.Message) 'WARN' }
         }
     }
     if (-not $backup) {
         foreach ($n in @('UsoSvc', 'wuauserv')) {
             try { Start-Service -Name $n -ErrorAction Stop }
-            catch { Write-AppLog ("启动服务 " + $n + " 失败: " + $_.Exception.Message) 'WARN' }
+            catch { Write-AppLog ((T '启动服务 ') + $n + (T ' 失败: ') + $_.Exception.Message) 'WARN' }
         }
     }
     Remove-UpdateWatchdog
     Clear-UpdateModeMarker
-    Write-AppLog '解锁完成，Windows 更新已恢复正常。' 'OK'
+    Write-AppLog (T '解锁完成，Windows 更新已恢复正常。') 'OK'
     Write-Get-Status
 }
 
@@ -2447,18 +2460,18 @@ function Get-UpdateDiagnostics {
     $repairMode = 'None'
     $blockedReason = ''
     if (-not $isAdmin) {
-        $blockedReason = '需要管理员权限才能完整诊断和修复系统级配置。'
+        $blockedReason = (T '需要管理员权限才能完整诊断和修复系统级配置。')
     } elseif ($updateMode) {
-        $blockedReason = '当前处于更新模式，请先完成或取消更新。'
+        $blockedReason = (T '当前处于更新模式，请先完成或取消更新。')
     } elseif (-not $discovery) {
-        $blockedReason = '自动查找失败，无法确认全部 Windows 更新组件，已禁用自动修复。'
+        $blockedReason = (T '自动查找失败，无法确认全部 Windows 更新组件，已禁用自动修复。')
         if ($discoveryError) { $blockedReason += ' ' + $discoveryError }
     } elseif (-not [bool]$discovery.Complete) {
-        $blockedReason = '自动查找不完整，无法确认全部 Windows 更新组件；请检查服务注册表、策略树和任务计划程序访问权限后重新查找。'
+        $blockedReason = (T '自动查找不完整，无法确认全部 Windows 更新组件；请检查服务注册表、策略树和任务计划程序访问权限后重新查找。')
     } elseif (-not $discoveryReady) {
-        $blockedReason = '自动查找结果未能保存到 discovery.json，无法确认后续目标；请检查 ProgramData 目录权限后重新查找。'
+        $blockedReason = (T '自动查找结果未能保存到 discovery.json，无法确认后续目标；请检查 ProgramData 目录权限后重新查找。')
     } elseif ($check.Healthy) {
-        $blockedReason = '未发现需要修复的问题。'
+        $blockedReason = (T '未发现需要修复的问题。')
     } else {
         $repairable = $true
         if (($state -eq 'Locked') -or ($state -eq 'Mixed')) {
@@ -2501,18 +2514,18 @@ function Invoke-UpdateRepair {
     $mode = 'None'
     $errorText = ''
     try {
-        if (-not (Test-IsAdministrator)) { throw '需要管理员权限才能修复系统级配置。' }
-        if (Test-UpdateModeActive) { throw '当前处于更新模式，请先完成或取消更新，再尝试修复。' }
+        if (-not (Test-IsAdministrator)) { throw (T '需要管理员权限才能修复系统级配置。') }
+        if (Test-UpdateModeActive) { throw (T '当前处于更新模式，请先完成或取消更新，再尝试修复。') }
         $discovery = $null
         $discoveryError = ''
         try { $discovery = Get-UpdateDiscovery } catch { $discoveryError = [string]$_.Exception.Message }
         if (-not $discovery) {
-            $msg = '自动查找失败，无法确认全部 Windows 更新组件，已停止自动修复。'
+            $msg = (T '自动查找失败，无法确认全部 Windows 更新组件，已停止自动修复。')
             if ($discoveryError) { $msg += ' ' + $discoveryError }
             throw $msg
         }
-        if (-not [bool]$discovery.Complete) { throw '自动查找不完整，无法确认全部 Windows 更新组件，已停止自动修复。请检查服务注册表、策略树和任务计划程序访问权限后重试。' }
-        if (-not ($discovery.PSObject.Properties['Saved'] -and [bool]$discovery.Saved)) { throw '自动查找结果未能保存到 discovery.json，已停止自动修复。请检查 ProgramData 目录权限后重试。' }
+        if (-not [bool]$discovery.Complete) { throw (T '自动查找不完整，无法确认全部 Windows 更新组件，已停止自动修复。请检查服务注册表、策略树和任务计划程序访问权限后重试。') }
+        if (-not ($discovery.PSObject.Properties['Saved'] -and [bool]$discovery.Saved)) { throw (T '自动查找结果未能保存到 discovery.json，已停止自动修复。请检查 ProgramData 目录权限后重试。') }
         $before = Get-LockSelfCheck -Discovery $discovery
         if ($before.Healthy) {
             return [pscustomobject]@{
@@ -2522,7 +2535,7 @@ function Invoke-UpdateRepair {
                 StateAfter = $before.State
                 Actions = @()
                 RemainingIssues = @()
-                Message = '未发现需要修复的问题。'
+                Message = (T '未发现需要修复的问题。')
                 SelfCheck = $before
             }
         }
@@ -2533,26 +2546,26 @@ function Invoke-UpdateRepair {
         if (($stateBefore -eq 'Locked') -or ($stateBefore -eq 'Mixed')) {
             if ($backupValid) {
                 $mode = 'Reapply'
-                $actions.Add('重新应用 Windows 更新锁定')
-                Write-AppLog '开始自动修复：重新应用 Windows 更新锁定...'
+                $actions.Add((T '重新应用 Windows 更新锁定'))
+                Write-AppLog (T '开始自动修复：重新应用 Windows 更新锁定...')
                 Invoke-Lock
             } else {
                 $mode = 'Rebuild'
-                $actions.Add('执行永久解锁并恢复 Windows 默认')
-                $actions.Add('重新锁定并建立新的备份')
-                Write-AppLog '开始自动修复：备份不可用，先永久解锁再重新锁定...'
+                $actions.Add((T '执行永久解锁并恢复 Windows 默认'))
+                $actions.Add((T '重新锁定并建立新的备份'))
+                Write-AppLog (T '开始自动修复：备份不可用，先永久解锁再重新锁定...')
                 Invoke-Unlock
                 Invoke-Lock
             }
         } else {
             $mode = 'Relock'
-            $actions.Add('锁定 Windows 更新并建立备份')
-            Write-AppLog '开始自动修复：重新锁定 Windows 更新...'
+            $actions.Add((T '锁定 Windows 更新并建立备份'))
+            Write-AppLog (T '开始自动修复：重新锁定 Windows 更新...')
             Invoke-Lock
         }
         $afterDiscovery = $null
         $afterDiscoveryError = ''
-        try { $afterDiscovery = Get-UpdateDiscovery } catch { $afterDiscoveryError = [string]$_.Exception.Message; Write-AppLog ('修复后自动查找更新组件失败: ' + $afterDiscoveryError) 'WARN' }
+        try { $afterDiscovery = Get-UpdateDiscovery } catch { $afterDiscoveryError = [string]$_.Exception.Message; Write-AppLog ((T '修复后自动查找更新组件失败: ') + $afterDiscoveryError) 'WARN' }
         $after = Get-LockSelfCheck -Discovery $afterDiscovery
         $afterDiscoveryReady = $false
         if ($afterDiscovery) {
@@ -2563,10 +2576,10 @@ function Invoke-UpdateRepair {
             $afterDiscoveryReady = [bool]($afterComplete -and $afterSaved)
         }
         $remainingIssues = @($after.Issues)
-        if (-not $afterDiscoveryReady) { $remainingIssues = @($remainingIssues) + @('修复后的自动查找不完整或未能保存，无法确认全部更新组件') }
+        if (-not $afterDiscoveryReady) { $remainingIssues = @($remainingIssues) + @((T '修复后的自动查找不完整或未能保存，无法确认全部更新组件')) }
         $success = [bool]($after.Healthy -and $afterDiscoveryReady)
-        $message = '修复完成，当前锁定与备份状态正常。'
-        if (-not $success) { $message = '修复后仍有问题，请查看剩余问题。' }
+        $message = (T '修复完成，当前锁定与备份状态正常。')
+        if (-not $success) { $message = (T '修复后仍有问题，请查看剩余问题。') }
         return [pscustomobject]@{
             Success = $success
             Mode = $mode
@@ -2594,7 +2607,7 @@ function Invoke-UpdateRepair {
             StateAfter = $stateAfterValue
             Actions = @($actions)
             RemainingIssues = @($remaining)
-            Message = ('修复未完成: ' + $errorText)
+            Message = ((T '修复未完成: ') + $errorText)
             SelfCheck = $after
         }
     }
@@ -2603,28 +2616,28 @@ function Invoke-UpdateRepair {
 function Get-UpdateResultText {
     param($Code)
     switch ([int]$Code) {
-        0 { return '未开始' }
-        1 { return '进行中' }
-        2 { return '成功' }
-        3 { return '部分成功（有错误）' }
-        4 { return '失败' }
-        5 { return '已中止' }
-        default { return ('代码 ' + $Code) }
+        0 { return (T '未开始') }
+        1 { return (T '进行中') }
+        2 { return (T '成功') }
+        3 { return (T '部分成功（有错误）') }
+        4 { return (T '失败') }
+        5 { return (T '已中止') }
+        default { return ((T '代码 ') + $Code) }
     }
 }
 
 function Invoke-UpdateFlow {
     param([switch]$DryRunMode, [switch]$IncludeFeature)
-    Write-AppLog '进入“我要更新”流程...'
+    Write-AppLog (T '进入“我要更新”流程...')
     try {
         Register-UpdateWatchdog -Minutes $script:UpdateWatchdogMinutes
         Enter-UpdateMode
         Clear-PauseSettings
-        try { Start-Service -Name 'wuauserv' -ErrorAction Stop } catch { Write-AppLog ("启动 wuauserv 失败: " + $_.Exception.Message) 'WARN' }
+        try { Start-Service -Name 'wuauserv' -ErrorAction Stop } catch { Write-AppLog ((T '启动 wuauserv 失败: ') + $_.Exception.Message) 'WARN' }
 
         $session = New-Object -ComObject Microsoft.Update.Session
         $searcher = $session.CreateUpdateSearcher()
-        Write-Host '正在向 Windows 更新查询可用更新...'
+        Write-Host (T '正在向 Windows 更新查询可用更新...')
         $searchResult = $searcher.Search('IsInstalled=0 and IsHidden=0')
         $items = @()
         $hiddenFeatures = 0
@@ -2650,19 +2663,19 @@ function Invoke-UpdateFlow {
             }
         }
         if ($hiddenFeatures -gt 0) {
-            Write-Host ("已隐藏 " + $hiddenFeatures + " 个功能更新/大版本升级（用 -IncludeFeatureUpdates 可显示）。")
+            Write-Host ((T '已隐藏 ') + $hiddenFeatures + (T ' 个功能更新/大版本升级（用 -IncludeFeatureUpdates 可显示）。'))
         }
         if ($items.Count -eq 0) {
-            Write-AppLog '没有可用更新。'
+            Write-AppLog (T '没有可用更新。')
             return
         }
         Write-Host ''
-        Write-Host '可用更新:'
+        Write-Host (T '可用更新:')
         for ($i = 0; $i -lt $items.Count; $i++) {
             $it = $items[$i]
-            $kind = '软件'
+            $kind = (T '软件')
             if ($it.Type -eq 2) {
-                $kind = '驱动'
+                $kind = (T '驱动')
                 if ($it.DriverClass) { $kind = $kind + '/' + $it.DriverClass }
             }
             $kbText = ''
@@ -2671,14 +2684,14 @@ function Invoke-UpdateFlow {
         }
         Write-Host ''
         if ($DryRunMode) {
-            Write-AppLog 'DryRun：只列出更新，不下载不安装。'
+            Write-AppLog (T 'DryRun：只列出更新，不下载不安装。')
             return
         }
         $indices = $null
         while ($true) {
-            $answer = Read-Host '输入要安装的编号（如 1,3）; a=全部; q/回车=取消'
+            $answer = Read-Host (T '输入要安装的编号（如 1,3）; a=全部; q/回车=取消')
             if ([string]::IsNullOrWhiteSpace($answer) -or $answer.Trim().ToLower() -eq 'q') {
-                Write-AppLog '用户取消了本次更新。'
+                Write-AppLog (T '用户取消了本次更新。')
                 return
             }
             if ($answer.Trim().ToLower() -eq 'a') {
@@ -2698,10 +2711,10 @@ function Invoke-UpdateFlow {
                 $indices = @($tmp | Sort-Object -Unique)
                 break
             }
-            Write-Host '输入无效，请重试。'
+            Write-Host (T '输入无效，请重试。')
         }
         if ((Get-OverallState) -ne 'Unlocked') {
-            Write-AppLog '更新会话已超时并重新上锁，请重新运行更新流程。' 'WARN'
+            Write-AppLog (T '更新会话已超时并重新上锁，请重新运行更新流程。') 'WARN'
             return
         }
         Register-UpdateWatchdog -Minutes $script:UpdateInstallWatchdogMinutes
@@ -2712,32 +2725,32 @@ function Invoke-UpdateFlow {
             try { $u.AcceptEula() } catch { }
             [void]$collection.Add($u)
         }
-        Write-AppLog ("开始下载 " + $collection.Count + " 个更新（Windows 更新仍处于解锁状态）...")
+        Write-AppLog ((T '开始下载 ') + $collection.Count + (T ' 个更新（Windows 更新仍处于解锁状态）...'))
         $downloader = $session.CreateUpdateDownloader()
         $downloader.Updates = $collection
         $downloadResult = $downloader.Download()
-        Write-AppLog ("下载结果: " + (Get-UpdateResultText $downloadResult.ResultCode) + " (代码 " + $downloadResult.ResultCode + ")")
+        Write-AppLog ((T '下载结果: ') + (Get-UpdateResultText $downloadResult.ResultCode) + (T ' (代码 ') + $downloadResult.ResultCode + ")")
         if ([int]$downloadResult.ResultCode -notin 2, 3) {
-            Write-AppLog '下载没有成功，本次不安装。' 'ERROR'
+            Write-AppLog (T '下载没有成功，本次不安装。') 'ERROR'
             return
         }
-        Write-AppLog '开始安装...'
+        Write-AppLog (T '开始安装...')
         $installer = $session.CreateUpdateInstaller()
         $installer.Updates = $collection
         $installResult = $installer.Install()
-        Write-AppLog ("安装结果: " + (Get-UpdateResultText $installResult.ResultCode) + " (代码 " + $installResult.ResultCode + ")，需要重启: " + $installResult.RebootRequired)
+        Write-AppLog ((T '安装结果: ') + (Get-UpdateResultText $installResult.ResultCode) + (T ' (代码 ') + $installResult.ResultCode + (T ')，需要重启: ') + $installResult.RebootRequired)
         for ($i = 0; $i -lt $collection.Count; $i++) {
             $ur = $installResult.GetUpdateResult($i)
-            Write-Host ("  " + $collection.Item($i).Title + " -> " + (Get-UpdateResultText $ur.ResultCode) + "，需要重启=" + $ur.RebootRequired)
+            Write-Host ("  " + $collection.Item($i).Title + " -> " + (Get-UpdateResultText $ur.ResultCode) + (T '，需要重启=') + $ur.RebootRequired)
         }
         if ($installResult.RebootRequired) {
-            Write-Host '系统需要重启才能完成安装；本工具会先重新上锁，重启后已暂存的更新会继续完成。'
+            Write-Host (T '系统需要重启才能完成安装；本工具会先重新上锁，重启后已暂存的更新会继续完成。')
         }
     } catch {
-        Write-AppLog ("更新流程出错: " + $_.Exception.Message) 'ERROR'
+        Write-AppLog ((T '更新流程出错: ') + $_.Exception.Message) 'ERROR'
     } finally {
         if ((Get-OverallState) -ne 'Locked') {
-            Write-AppLog '更新流程结束，正在重新上锁...'
+            Write-AppLog (T '更新流程结束，正在重新上锁...')
             Invoke-Lock
         }
         Remove-UpdateWatchdog
@@ -2746,70 +2759,70 @@ function Invoke-UpdateFlow {
 
 function Show-Help {
     Write-Host ('WinUpdateLock v' + $script:Version)
-    Write-Host '默认永久锁定 Windows 更新；想更新时用“我要更新”，更新完自动再锁。'
+    Write-Host (T '默认永久锁定 Windows 更新；想更新时用“我要更新”，更新完自动再锁。')
     Write-Host ''
-    Write-Host '用法:'
-    Write-Host '  UpdateLock.GUI.cmd             打开图形界面（推荐）'
-    Write-Host '  UpdateLock.cmd                 打开命令行菜单'
-    Write-Host '  UpdateLock.ps1 -Action lock    上锁（自动备份原状态）'
-    Write-Host '  UpdateLock.ps1 -Action unlock  永久解锁，恢复系统的正常更新'
-    Write-Host '  UpdateLock.ps1 -Action update  临时解锁 -> 选择更新 -> 安装 -> 自动上锁'
-    Write-Host '  UpdateLock.ps1 -Action status  查看状态'
-    Write-Host '  UpdateLock.ps1 -Action selfcheck   自检 Windows 更新锁状态'
-    Write-Host '  UpdateLock.ps1 -Action checkupdate  检查 WinUpdateLock 自身更新'
-    Write-Host '  UpdateLock.ps1 -Action updateapp    下载并安装 WinUpdateLock 自身更新'
+    Write-Host (T '用法:')
+    Write-Host (T '  UpdateLock.GUI.cmd             打开图形界面（推荐）')
+    Write-Host (T '  UpdateLock.cmd                 打开命令行菜单')
+    Write-Host (T '  UpdateLock.ps1 -Action lock    上锁（自动备份原状态）')
+    Write-Host (T '  UpdateLock.ps1 -Action unlock  永久解锁，恢复系统的正常更新')
+    Write-Host (T '  UpdateLock.ps1 -Action update  临时解锁 -> 选择更新 -> 安装 -> 自动上锁')
+    Write-Host (T '  UpdateLock.ps1 -Action status  查看状态')
+    Write-Host (T '  UpdateLock.ps1 -Action selfcheck   自检 Windows 更新锁状态')
+    Write-Host (T '  UpdateLock.ps1 -Action checkupdate  检查 WinUpdateLock 自身更新')
+    Write-Host (T '  UpdateLock.ps1 -Action updateapp    下载并安装 WinUpdateLock 自身更新')
     Write-Host ''
-    Write-Host '更新流程参数:'
-    Write-Host '  -DryRun                 只列出更新，不下载不安装'
-    Write-Host '  -IncludeFeatureUpdates  显示 Windows 大版本升级（默认隐藏）'
-    Write-Host '  -NoPause                执行完不按回车等待'
+    Write-Host (T '更新流程参数:')
+    Write-Host (T '  -DryRun                 只列出更新，不下载不安装')
+    Write-Host (T '  -IncludeFeatureUpdates  显示 Windows 大版本升级（默认隐藏）')
+    Write-Host (T '  -NoPause                执行完不按回车等待')
     Write-Host ''
-    Write-Host '更新超时保护: 选择阶段 30 分钟 / 安装阶段 120 分钟，到期自动重新上锁。'
-    Write-Host '更新模式期间自动更新任务/策略保持关闭，只下载/安装你明确选择的更新。'
-    Write-Host 'GUI 快捷键: F5 刷新, F1 帮助, Ctrl+E 我要更新, Ctrl+L 锁定, Ctrl+U 永久解锁, Ctrl+Shift+U 检查软件更新。'
+    Write-Host (T '更新超时保护: 选择阶段 30 分钟 / 安装阶段 120 分钟，到期自动重新上锁。')
+    Write-Host (T '更新模式期间自动更新任务/策略保持关闭，只下载/安装你明确选择的更新。')
+    Write-Host (T 'GUI 快捷键: F5 刷新, F1 帮助, Ctrl+E 我要更新, Ctrl+L 锁定, Ctrl+U 永久解锁, Ctrl+Shift+U 检查软件更新。')
     Write-Host ''
-    Write-Host '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.Reminder.ps1, UpdateLock.cmd, Uninstall.ps1, Uninstall.cmd, assets\win-updatelock.ico'
-    Write-Host ('备份和日志在: ' + $script:DataDir)
-    Write-Host '注意: 长期不安装安全更新有安全风险；Windows 大版本升级后建议重新检查状态。'
+    Write-Host (T '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.Reminder.ps1, UpdateLock.Localization.ps1, UpdateLock.cmd, Uninstall.ps1, Uninstall.cmd, assets\win-updatelock.ico, locales\en-US.json')
+    Write-Host ((T '备份和日志在: ') + $script:DataDir)
+    Write-Host (T '注意: 长期不安装安全更新有安全风险；Windows 大版本升级后建议重新检查状态。')
 }
 
 function Show-Menu {
     while ($true) {
         Write-Host ''
         Write-Host ('========== WinUpdateLock v' + $script:Version + ' ==========')
-        Write-Host ('当前状态: ' + (Get-OverallState))
-        Write-Host '  1) 锁定 Windows 更新（默认）'
-        Write-Host '  2) 我要更新...（解锁 -> 选择更新 -> 安装后自动再锁）'
-        Write-Host '  3) 永久解锁（恢复系统默认更新）'
-        Write-Host '  4) 查看状态'
-        Write-Host '  5) 帮助'
-        Write-Host '  0) 退出'
-        $choice = Read-Host '请输入 0-5'
+        Write-Host ((T '当前状态: ') + (Get-OverallState))
+        Write-Host (T '  1) 锁定 Windows 更新（默认）')
+        Write-Host (T '  2) 我要更新...（解锁 -> 选择更新 -> 安装后自动再锁）')
+        Write-Host (T '  3) 永久解锁（恢复系统默认更新）')
+        Write-Host (T '  4) 查看状态')
+        Write-Host (T '  5) 帮助')
+        Write-Host (T '  0) 退出')
+        $choice = Read-Host (T '请输入 0-5')
         switch ($choice) {
             '1' {
                 if (Enter-UpdateOperationLock -Kind 'menu-lock') {
                     try { Invoke-Lock } finally { Exit-UpdateOperationLock }
-                } else { Write-Host '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。' }
+                } else { Write-Host (T '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。') }
             }
             '2' {
                 if (Enter-UpdateOperationLock -Kind 'menu-update') {
                     try { Invoke-UpdateFlow -DryRunMode:$DryRun -IncludeFeature:$IncludeFeatureUpdates } finally { Exit-UpdateOperationLock }
-                } else { Write-Host '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。' }
+                } else { Write-Host (T '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。') }
             }
             '3' {
-                $confirm = Read-Host '确认永久解锁？系统将恢复自动更新。输入 y 确认'
+                $confirm = Read-Host (T '确认永久解锁？系统将恢复自动更新。输入 y 确认')
                 if ($confirm -match '^(y|yes)$') {
                     if (Enter-UpdateOperationLock -Kind 'menu-unlock') {
                         try { Invoke-Unlock } finally { Exit-UpdateOperationLock }
-                    } else { Write-Host '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。' }
-                } else { Write-Host '已取消。' }
+                    } else { Write-Host (T '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。') }
+                } else { Write-Host (T '已取消。') }
             }
             '4' { Write-Get-Status }
             '5' { Show-Help }
             '0' { return }
-            default { Write-Host '无效输入。' }
+            default { Write-Host (T '无效输入。') }
         }
-        if ($choice -ne '0') { Read-Host '按回车继续' | Out-Null }
+        if ($choice -ne '0') { Read-Host (T '按回车继续') | Out-Null }
     }
 }
 
@@ -2841,7 +2854,7 @@ function Test-UpdateAutoRestartNeeded {
 }
 
 function Get-UpdateAutoRestartArguments {
-    return @('/r', '/t', '60', '/c', 'WinUpdateLock: Windows 更新需要重启，60 秒后自动重启。可用 shutdown /a 取消。')
+    return @('/r', '/t', '60', '/c', (T 'WinUpdateLock: Windows 更新需要重启，60 秒后自动重启。可用 shutdown /a 取消。'))
 }
 
 function Get-PendingUpdateInfo {
@@ -2924,7 +2937,7 @@ function Install-UpdatesByTitles {
         $result.Selected = @($selectedTitles)
         $result.Missing = @($wanted.Keys)
         if ($coll.Count -eq 0) {
-            $result.Error = '没有找到匹配的待安装更新。'
+            $result.Error = (T '没有找到匹配的待安装更新。')
             return [pscustomobject]$result
         }
         $downloader = $session.CreateUpdateDownloader()
@@ -2933,7 +2946,7 @@ function Install-UpdatesByTitles {
         $result.DownloadCode = [int]$dr.ResultCode
         $result.DownloadText = Get-UpdateResultText $dr.ResultCode
         if ([int]$dr.ResultCode -notin 2, 3) {
-            $result.Error = '下载失败。'
+            $result.Error = (T '下载失败。')
             return [pscustomobject]$result
         }
         $installer = $session.CreateUpdateInstaller()
@@ -2962,11 +2975,14 @@ function Install-UpdatesByTitles {
 
 try {
     $initialSettings = Read-AppSettings
+    if ($initialSettings) {
+        [void](Set-AppUiLanguageSetting -Setting ([string]$initialSettings.Language))
+    }
     if ($initialSettings -and $initialSettings.LogDir) {
         $script:LogDir = $initialSettings.LogDir
         $script:LogFile = Join-Path $script:LogDir 'update-lock.log'
     }
 } catch { }
 if ($script:DataDirResolutionWarning) {
-    try { Write-AppLog ('数据目录引导文件异常: ' + $script:DataDirResolutionWarning) 'WARN' } catch { }
+    try { Write-AppLog ((T '数据目录引导文件异常: ') + $script:DataDirResolutionWarning) 'WARN' } catch { }
 }
