@@ -290,6 +290,17 @@ Update-GuiRuntimeFilePaths
 $script:Busy = $false
 $script:Job = $null
 $script:JobKind = ''
+$script:JobStartedAt = $null
+$script:JobTimeoutSeconds = 0
+$script:JobCancelRequested = $false
+$script:JobCancelReason = ''
+$script:JobStopRequestedAt = $null
+$script:JobStopPowerShell = $null
+$script:JobStopAsync = $null
+$script:JobForceStopAttempted = $false
+$script:JobBusyText = ''
+$script:JobRecoveryNotice = ''
+$script:CancelButton = $null
 $script:SelItems = @()
 $script:SelResult = $null
 $script:SelDialog = $null
@@ -785,6 +796,10 @@ function Set-UiBusy {
     if ($script:ProgressBar) {
         $script:ProgressBar.Visible = $Busy
     }
+    if ($script:CancelButton) {
+        $script:CancelButton.Visible = $Busy
+        $script:CancelButton.Enabled = ($Busy -and (-not $script:JobCancelRequested))
+    }
 }
 
 function Show-MainWindow {
@@ -903,11 +918,20 @@ function Start-UiJob {
         [string]$Kind,
         [scriptblock]$JobScript,
         [object[]]$Arguments,
-        [string]$BusyText
+        [string]$BusyText,
+        [switch]$Internal
     )
-    if ($script:Busy) { return }
+    if ($script:Busy -and (-not $Internal)) { return }
     Initialize-AppData
     Remove-Item -LiteralPath $script:JobStatusFile -Force -ErrorAction SilentlyContinue
+    Clear-UiJobStopRequest
+    $script:JobCancelRequested = $false
+    $script:JobCancelReason = ''
+    $script:JobStopRequestedAt = $null
+    $script:JobForceStopAttempted = $false
+    $script:JobBusyText = $BusyText
+    $script:JobTimeoutSeconds = Get-UiJobTimeoutSeconds -Kind $Kind
+    $script:JobStartedAt = $null
     Set-UiBusy -Busy $true -Text $BusyText
     $script:JobKind = $Kind
     $busyMessage = '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。'
@@ -950,14 +974,128 @@ function Start-UiJob {
     } catch {
         $script:Job = $null
         $script:JobKind = ''
+        $script:JobStartedAt = $null
+        $script:JobTimeoutSeconds = 0
+        $script:JobCancelRequested = $false
+        $script:JobCancelReason = ''
+        $script:JobStopRequestedAt = $null
+        $script:JobForceStopAttempted = $false
+        $script:JobBusyText = ''
+        Clear-UiJobStopRequest
         Set-UiBusy -Busy $false
         try { Update-UiState } catch { }
         Show-UiMessage ('无法启动后台任务: ' + $_.Exception.Message) 'WinUpdateLock' 'Error'
         return
     }
+    $script:JobStartedAt = Get-Date
     if ($script:UiTimer) {
         $script:UiTimer.Interval = 250
         $script:UiTimer.Start()
+    }
+}
+
+function Get-UiJobTimeoutSeconds {
+    param([string]$Kind)
+    $raw = [Environment]::GetEnvironmentVariable('WUL_TEST_JOB_TIMEOUT_SECONDS')
+    if ($raw) {
+        $value = 0
+        if ([int]::TryParse($raw, [ref]$value) -and $value -gt 0) { return $value }
+    }
+    switch ($Kind) {
+        'lock' { return 600 }
+        'unlock' { return 600 }
+        'relock' { return 600 }
+        'query' { return 2400 }
+        'install' { return 9000 }
+        'repair' { return 1800 }
+        'appcheck' { return 600 }
+        'appinstall' { return 1800 }
+        'recovery' { return 600 }
+        default { return 1800 }
+    }
+}
+
+function Get-UiJobStopGraceSeconds {
+    param([string]$Kind)
+    $raw = [Environment]::GetEnvironmentVariable('WUL_TEST_JOB_STOP_GRACE_SECONDS')
+    if ($raw) {
+        $value = 0
+        if ([int]::TryParse($raw, [ref]$value) -and $value -gt 0) { return $value }
+    }
+    return 20
+}
+
+function Clear-UiJobStopRequest {
+    if ($script:JobStopPowerShell) {
+        try {
+            if ($script:JobStopAsync -and $script:JobStopAsync.IsCompleted) {
+                try { [void]$script:JobStopPowerShell.EndInvoke($script:JobStopAsync) } catch { }
+                try { $script:JobStopPowerShell.Dispose() } catch { }
+            }
+        } catch { }
+    }
+    $script:JobStopPowerShell = $null
+    $script:JobStopAsync = $null
+}
+
+function Request-UiJobCancel {
+    param([string]$Reason = 'cancel')
+    if (-not $script:Job -or $script:JobCancelRequested) { return }
+    $state = [string]$script:Job.State
+    if (@('Completed', 'Failed', 'Stopped') -contains $state) { return }
+    $script:JobCancelRequested = $true
+    $script:JobCancelReason = $Reason
+    $script:JobStopRequestedAt = Get-Date
+    if ($script:CancelButton) { $script:CancelButton.Enabled = $false }
+    if ($script:BusyLabel) {
+        if ($Reason -eq 'timeout') { $script:BusyLabel.Text = '后台任务超时，正在停止...' }
+        else { $script:BusyLabel.Text = '正在停止后台任务...' }
+        $script:BusyLabel.Visible = $true
+    }
+    try {
+        $ps = [System.Management.Automation.PowerShell]::Create()
+        [void]$ps.AddScript('param($targetJob) Stop-Job -Job $targetJob -ErrorAction SilentlyContinue')
+        [void]$ps.AddArgument($script:Job)
+        $script:JobStopPowerShell = $ps
+        $script:JobStopAsync = $ps.BeginInvoke()
+    } catch {
+        $script:JobStopPowerShell = $null
+        $script:JobStopAsync = $null
+    }
+}
+
+function Stop-UiJobHostProcess {
+    if (-not $script:Job) { return }
+    try {
+        $children = @(Get-CimInstance -ClassName Win32_Process -Filter ('ParentProcessId=' + $PID) -ErrorAction Stop)
+        foreach ($child in $children) {
+            if ($child.Name -ine 'powershell.exe') { continue }
+            $cmd = [string]$child.CommandLine
+            if ($cmd -match '(^|\s)-s(\s|$)') {
+                try { Stop-Process -Id ([int]$child.ProcessId) -Force -ErrorAction SilentlyContinue } catch { }
+            }
+        }
+    } catch { }
+}
+
+function Start-UiRecoveryJob {
+    param([string]$OriginalKind, [string]$Reason)
+    $word = '取消'
+    if ($Reason -eq 'timeout') { $word = '超时' }
+    $notice = '后台任务已' + $word + '，已自动恢复 Windows 更新锁定状态。'
+    if ($OriginalKind -eq 'install') { $notice += ' Windows 更新安装可能尚未完成，请稍后重新查询更新状态。' }
+    elseif ($OriginalKind -eq 'query') { $notice += ' 更新查询未完成。' }
+    elseif ($OriginalKind -eq 'unlock') { $notice += ' 系统已重新锁定，永久解锁未完成。' }
+    elseif ($OriginalKind -eq 'repair') { $notice += ' 修复未完成，请打开诊断与修复检查。' }
+    $script:JobRecoveryNotice = $notice
+    Start-UiJob -Kind 'recovery' -Internal -BusyText '正在恢复 Windows 更新锁定状态...' -Arguments @($script:CorePath, $script:JobStatusFile) -JobScript {
+        param($corePath, $statusFile)
+        $err = ''
+        try {
+            . $corePath
+            if ((Get-OverallState) -ne 'Locked') { Invoke-Lock }
+        } catch { $err = [string]$_.Exception.Message }
+        [ordered]@{ Ok = ($err -eq ''); Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
     }
 }
 
@@ -1314,46 +1452,110 @@ function Show-InstallResult {
 
 function Check-UiJob {
     if (-not $script:Job) { return }
-    $state = $script:Job.State
-    if ($state -eq 'Completed' -or $state -eq 'Failed') {
-        $job = $script:Job
-        $kind = $script:JobKind
-        $script:Job = $null
-        $script:JobKind = ''
-        if ($script:UiTimer) { $script:UiTimer.Interval = 1000 }
-        $jobErrors = @()
-        try { Receive-Job -Job $job -ErrorAction SilentlyContinue -ErrorVariable jobErrors | Out-Null } catch { }
-        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
-        $status = $null
-        if (Test-Path -LiteralPath $script:JobStatusFile) {
-            try { $status = Get-Content -LiteralPath $script:JobStatusFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+    $state = [string]$script:Job.State
+    $terminal = @('Completed', 'Failed', 'Stopped') -contains $state
+    if (-not $terminal) {
+        if ($script:JobCancelRequested) {
+            if (-not $script:JobForceStopAttempted -and $script:JobStopRequestedAt) {
+                $grace = Get-UiJobStopGraceSeconds -Kind $script:JobKind
+                if (((Get-Date) - $script:JobStopRequestedAt).TotalSeconds -ge $grace) {
+                    $script:JobForceStopAttempted = $true
+                    Stop-UiJobHostProcess
+                }
+            }
+            return
+        }
+        if ($script:JobStartedAt -and $script:JobTimeoutSeconds -gt 0) {
+            if (((Get-Date) - $script:JobStartedAt).TotalSeconds -ge $script:JobTimeoutSeconds) {
+                Request-UiJobCancel -Reason 'timeout'
+            }
+        }
+        return
+    }
+    $job = $script:Job
+    $kind = $script:JobKind
+    $cancelRequested = [bool]$script:JobCancelRequested
+    $cancelReason = [string]$script:JobCancelReason
+    $script:Job = $null
+    $script:JobKind = ''
+    $script:JobStartedAt = $null
+    $script:JobTimeoutSeconds = 0
+    $script:JobCancelRequested = $false
+    $script:JobCancelReason = ''
+    $script:JobStopRequestedAt = $null
+    $script:JobForceStopAttempted = $false
+    $script:JobBusyText = ''
+    Clear-UiJobStopRequest
+    if ($script:UiTimer) { $script:UiTimer.Interval = 1000 }
+    $jobErrors = @()
+    try { Receive-Job -Job $job -ErrorAction SilentlyContinue -ErrorVariable jobErrors | Out-Null } catch { }
+    try { Remove-Job -Job $job -Force -ErrorAction SilentlyContinue } catch { }
+    $status = $null
+    if (Test-Path -LiteralPath $script:JobStatusFile) {
+        try { $status = Get-Content -LiteralPath $script:JobStatusFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+    }
+    $canceled = $cancelRequested -and (($state -eq 'Stopped') -or (-not $status) -or (-not $status.Ok))
+    if ($canceled) {
+        $word = '取消'
+        $isTimeout = ($cancelReason -eq 'timeout')
+        if ($isTimeout) { $word = '超时' }
+        $recoveryKinds = @('lock', 'unlock', 'relock', 'query', 'install', 'repair')
+        if ($recoveryKinds -contains $kind) {
+            Start-UiRecoveryJob -OriginalKind $kind -Reason $cancelReason
+            return
         }
         Set-UiBusy -Busy $false
         Update-UiState
-        if (-not $status -or -not $status.Ok) {
-            $msg = '后台任务失败。'
-            if ($status -and $status.Error) { $msg = [string]$status.Error }
-            elseif ($jobErrors.Count -gt 0) { $msg = [string]$jobErrors[0] }
-            $script:PendingAutoRestart = $false
-            Show-UiMessage $msg 'WinUpdateLock' 'Error'
-            return
+        if ($kind -eq 'appinstall') {
+            $msg = '软件更新已' + $word + '，程序文件可能未完整更新。请重新打开程序并检查版本；如无法启动，请重新下载完整包。'
+        } elseif ($kind -eq 'recovery') {
+            $msg = '恢复 Windows 更新锁定状态的任务已' + $word + '。请打开诊断与修复检查当前状态。'
+        } elseif ($kind -eq 'appcheck') {
+            $msg = '软件更新检查已' + $word + '。'
+        } else {
+            $msg = '后台任务已' + $word + '。'
         }
-        switch ($kind) {
-            'query' { Invoke-UpdateQueryResult }
-            'install' { Show-InstallResult }
-            'appcheck' { Show-AppUpdateCheckResult }
-            'appinstall' { Show-AppUpdateInstallResult }
-            'repair' { Show-UpdateRepairResult }
-            default {
-                if (-not $script:Form.Visible -and $script:Tray) {
-                    $st = Get-OverallState
-                    $tip = '操作完成。'
-                    if ($st -eq 'Locked') { $tip = 'Windows 更新已锁定。' }
-                    elseif ($st -eq 'Unlocked') { $tip = 'Windows 更新已解锁（永久）。' }
-                    $script:Tray.BalloonTipTitle = 'WinUpdateLock'
-                    $script:Tray.BalloonTipText = $tip
-                    $script:Tray.ShowBalloonTip(1500)
-                }
+        $script:JobRecoveryNotice = ''
+        $icon = 'Information'
+        if ($isTimeout -or $kind -eq 'appinstall' -or $kind -eq 'recovery') { $icon = 'Warning' }
+        Show-UiMessage $msg 'WinUpdateLock' $icon
+        return
+    }
+    Set-UiBusy -Busy $false
+    Update-UiState
+    if (-not $status -or -not $status.Ok) {
+        $msg = '后台任务失败。'
+        if ($status -and $status.Error) { $msg = [string]$status.Error }
+        elseif ($jobErrors.Count -gt 0) { $msg = [string]$jobErrors[0] }
+        if ($kind -eq 'recovery' -and $script:JobRecoveryNotice) {
+            $msg = $script:JobRecoveryNotice + [Environment]::NewLine + $msg
+            $script:JobRecoveryNotice = ''
+        }
+        $script:PendingAutoRestart = $false
+        Show-UiMessage $msg 'WinUpdateLock' 'Error'
+        return
+    }
+    switch ($kind) {
+        'query' { Invoke-UpdateQueryResult }
+        'install' { Show-InstallResult }
+        'appcheck' { Show-AppUpdateCheckResult }
+        'appinstall' { Show-AppUpdateInstallResult }
+        'repair' { Show-UpdateRepairResult }
+        'recovery' {
+            $notice = [string]$script:JobRecoveryNotice
+            $script:JobRecoveryNotice = ''
+            if (-not $notice) { $notice = '已恢复 Windows 更新锁定状态。' }
+            Show-UiMessage $notice 'WinUpdateLock' 'Information'
+        }
+        default {
+            if (-not $script:Form.Visible -and $script:Tray) {
+                $st = Get-OverallState
+                $tip = '操作完成。'
+                if ($st -eq 'Locked') { $tip = 'Windows 更新已锁定。' }
+                elseif ($st -eq 'Unlocked') { $tip = 'Windows 更新已解锁（永久）。' }
+                $script:Tray.BalloonTipTitle = 'WinUpdateLock'
+                $script:Tray.BalloonTipText = $tip
+                $script:Tray.ShowBalloonTip(1500)
             }
         }
     }
@@ -1422,6 +1624,21 @@ function Invoke-UnlockFromUi {
         try { . $corePath; Invoke-Unlock } catch { $err = [string]$_.Exception.Message }
         [ordered]@{ Ok = ($err -eq ''); Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
     }
+}
+
+function Invoke-CancelUiJobFromUi {
+    if (-not $script:Busy -or -not $script:Job) { return }
+    if ($script:JobCancelRequested) { return }
+    $state = [string]$script:Job.State
+    if (@('Completed', 'Failed', 'Stopped') -contains $state) { return }
+    if ($script:JobKind -eq 'install') {
+        $ans = [System.Windows.Forms.MessageBox]::Show('取消正在进行的 Windows 更新安装，可能导致安装未完成。确定要停止等待并恢复锁定吗？', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    } elseif ($script:JobKind -eq 'appinstall') {
+        $ans = [System.Windows.Forms.MessageBox]::Show('取消软件更新可能导致程序文件不完整。确定要取消吗？', 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    }
+    Request-UiJobCancel -Reason 'cancel'
 }
 
 function Show-ShortcutHelp {
@@ -3300,6 +3517,16 @@ $script:RefreshButton.Add_Click({ Update-UiState })
 Set-UiButtonStyle -Button $script:RefreshButton -Style 'Secondary' -ParentColor $script:UiPalette.Background
 $script:Form.Controls.Add($script:RefreshButton)
 
+$script:CancelButton = New-Object WulUi.FlatButton
+$script:CancelButton.Text = '取消任务'
+$script:CancelButton.Location = New-Object System.Drawing.Point(496, 280)
+$script:CancelButton.Size = New-Object System.Drawing.Size(96, 44)
+$script:CancelButton.Font = Get-UiFont 9
+$script:CancelButton.Visible = $false
+$script:CancelButton.Add_Click({ Invoke-CancelUiJobFromUi })
+Set-UiButtonStyle -Button $script:CancelButton -Style 'Secondary' -ParentColor $script:UiPalette.Background
+$script:Form.Controls.Add($script:CancelButton)
+
 $script:BusyLabel = New-Object System.Windows.Forms.Label
 $script:BusyLabel.Location = New-Object System.Drawing.Point(20, 332)
 $script:BusyLabel.Size = New-Object System.Drawing.Size(600, 20)
@@ -3413,6 +3640,7 @@ try {
     $script:UiToolTip.SetToolTip($script:LockButton, '立即恢复锁定（Ctrl+L）')
     $script:UiToolTip.SetToolTip($script:UnlockButton, '永久解除更新锁定（Ctrl+U）；之后需要手动重新锁定')
     $script:UiToolTip.SetToolTip($script:RefreshButton, '刷新状态（F5）')
+if ($script:CancelButton) { $script:UiToolTip.SetToolTip($script:CancelButton, '取消当前后台任务') }
     $script:UiToolTip.SetToolTip($script:LogSearchBox, '筛选日志内容（Ctrl+F）')
     $script:UiToolTip.SetToolTip($script:LogBox, '显示最近 25 条日志；输入筛选词后会在最近 500 条中查找')
 } catch { }
@@ -3561,7 +3789,7 @@ $script:Form.Add_FormClosing({
     param($sender, $e)
     if ($script:Busy) {
         $e.Cancel = $true
-        Show-UiMessage '操作进行中，请等待完成后再关闭。' 'WinUpdateLock' 'Warning'
+        Show-UiMessage '操作进行中，请取消任务或等待完成后再关闭。' 'WinUpdateLock' 'Warning'
         return
     }
     if ($script:Settings -and $script:Settings.CloseToTray -and (-not $script:ExitRequested) -and ($e.CloseReason -eq [System.Windows.Forms.CloseReason]::UserClosing)) {
