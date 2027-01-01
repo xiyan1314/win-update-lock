@@ -48,7 +48,7 @@
                   },
                   {
                       "Path":  "docs\\TESTING.md",
-                      "Sha256":  "37B40820F53D63F68B54C4939908AC82B890C64404A271602225590405441701"
+                      "Sha256":  "1245663DF5CDA11C03C13D33D29AEA4CA78C84C0E95466ACBFC4824EC4F5F179"
                   },
                   {
                       "Path":  "LICENSE",
@@ -92,7 +92,7 @@
                   },
                   {
                       "Path":  "UpdateLock.GUI.ps1",
-                      "Sha256":  "5FD4ECFC13ED1951F5301BF58580CAE25D417BD5449D48011313A96B39262F40"
+                      "Sha256":  "B7C44259F020EFEC27891824E251E1D2A367E993EC414A0B0585B8BAC987D9ED"
                   },
                   {
                       "Path":  "UpdateLock.Localization.ps1",

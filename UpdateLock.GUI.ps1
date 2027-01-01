@@ -3036,7 +3036,7 @@ function Show-DataHistoryDialog {
                 Show-UiMessage ((T '程序数据目录不存在: ') + $script:DataDir) (T 'WinUpdateLock - 数据与历史') 'Error'
                 return
             }
-            Start-Process -FilePath ([IO.Path]::Combine([Environment]::SystemDirectory, 'explorer.exe')) -ArgumentList ('"' + $script:DataDir + '"')
+            Start-Process -FilePath ([IO.Path]::Combine([Environment]::GetFolderPath('Windows'), 'explorer.exe')) -ArgumentList ('"' + $script:DataDir + '"')
         } catch { Show-UiMessage ((T '打开程序数据目录失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error' }
     })
 
@@ -3110,7 +3110,7 @@ function Show-DataHistoryDialog {
     $openBtn.Add_Click({
         try {
             if (-not (Test-Path -LiteralPath $script:LogDir)) { New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null }
-            Start-Process -FilePath ([IO.Path]::Combine([Environment]::SystemDirectory, 'explorer.exe')) -ArgumentList ('"' + $script:LogDir + '"')
+            Start-Process -FilePath ([IO.Path]::Combine([Environment]::GetFolderPath('Windows'), 'explorer.exe')) -ArgumentList ('"' + $script:LogDir + '"')
         } catch { Show-UiMessage ((T '打开保存位置失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error' }
     })
 
