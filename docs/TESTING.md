@@ -9,6 +9,7 @@
 | T93 | 自定义数据目录：迁移边界、回滚与启动器 | 用函数替换（Test-IsAdministrator 通过、ACL/启动器函数存根；临时 ProgramData）：①外部日志目录保持不变（LogDir 不移动）；②默认→自定义→另一个自定义→恢复默认全流程成功，旧目录在成功后删除，指针随之更新/移除；③在 ACL 设置函数抛出模拟错误时迁移失败，目标未残留、旧默认不变；④启动器检测为 currentUser 且更新函数抛错时，新旧数据目录同时保留，结果 OldDataRemoved=False 并记录 WARN，指针指向新目录；⑤启动器更新成功时结果 LauncherUpdated=True、OldDataRemoved=True，并确认启动器函数被调用时 DataDir 已是新目录；⑥恢复默认时若源数据目录含 data-dir.json，迁移被明确拒绝（文件冲突提示），默认目录和源文件均未改动。缺失自定义目录的启动保护已由 T91 覆盖。 |
 | T94 | 卸载：自定义数据目录与指针清理 | 将产品脚本复制到临时程序目录，用存根替换管理员检查与计划任务查询（不改真实计划任务/快捷方式），以 `-SkipWindowsUpdateRestore -KeepFiles -Force` 运行卸载：自定义数据目录被删除、data-dir.json 被删除、仅含指针的默认数据目录被移除、临时程序目录保留，退出码 0；未调用 Windows 更新恢复。 |
 | T95 | 数据与历史/主窗口 UI 与文档截图 | 浅色/深色主窗口使用真实数据重新截图，版本为 v0.10.0；数据与历史使用真实数据重截（新增“程序数据目录”卡片、日志卡片改名“日志保存位置”、两类恢复默认按钮状态正确）。另一在临时 ProgramData 下指向自定义数据目录的 GUI 截图确认：程序数据目录显示自定义路径、程序数据目录“恢复默认”启用、日志“恢复默认”在 LogDir 等于 DataDir 时禁用。重新生成 docs/screenshot-gui.png、screenshot-gui-dark.png、screenshot-data-history.png。未通过真实鼠标操作文件夹选择器完成迁移；按钮调用的 Core 迁移路径由 T92/T93 覆盖。 |
+| T96 | 自定义数据目录下的自身软件更新兼容（模拟） | 临时程序目录（app）与临时 ProgramData 隔离：Core v0.10.0 + 指针指向自定义数据目录；用函数替换 Get-AppUpdateInfo/Invoke-WebRequest（不访问网络，用本地构造的 v0.10.1 模拟更新包）调用真实 Invoke-AppUpdate。结果 Installed=True，备份目录在自定义数据目录的 app-backups\20270101-084811-0.10.0 且含 UpdateLock.Core.ps1；data-dir.json 哈希不变、仍指向自定义目录；更新后测试程序目录 Core 变为 0.10.1；新开 PowerShell 5.1 进程通过指针读到 Version=0.10.1、DataDir=自定义目录、IsCustom=True、无警告。真实程序目录、真实数据目录、真实 settings/backup 均未参与。 |
 
 ### 备注（v0.10.0）
 

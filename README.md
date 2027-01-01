@@ -267,7 +267,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
   - 检查和下载在后台任务中执行；检查期间可以看到进度且窗口保持可操作，确认后才开始下载/安装
 - **命令行**：-Action checkupdate 只检查；-Action updateapp 下载并安装；发现新版本时会打印更新说明，失败时会打印手动下载地址
 - 更新来源是仓库的版本标签（tags，例如 v0.10.0），下载该标签的源码压缩包
-- 安装前会校验版本号和 PowerShell 语法，并把当前程序文件备份到当前程序数据目录的 app-backups\<时间>-<旧版本>
+- 安装前会校验版本号和 PowerShell 语法，并把当前程序文件备份到当前程序数据目录的 app-backups\<时间>-<旧版本>；软件更新只覆盖程序目录，不迁移或重置程序数据目录，`C:\ProgramData\WinUpdateLock\data-dir.json` 指针保持不变
 - 更新完成后需要关闭并重新打开程序；Windows 更新的锁定状态不受影响
 - Windows 更新会话进行中不能安装软件更新
 - 需要能访问 GitHub；如果你使用 git clone，.git 目录不会被覆盖
