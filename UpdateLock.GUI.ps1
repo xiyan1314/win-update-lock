@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.12.1)
+    WinUpdateLock GUI (v0.12.2)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -9,7 +9,8 @@
 [CmdletBinding()]
 param(
     [switch]$SmokeTest,
-    [switch]$Hidden
+    [switch]$Hidden,
+    [switch]$FirstRun
 )
 
 $ErrorActionPreference = 'Continue'
@@ -40,6 +41,7 @@ if (-not (Test-IsAdministrator)) {
     $argList = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'))
     if ($SmokeTest) { $argList += '-SmokeTest' }
     if ($Hidden) { $argList += '-Hidden' }
+    if ($FirstRun) { $argList += '-FirstRun' }
     try {
         Start-Process -FilePath $script:PowerShellExePath -ArgumentList $argList -Verb RunAs | Out-Null
     } catch {
@@ -51,6 +53,16 @@ if (-not (Test-IsAdministrator)) {
 # A green package or an old clone must not keep running as the long-lived application.
 # Deploy/upgrade the protected runtime, migrate old tasks/shortcuts, then start from the runtime.
 $startupWasRuntime = Test-UpdateAppRootIsRuntime
+# Capture pre-existing install state before deployment. First-run onboarding is only
+# for a genuinely new installation (no prior runtime and no prior data directory);
+# upgrades from v0.12.1 (even unconfigured), old v0.11.x data, and skipped installs
+# must never re-open onboarding with default lock/startup actions.
+$runtimeExistedBefore = $true
+try { $runtimeExistedBefore = Test-Path -LiteralPath (Join-Path (Get-UpdateRuntimeRoot) 'UpdateLock.Core.ps1') } catch { $runtimeExistedBefore = $true }
+$dataDirExistedBefore = $true
+try {
+    $dataDirExistedBefore = (Test-Path -LiteralPath $script:DataDir -PathType Container) -or (Test-Path -LiteralPath $script:DataDirPointerFile -PathType Leaf)
+} catch { $dataDirExistedBefore = $true }
 $prep = $null
 try { $prep = Invoke-UpdateRuntimeEntryPreparation -EntryKind 'GUI' } catch {
     try {
@@ -68,7 +80,27 @@ if ($prep) {
         } catch { }
         exit 1
     }
-    if ($notices.Count -gt 0 -and -not $Hidden -and -not $SmokeTest) {
+    $freshFirstRun = $false
+    if ($prep.Deployed -and -not $startupWasRuntime -and -not $Hidden -and -not $SmokeTest -and
+        -not $runtimeExistedBefore -and -not $dataDirExistedBefore -and
+        [int]$prep.MigratedTasks -eq 0 -and [int]$prep.MigratedShortcuts -eq 0 -and
+        @($prep.Errors).Count -eq 0 -and @($prep.Warnings).Count -eq 0) {
+        $hasFirstRunBackup = Test-Path -LiteralPath (Join-Path $script:DataDir 'backup.json')
+        $hasFirstRunSettings = Test-Path -LiteralPath (Join-Path $script:DataDir 'settings.json')
+        $hasFirstRunStartup = $false
+        try { $hasFirstRunStartup = [bool](Test-ScheduledTaskExists -TaskName $script:StartupTaskName) } catch { }
+        $hasFirstRunLauncher = $false
+        foreach ($firstRunDesktop in @([Environment]::GetFolderPath('DesktopDirectory'), [Environment]::GetFolderPath('CommonDesktopDirectory'))) {
+            if (-not $firstRunDesktop) { continue }
+            foreach ($firstRunLnk in @('WinUpdateLock.lnk', 'Windows更新开关.lnk')) {
+                if (Test-Path -LiteralPath (Join-Path $firstRunDesktop $firstRunLnk)) { $hasFirstRunLauncher = $true }
+            }
+        }
+        if (-not $hasFirstRunBackup -and -not $hasFirstRunSettings -and -not $hasFirstRunStartup -and -not $hasFirstRunLauncher) {
+            $freshFirstRun = $true
+        }
+    }
+    if ($notices.Count -gt 0 -and -not $Hidden -and -not $SmokeTest -and -not $freshFirstRun) {
         [System.Windows.Forms.MessageBox]::Show(($notices -join [Environment]::NewLine), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
     }
     if (-not $startupWasRuntime) {
@@ -80,6 +112,7 @@ if ($prep) {
         $runtimeArgs = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $runtimeGui + '"'))
         if ($SmokeTest) { $runtimeArgs += '-SmokeTest' }
         if ($Hidden) { $runtimeArgs += '-Hidden' }
+        if ($freshFirstRun) { $runtimeArgs += '-FirstRun' }
         Start-Process -FilePath $script:PowerShellExePath -ArgumentList $runtimeArgs -WorkingDirectory $prep.RuntimeRoot -ErrorAction Stop | Out-Null
         exit
     }
@@ -1307,6 +1340,7 @@ function Get-UiJobTimeoutSeconds {
         'appcheck' { return 600 }
         'appinstall' { return 1800 }
         'recovery' { return 600 }
+        'firstrun' { return 600 }
         default { return 1800 }
     }
 }
@@ -1400,6 +1434,212 @@ function Show-UiMessage {
     if ($Icon -eq 'Error') { $iconValue = [System.Windows.Forms.MessageBoxIcon]::Error }
     if ($Icon -eq 'Warning') { $iconValue = [System.Windows.Forms.MessageBoxIcon]::Warning }
     [System.Windows.Forms.MessageBox]::Show($Text, $Title, [System.Windows.Forms.MessageBoxButtons]::OK, $iconValue) | Out-Null
+}
+
+function Show-FirstRunSetupDialog {
+    $palette = $script:UiPalette
+    if ($palette) {
+        $bg = $palette.Background
+        $surface = $palette.Surface
+        $fg = $palette.Text
+        $muted = $palette.Muted
+        $border = $palette.Border
+    } else {
+        $bg = [System.Drawing.Color]::White
+        $surface = [System.Drawing.Color]::White
+        $fg = [System.Drawing.Color]::FromArgb(30, 30, 30)
+        $muted = [System.Drawing.Color]::FromArgb(90, 90, 90)
+        $border = [System.Drawing.Color]::FromArgb(210, 210, 210)
+    }
+    $titleFont = Get-UiFont 15 -Bold
+    $bodyFont = Get-UiFont 9
+    $smallFont = Get-UiFont 8.5
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = (T 'WinUpdateLock 首次设置')
+    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.ShowInTaskbar = $false
+    $dlg.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $dlg.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $dlg.ClientSize = New-Object System.Drawing.Size(640, 418)
+    $dlg.BackColor = $bg
+    $dlg.ForeColor = $fg
+    $dlg.Font = $bodyFont
+    $dlg.Add_Shown({ try { if ($script:EffectiveUiTheme -eq 'dark') { [WulUi.Native]::UseDarkTitleBar($dlg) } } catch { } })
+    $title = New-Object System.Windows.Forms.Label
+    $title.Location = New-Object System.Drawing.Point(24, 20)
+    $title.Size = New-Object System.Drawing.Size(592, 32)
+    $title.Font = $titleFont
+    $title.ForeColor = $fg
+    $title.BackColor = $bg
+    $title.Text = (T '欢迎使用 WinUpdateLock')
+    $dlg.Controls.Add($title)
+    $deploy = New-Object System.Windows.Forms.Label
+    $deploy.Location = New-Object System.Drawing.Point(24, 60)
+    $deploy.Size = New-Object System.Drawing.Size(592, 22)
+    $deploy.Font = $smallFont
+    $deploy.ForeColor = $muted
+    $deploy.BackColor = $bg
+    $deploy.AutoEllipsis = $true
+    $deploy.Text = ((T '受保护运行文件已部署到：') + [string]$script:AppRoot)
+    $dlg.Controls.Add($deploy)
+    $intro = New-Object System.Windows.Forms.Label
+    $intro.Location = New-Object System.Drawing.Point(24, 98)
+    $intro.Size = New-Object System.Drawing.Size(592, 22)
+    $intro.Font = $bodyFont
+    $intro.ForeColor = $fg
+    $intro.BackColor = $bg
+    $intro.Text = (T '请选择首次启动要完成的操作（之后都可以在“设置...”中修改）：')
+    $dlg.Controls.Add($intro)
+    $chkLock = New-Object System.Windows.Forms.CheckBox
+    $chkLock.Location = New-Object System.Drawing.Point(24, 132)
+    $chkLock.Size = New-Object System.Drawing.Size(580, 24)
+    $chkLock.Font = $bodyFont
+    $chkLock.ForeColor = $fg
+    $chkLock.BackColor = $bg
+    $chkLock.Text = (T '立即锁定 Windows 更新（推荐）')
+    $chkLock.Checked = $true
+    $chkLock.TabIndex = 0
+    $dlg.Controls.Add($chkLock)
+    $lockDesc = New-Object System.Windows.Forms.Label
+    $lockDesc.Location = New-Object System.Drawing.Point(46, 158)
+    $lockDesc.Size = New-Object System.Drawing.Size(560, 34)
+    $lockDesc.Font = $smallFont
+    $lockDesc.ForeColor = $muted
+    $lockDesc.BackColor = $bg
+    $lockDesc.Text = (T '首次锁定会备份当前 Windows 更新设置并停用更新；以后点“我要更新...”即可临时解锁，更新完成后自动重新锁定。')
+    $dlg.Controls.Add($lockDesc)
+    $chkDesktop = New-Object System.Windows.Forms.CheckBox
+    $chkDesktop.Location = New-Object System.Drawing.Point(24, 202)
+    $chkDesktop.Size = New-Object System.Drawing.Size(580, 24)
+    $chkDesktop.Font = $bodyFont
+    $chkDesktop.ForeColor = $fg
+    $chkDesktop.BackColor = $bg
+    $chkDesktop.Text = (T '在当前用户桌面创建快捷方式')
+    $chkDesktop.Checked = $true
+    $chkDesktop.TabIndex = 1
+    $dlg.Controls.Add($chkDesktop)
+    $desktopDesc = New-Object System.Windows.Forms.Label
+    $desktopDesc.Location = New-Object System.Drawing.Point(46, 228)
+    $desktopDesc.Size = New-Object System.Drawing.Size(560, 34)
+    $desktopDesc.Font = $smallFont
+    $desktopDesc.ForeColor = $muted
+    $desktopDesc.BackColor = $bg
+    $desktopDesc.Text = (T '之后可从桌面图标打开 WinUpdateLock；也可稍后在设置中改为公共桌面。')
+    $dlg.Controls.Add($desktopDesc)
+    $chkStartup = New-Object System.Windows.Forms.CheckBox
+    $chkStartup.Location = New-Object System.Drawing.Point(24, 272)
+    $chkStartup.Size = New-Object System.Drawing.Size(580, 24)
+    $chkStartup.Font = $bodyFont
+    $chkStartup.ForeColor = $fg
+    $chkStartup.BackColor = $bg
+    $chkStartup.Text = (T '登录 Windows 时自动启动到托盘')
+    $chkStartup.Checked = $true
+    $chkStartup.TabIndex = 2
+    $dlg.Controls.Add($chkStartup)
+    $startupDesc = New-Object System.Windows.Forms.Label
+    $startupDesc.Location = New-Object System.Drawing.Point(46, 298)
+    $startupDesc.Size = New-Object System.Drawing.Size(560, 34)
+    $startupDesc.Font = $smallFont
+    $startupDesc.ForeColor = $muted
+    $startupDesc.BackColor = $bg
+    $startupDesc.Text = (T '登录后在后台运行并显示托盘状态；可随时在设置中关闭，不影响已经生效的锁定。')
+    $dlg.Controls.Add($startupDesc)
+    $btnStart = New-Object WulUi.FlatButton
+    $btnStart.Text = (T '开始使用')
+    $btnStart.Location = New-Object System.Drawing.Point(412, 360)
+    $btnStart.Size = New-Object System.Drawing.Size(100, 34)
+    $btnStart.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $btnStart.TabIndex = 3
+    Set-UiButtonStyle -Button $btnStart -Style 'Primary' -ParentColor $bg
+    $dlg.Controls.Add($btnStart)
+    $btnSkip = New-Object WulUi.FlatButton
+    $btnSkip.Text = (T '跳过设置')
+    $btnSkip.Location = New-Object System.Drawing.Point(520, 360)
+    $btnSkip.Size = New-Object System.Drawing.Size(96, 34)
+    $btnSkip.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $btnSkip.TabIndex = 4
+    Set-UiButtonStyle -Button $btnSkip -Style 'Secondary' -ParentColor $bg
+    $dlg.Controls.Add($btnSkip)
+    $dlg.AcceptButton = $btnStart
+    $dlg.CancelButton = $btnSkip
+    $dlg.ActiveControl = $btnStart
+    $dlg.TopMost = $true
+    $showResult = $dlg.ShowDialog($script:Form)
+    $choices = $null
+    if ($showResult -eq [System.Windows.Forms.DialogResult]::OK) {
+        $choices = [pscustomobject]@{
+            LockUpdate = [bool]$chkLock.Checked
+            CreateDesktopShortcut = [bool]$chkDesktop.Checked
+            EnableStartup = [bool]$chkStartup.Checked
+        }
+    }
+    try { $dlg.Dispose() } catch { }
+    return $choices
+}
+
+function Show-FirstRunSummary {
+    param($Result, [string]$FatalError = '')
+    if ($FatalError -or -not $Result) {
+        $msg = (T '首次设置未完成：')
+        if ($FatalError) { $msg += [Environment]::NewLine + $FatalError }
+        Show-UiMessage $msg (T 'WinUpdateLock 首次设置') 'Warning'
+        return
+    }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $problems = $false
+    if ($Result.LockRequested) {
+        if ($Result.Locked) { $lines.Add((T 'Windows 更新：已锁定')) }
+        elseif ($Result.LockError) { $lines.Add(((T 'Windows 更新：锁定失败：') + [string]$Result.LockError)); $problems = $true }
+        else { $lines.Add((T 'Windows 更新：未确认锁定，请打开诊断与修复检查。')); $problems = $true }
+    } else {
+        $lines.Add((T 'Windows 更新：未选择锁定（保持当前状态）'))
+    }
+    if ($Result.DesktopRequested) {
+        if ($Result.DesktopCreated) { $lines.Add((T '桌面快捷方式：已创建')) }
+        elseif ($Result.DesktopError) { $lines.Add(((T '桌面快捷方式：未创建：') + [string]$Result.DesktopError)); $problems = $true }
+        else { $lines.Add((T '桌面快捷方式：未创建')); $problems = $true }
+    } else {
+        $lines.Add((T '桌面快捷方式：未选择'))
+    }
+    if ($Result.StartupRequested) {
+        if ($Result.StartupEnabled) { $lines.Add((T '登录启动：已开启')) }
+        elseif ($Result.StartupError) { $lines.Add(((T '登录启动：未开启：') + [string]$Result.StartupError)); $problems = $true }
+        else { $lines.Add((T '登录启动：未开启')); $problems = $true }
+    } else {
+        $lines.Add((T '登录启动：未选择'))
+    }
+    $lines.Add('')
+    $lines.Add((T '这些选项之后都可以在“设置...”中修改。'))
+    if ($problems) {
+        $lines.Insert(0, (T '首次设置部分完成，请查看下面的问题：'))
+        $lines.Insert(1, '')
+        Show-UiMessage ($lines -join [Environment]::NewLine) (T 'WinUpdateLock 首次设置') 'Warning'
+    } else {
+        Show-UiMessage ($lines -join [Environment]::NewLine) (T 'WinUpdateLock 首次设置完成') 'Information'
+    }
+}
+
+function Start-FirstRunSetup {
+    $choices = Show-FirstRunSetupDialog
+    if (-not $choices -or (-not $choices.LockUpdate -and -not $choices.CreateDesktopShortcut -and -not $choices.EnableStartup)) {
+        Show-UiMessage (T '已跳过首次设置。可点击主界面的“锁定更新”；桌面快捷方式和登录启动可在“设置...”中开启。') (T 'WinUpdateLock 首次设置') 'Information'
+        return
+    }
+    Start-UiJob -Kind 'firstrun' -BusyText (T '正在完成首次设置，请稍候...') -Arguments @($script:CorePath, $script:JobStatusFile, [bool]$choices.LockUpdate, [bool]$choices.CreateDesktopShortcut, [bool]$choices.EnableStartup) -JobScript {
+        param($corePath, $statusFile, $lockUpdate, $createDesktop, $enableStartup)
+        $payload = $null
+        try {
+            . $corePath
+            $res = Invoke-UpdateFirstRunActions -LockUpdate ([bool]$lockUpdate) -CreateDesktopShortcut ([bool]$createDesktop) -EnableStartup ([bool]$enableStartup)
+            $payload = [ordered]@{ Ok = $true; Error = ''; Result = $res }
+        } catch {
+            $payload = [ordered]@{ Ok = $false; Error = [string]$_.Exception.Message; Result = $null }
+        }
+        $payload | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $statusFile -Encoding UTF8
+    }
 }
 
 function Update-UpdateSelectionList {
@@ -1824,6 +2064,8 @@ function Check-UiJob {
         } elseif ($kind -eq 'appcheck') {
             if ($isTimeout) { $msg = (T '软件更新检查已超时。') }
             else { $msg = (T '软件更新检查已取消。') }
+        } elseif ($kind -eq 'firstrun') {
+            $msg = (T '首次设置已取消；已选择的操作可能已部分生效，请检查当前状态。')
         } else {
             if ($isTimeout) { $msg = (T '后台任务已超时。') }
             else { $msg = (T '后台任务已取消。') }
@@ -1845,10 +2087,15 @@ function Check-UiJob {
             $script:JobRecoveryNotice = ''
         }
         $script:PendingAutoRestart = $false
+        if ($kind -eq 'firstrun') {
+            Show-FirstRunSummary -Result $null -FatalError $msg
+            return
+        }
         Show-UiMessage $msg 'WinUpdateLock' 'Error'
         return
     }
     switch ($kind) {
+        'firstrun' { Show-FirstRunSummary -Result $status.Result; return }
         'query' { Invoke-UpdateQueryResult }
         'install' { Show-InstallResult }
         'appcheck' { Show-AppUpdateCheckResult }
@@ -4398,6 +4645,11 @@ $script:Form.Add_Shown({
     if ($script:LogSearchBox) { try { [WulUi.Native]::SetCueBanner($script:LogSearchBox, (T '筛选日志 (Ctrl+F)')) } catch { } }
     Update-UiState
     if ($script:UiTimer) { $script:UiTimer.Start() }
+    if ($FirstRun -and -not $Hidden -and -not $SmokeTest) {
+        try { Start-FirstRunSetup } catch {
+            try { Show-UiMessage (((T '首次设置启动失败：')) + [string]$_.Exception.Message) 'WinUpdateLock' 'Warning' } catch { }
+        }
+    }
 })
 
 $script:Form.Add_FormClosing({

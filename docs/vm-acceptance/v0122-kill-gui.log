@@ -1,0 +1,3 @@
+﻿19:41:56 kill pid=10096 cmd="D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\WUL\pkg121\WinUpdateLock-v0.12.1\UpdateLock.GUI.ps1" 
+19:41:56 kill pid=8116 cmd="D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\WUL\pkg\WinUpdateLock-v0.12.2\UpdateLock.GUI.ps1" 
+19:41:58 KILL_GUI_DONE

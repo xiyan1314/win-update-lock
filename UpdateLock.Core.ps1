@@ -24,7 +24,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.12.1'
+$script:Version = '0.12.2'
 $script:PowerShellExePath = [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\v1.0\powershell.exe')
 if (-not [IO.File]::Exists($script:PowerShellExePath)) { $script:PowerShellExePath = [IO.Path]::Combine($PSHOME, 'powershell.exe') }
 $script:AppRoot = $PSScriptRoot
@@ -2393,6 +2393,50 @@ function Set-UpdateDesktopLauncher {
     $shortcut.Save()
     if (-not (Test-Path -LiteralPath $targetPath)) { throw (T '创建桌面启动器后未找到快捷方式文件。') }
     Write-AppLog ((T '已创建桌面启动器: ') + $targetPath)
+}
+
+function Invoke-UpdateFirstRunActions {
+    param(
+        [bool]$LockUpdate,
+        [bool]$CreateDesktopShortcut,
+        [bool]$EnableStartup
+    )
+    $result = [ordered]@{
+        LockRequested = [bool]$LockUpdate
+        Locked = $false
+        LockState = ''
+        LockError = ''
+        DesktopRequested = [bool]$CreateDesktopShortcut
+        DesktopCreated = $false
+        DesktopPath = ''
+        DesktopError = ''
+        StartupRequested = [bool]$EnableStartup
+        StartupEnabled = $false
+        StartupError = ''
+    }
+    if ($CreateDesktopShortcut) {
+        try {
+            Set-UpdateDesktopLauncher -Location 'currentUser'
+            $result.DesktopCreated = $true
+            try { $result.DesktopPath = [string](Get-UpdateDesktopLauncherPath -Location 'currentUser') } catch { }
+        } catch { $result.DesktopError = [string]$_.Exception.Message }
+    }
+    if ($EnableStartup) {
+        try {
+            Enable-UpdateStartup
+            if (Test-UpdateStartupEnabled) { $result.StartupEnabled = $true }
+            else { $result.StartupError = (T '登录启动任务未创建成功。') }
+        } catch { $result.StartupError = [string]$_.Exception.Message }
+    }
+    if ($LockUpdate) {
+        try { Invoke-Lock } catch { $result.LockError = [string]$_.Exception.Message }
+    }
+    try { $result.LockState = [string](Get-OverallState) } catch { $result.LockState = 'Unknown' }
+    $result.Locked = ($result.LockState -eq 'Locked')
+    if ($LockUpdate -and -not $result.Locked -and -not $result.LockError) {
+        $result.LockError = (T '锁定后状态不是已锁定: ') + $result.LockState
+    }
+    return [pscustomobject]$result
 }
 
 function Test-UpdateStartupEnabled {

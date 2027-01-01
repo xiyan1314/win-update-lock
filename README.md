@@ -12,8 +12,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.12.1**（绿色便携包 + 受保护运行目录 + 图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录、界面语言（跟随系统 / 简体中文 / English）、Per-Monitor V2 高 DPI、后台作业取消/超时、多会话并发隔离、绿色便携包与受保护运行目录、旧任务/快捷方式迁移、Release 资产自更新）。实测环境：Windows 11 25H2 家庭中文版（64 位），Windows PowerShell 5.1；需要 64 位 Windows 11 与 64 位 Windows PowerShell。
+当前版本：**v0.12.2**（绿色便携包 + 受保护运行目录 + 图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录、界面语言（跟随系统 / 简体中文 / English）、Per-Monitor V2 高 DPI、后台作业取消/超时、多会话并发隔离、绿色便携包与受保护运行目录、旧任务/快捷方式迁移、Release 资产自更新）。实测环境：Windows 11 25H2 家庭中文版（64 位），Windows PowerShell 5.1；需要 64 位 Windows 11 与 64 位 Windows PowerShell。
 
+> v0.12.2：首次使用闭环。全新首装完成部署后弹出“首次设置”窗口，默认勾选“立即锁定 Windows 更新”“在当前用户桌面创建快捷方式”“登录 Windows 时自动启动到托盘”；点 Get started 后依次执行并显示结果摘要；Skip setup/关闭窗口则不修改系统并给出提示。绿色包顶层新增 `1-一键安装并启动.cmd`（调用原入口）和 `0-先看我.txt`；部署提示不再假设已创建启动器。首次设置仅在真正的全新首装出现（部署前无受保护运行目录、无程序数据目录/指针，且无迁移/备份/设置/Startup/启动器）；已有安装（含 v0.12.1 未配置、跳过首次设置）与旧版数据升级均不弹。VM 实测（Windows 11 Pro 26H2 en-US）：默认三项生效（Locked/backup/桌面快捷方式/Startup）、跳过路径（Unlocked/无 backup/无快捷方式/无 Startup）、旧版升级回归与卸载均通过（T150-T152、T154、T155）；UAC 为真实提示，首次设置/摘要/跳过窗口由 VM 内 UI 自动化点击；截图见 docs/screenshot-vm-firstrun-*.png。未覆盖标准用户/多用户、中文区域实机点选、旧 tag 自动更新、自更新联网、Windows Update 引擎等；仍未签名。
+>
 > v0.12.1：设置窗口主按钮由“保存”改为“确定”（英文界面 OK），行为不变（保存并关闭；Enter 确认；取消/Esc 取消）；修复英文 Windows 上桌面启动器硬编码中文文件名导致 WScript.Shell 无法保存的问题——新装/保存优先使用 ASCII WinUpdateLock.lnk，旧 Windows更新开关.lnk 仍识别、迁移、设置检测和卸载清理。本轮在 VMware Workstation 新建 Windows 11 Pro 26H2 build 26300.9457 en-US 临时管理员 VM，完成真实 UAC 干净首装（Program Files、owner/ACL、manifest/健康检查）、旧版 v0.11.2 任务/快捷方式/数据迁移、绿色包卸载与运行目录自身卸载，证据见 docs/vm-acceptance/README.md 与 docs/screenshot-vm-*.png。VM 限制：26H2 ISO 在该 VMware EFI 下引导超时改用 BIOS/MBR，Windows 安装在 D:（运行目录实际为 D:\Program Files\WinUpdateLock），UAC 由用户真实点击批准；未覆盖代码签名/自更新签名、标准用户 UAC、多用户、旧 tag 自动更新真实客户端、中文区域旧快捷方式实机、Windows Update 锁定/更新流程与自更新联网。
 >
 > v0.12.0：绿色便携版与受保护运行时。下载 GitHub Releases 的 WinUpdateLock-v0.12.0-portable.zip，首次运行以管理员权限校验 release-manifest.json、文件哈希与脚本语法，把运行文件部署到 C:\Program Files\WinUpdateLock（owner Administrators，ACL 仅 Administrators/SYSTEM 可写、Users 读执行），再从受保护目录启动；数据仍在 C:\ProgramData\WinUpdateLock（可迁移）。持久任务（AutoRelock/Startup/Reminder）和快捷方式会迁移到受保护运行目录，绿色包可移动/删除；CLI、GUI、Reminder、autolock 都带运行时部署/迁移守卫，迁移失败会阻断启动并保留待重试标记。软件自更新优先使用 Release 绿色资产 + .sha256 + manifest 校验，下载/解压位于受 ACL 保护的数据目录，备份、复制、重新收紧 ACL 并校验，需要退出重开；无 Release 资产时回退标签源码包但仍要求 manifest。卸载识别受保护运行目录：从绿色包运行时直接删除并验证；从运行目录自身卸载时使用内联 EncodedCommand 延迟清理，不再创建 %TEMP% 提权脚本；任务/快捷方式清理失败会保留运行目录与数据并返回非零。新增英文 README、构建脚本与 821 条英文资源。**首次运行仍是在 UAC 下执行未签名绿色包内代码：staging 不能替代代码签名；标准用户代输管理员凭据时任务/快捷方式归属管理员账户；v0.11.x 旧客户端仍会看到 v0.12.0 tag 并可能把源码包覆盖到旧 clone，之后重启会触发新部署逻辑，建议直接运行绿色包；真实管理员/UAC 与 Program Files 首装尚未在干净 VM 完成验收。** 代码签名与发布签名校验仍延后。
@@ -84,8 +86,8 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 
 ## 快速开始
 
-1. 打开 [GitHub Releases](https://github.com/xiyan1314/win-update-lock/releases) 下载最新绿色版 WinUpdateLock-v0.12.1-portable.zip（建议同时下载 .sha256 并核对）。只从官方发布页下载；当前版本未签名，首次运行时的 UAC 是你对该绿色包的信任决定。
-2. 解压到任意文件夹，双击 **UpdateLock.GUI.cmd**（会请求管理员权限）。第一次运行会校验 release-manifest.json、文件哈希与脚本语法，将受保护运行文件部署到 C:\Program Files\WinUpdateLock，并迁移旧的 WinUpdateLock-* 任务与快捷方式；之后从受保护运行目录启动。部署完成后绿色包文件夹可以移动或删除。若检测到旧版/后台任务仍在运行、处于更新会话或迁移失败，程序会报错并停止启动，请先全部退出后重试。
+1. 打开 [GitHub Releases](https://github.com/xiyan1314/win-update-lock/releases) 下载最新绿色版 WinUpdateLock-v0.12.2-portable.zip（建议同时下载 .sha256 并核对）。只从官方发布页下载；当前版本未签名，首次运行时的 UAC 是你对该绿色包的信任决定。若 SmartScreen 提示“Windows 已保护你的电脑”，请先确认来源并核对 SHA-256，再点“更多信息”→“仍要运行”；杀毒软件误报时可确认来源后加入信任。
+2. 解压到任意文件夹，先看 **0-先看我.txt**，再双击 **1-一键安装并启动.cmd**（或原 **UpdateLock.GUI.cmd**；会请求管理员权限）。第一次运行会校验 release-manifest.json、文件哈希与脚本语法，将受保护运行文件部署到 C:\Program Files\WinUpdateLock，并迁移旧的 WinUpdateLock-* 任务与快捷方式；随后弹出“首次设置”窗口，默认已勾选“立即锁定 Windows 更新”“在当前用户桌面创建快捷方式”“登录 Windows 时自动启动到托盘”，直接点 **Get started**，等待锁定完成并点“确定”即可。跳过设置也可稍后在主界面点“锁定更新”、在“设置...”中开启快捷方式和登录启动。部署完成后绿色包文件夹可以移动或删除。若检测到旧版/后台任务仍在运行、处于更新会话或迁移失败，程序会报错并停止启动，请先全部退出后重试。
 3. 图形界面启动后：
    - 当前状态会显示在顶部；绿色 = 已锁定，橙色 = 未锁定，红色 = 混合状态
    - **我要更新…**：自动解锁、查询更新、弹窗勾选、安装、自动再锁
@@ -340,12 +342,14 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - **UpdateLock.Core.ps1**：共享核心（服务、任务、策略、ACL、备份恢复、Windows Update 查询/安装、自更新、CLI 菜单）
 - **UpdateLock.Runtime.ps1**：受保护运行目录解析、manifest/哈希/ACL 校验、部署/升级、任务与快捷方式迁移、迁移待重试标记
 - **UpdateLock.Localization.ps1**：界面/日志语言解析、`T` 文本查找和语言设置
-- **locales/en-US.json**：English 语言资源（821 条）
+- **locales/en-US.json**：English 语言资源（855 条）
 - **UpdateLock.GUI.ps1**：图形界面（WinForms + 后台任务）
 - **UpdateLock.ps1**：命令行入口
 - **SystemTaskAction.ps1**：以 SYSTEM 身份启用/禁用受保护更新任务的辅助脚本；运行前复制到受 ACL 保护的程序数据目录，作为按需临时任务，不属于持久迁移对象
 - **UpdateLock.Reminder.ps1**：每月提醒窗口（显示自检结果，可打开主界面）
 - **UpdateLock.GUI.cmd**：图形界面启动器
+- **1-一键安装并启动.cmd**：直接调用 UpdateLock.GUI.cmd 的友好入口（顶层；随运行目录部署）
+- **0-先看我.txt**：给普通用户的三步上手、SmartScreen/杀软与卸载说明（顶层；随运行目录部署）
 - **UpdateLock.cmd**：命令行启动器
 - **Uninstall.ps1**：卸载脚本（恢复 Windows 更新、清理任务/快捷方式/数据/受保护运行目录）
 - **Uninstall.cmd**：卸载启动器
@@ -354,9 +358,10 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - README.en.md：完整英文 README
 - release-manifest.json：发布清单（版本与文件规范化 SHA-256）；绿色包和标签源码包都包含
 - tools/build-green-release.ps1：生成清单、绿色 zip 与 .sha256 并校验的构建脚本（不进入绿色包）
-- docs/RELEASE_NOTES_v0.12.0.md、docs/RELEASE_NOTES_v0.12.1.md：各版本发布说明（中英文，随绿色包和 Release 正文使用）
-- docs/vm-acceptance/README.md 与日志：v0.12.1 真实管理员 VM 验收记录（包含在绿色包内）
-- docs/screenshot-vm-uac.png、screenshot-vm-deploy-notice.png、screenshot-vm-settings-ok.png、screenshot-vm-migration-notice.png：真实 VM 验收截图
+- docs/RELEASE_NOTES_v0.12.0.md、docs/RELEASE_NOTES_v0.12.1.md、docs/RELEASE_NOTES_v0.12.2.md：各版本发布说明（中英文，随绿色包和 Release 正文使用）
+- docs/vm-acceptance/README.md 与日志：v0.12.1 / v0.12.2 真实管理员 VM 验收记录（包含在绿色包内）
+- docs/screenshot-vm-uac.png、screenshot-vm-deploy-notice.png、screenshot-vm-settings-ok.png、screenshot-vm-migration-notice.png：v0.12.1 真实 VM 验收截图
+- docs/screenshot-vm-firstrun-setup.png、screenshot-vm-firstrun-done.png、screenshot-vm-firstrun-skip.png、screenshot-vm-upgrade-v0122.png：v0.12.2 真实 VM 首次设置、完成摘要、跳过提示与旧版升级提示截图
 - docs/screenshot-gui.png：界面截图（浅色主题）
 - docs/screenshot-gui-dark.png：界面截图（深色主题）
 - docs/screenshot-settings.png：设置窗口截图
@@ -364,10 +369,6 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - docs/screenshot-diagnostics.png：诊断与修复窗口截图
 - docs/screenshot-data-history.png：数据与历史窗口截图
 - docs/screenshot-update-selection.png：更新选择窗口截图
-- docs/screenshot-vm-uac.png：真实管理员 VM 的 UAC 提示（干净首装）
-- docs/screenshot-vm-deploy-notice.png：真实 VM 部署成功提示
-- docs/screenshot-vm-settings-ok.png：真实 VM 运行时设置窗口（确定/OK 按钮）
-- docs/screenshot-vm-migration-notice.png：真实 VM 旧 v0.11.2 升级迁移提示
 
 绿色包内脚本、启动器、locales、assets、README 与 release-manifest.json 必须保持同一目录结构；部署后受保护运行目录也保持同一结构。
 
@@ -411,7 +412,7 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - 需要 64 位 Windows 11 与 64 位 Windows PowerShell 5.1；32 位 PowerShell/ProgramFiles 重定向未支持。
 - 从桌面/任务直接启动受保护运行目录时，不重新执行完整 manifest/ACL 全量校验（部署和自更新时已校验）；管理员对 Program Files 的篡改不在保护范围。
 - WinUpdateLock-SystemTaskAction 为按需 SYSTEM 临时任务，执行程序数据目录中受 ACL 保护的 SystemTaskAction.ps1 副本；它不是持久迁移对象，卸载会删除，迁移不会主动改写旧 helper 任务。
-- v0.12.0 的运行时部署、自更新、任务/快捷方式迁移、卸载清理和清单/构建已在隔离临时副本/桩中验证。v0.12.1 在 VMware Workstation 新建的 Windows 11 Pro 26H2 en-US 临时管理员 VM 中补做了真实管理员环境验收：UAC 干净首装、Program Files/owner/ACL、manifest/健康检查、旧版 v0.11.2 任务/快捷方式/数据迁移、绿色包卸载、运行目录自身卸载与英文 Windows 启动器创建；详见 docs/TESTING.md T142-T147 与 docs/vm-acceptance/README.md。仍未在 VM 覆盖：代码签名/自更新签名、标准用户 UAC、多管理员/多用户、旧 v0.11.x tag 自动更新真实客户端、中文区域旧快捷方式实机、Windows Update 锁定/更新流程、自更新联网下载/重启、多显示器/DPI；VM 为 BIOS/MBR 且 Windows 在 D:，旧 v0.11.2 在英文 Windows 不能创建其中文名快捷方式（验收用等价 ASCII 替身；新版已修复新装/保存）。最终 v0.12.1 构建/发布资产验证见 docs/TESTING.md T148：45 payload + manifest = 46 归档文件，SHA-256 3A45E9594498DC29A2DD550FA4BECC6322BA477F3A0E165981109BFEA9396622，Release id 506379723，tag v0.12.1 → commit b3baf04。
+- v0.12.0 的运行时部署、自更新、任务/快捷方式迁移、卸载清理和清单/构建已在隔离临时副本/桩中验证。v0.12.1 在 VMware Workstation 新建的 Windows 11 Pro 26H2 en-US 临时管理员 VM 中补做了真实管理员环境验收：UAC 干净首装、Program Files/owner/ACL、manifest/健康检查、旧版 v0.11.2 任务/快捷方式/数据迁移、绿色包卸载、运行目录自身卸载与英文 Windows 启动器创建；详见 docs/TESTING.md T142-T147 与 docs/vm-acceptance/README.md。仍未在 VM 覆盖：代码签名/自更新签名、标准用户 UAC、多管理员/多用户、旧 v0.11.x tag 自动更新真实客户端、中文区域旧快捷方式实机、Windows Update 锁定/更新流程、自更新联网下载/重启、多显示器/DPI；VM 为 BIOS/MBR 且 Windows 在 D:，旧 v0.11.2 在英文 Windows 不能创建其中文名快捷方式（验收用等价 ASCII 替身；新版已修复新装/保存）。最终 v0.12.1 构建/发布资产验证见 docs/TESTING.md T148：45 payload + manifest = 46 归档文件，SHA-256 3A45E9594498DC29A2DD550FA4BECC6322BA477F3A0E165981109BFEA9396622，Release id 506379723，tag v0.12.1 → commit b3baf04。v0.12.2 在同一 VM 完成首次设置默认路径（T150：Locked/backup/快捷方式/Startup/摘要/卸载）、跳过路径（T151：Unlocked/无 backup/无快捷方式/无 Startup/提示/卸载）、旧 v0.11.2 升级回归（T152：不弹首次设置、迁移/数据/卸载）、升级/跳过门槛修复（T154：v0.12.1 未配置与仅旧数据 marker 升级均不弹首次设置）、最终构建键盘路径（T155：初始焦点 Get started，Enter 执行默认三项，摘要 Enter OK，状态与卸载通过）和友好入口实机启动；首次设置/摘要/跳过窗口由 VM 内 UI 自动化点击，T155 以 Enter 验证键盘路径，UAC 由主机键盘批准，VM 界面为 en-US；详见 docs/TESTING.md T149-T155 与 docs/vm-acceptance/README.md。仍未覆盖标准用户/多用户、中文区域首次设置实机点选、旧 tag 自动更新真实客户端、自更新联网、Windows Update 引擎/任务真实触发、多显示器/DPI；T154 已修复审查发现的首次设置触发门槛问题（已有安装/跳过升级不再重弹）；v0.12.2 最终构建/发布资产见 T153。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
 ## 路线图
@@ -471,3 +472,4 @@ v0.11.3 hardens the data-directory and uninstall trust boundaries through repeat
 v0.12.0 introduces the green portable release and protected runtime. Download WinUpdateLock-v0.12.0-portable.zip from GitHub Releases; the first run verifies release-manifest.json, file hashes, and script syntax, deploys the runtime to C:\Program Files\WinUpdateLock (Administrators/SYSTEM write, Users read/execute), migrates old WinUpdateLock-* tasks and shortcuts, and launches from the protected runtime; data remains in C:\ProgramData\WinUpdateLock. The package can be moved or deleted after deployment. Self-update now prefers the release asset and .sha256, extracts into an ACL-protected data-directory temp folder, validates the manifest against the target version, backs up, copies payload, re-applies runtime ACL, and verifies; it requires exit/reopen. Uninstall removes the runtime, tasks, shortcuts, data, and, when run from the package, deletes and verifies the runtime directly; when run from the runtime it uses an inline EncodedCommand for deferred cleanup instead of an elevated user-TEMP script. The English catalog now has 821 strings and a full English README is available at README.en.md. First-run UAC still executes unsigned package code; Authenticode/signing and signed self-update verification remain future work. Standard-user over-the-shoulder UAC binds user-scoped tasks/shortcuts to the admin account, and old v0.11.x tag updaters can still overwrite an old clone with v0.12.0; see the limitations and README.en.md. Real administrator/UAC, Program Files first-install/ACL, and legacy-update acceptance were not completed in a clean admin VM.
 
 v0.12.1 renames the Settings primary button from Save to OK (behavior unchanged) and fixes desktop-launcher creation on non-Chinese ANSI code pages: fresh installs use WinUpdateLock.lnk while the legacy Windows更新开关.lnk is still recognized/migrated. Real administrator VM acceptance was completed in a fresh Windows 11 Pro 26H2 en-US VMware VM (UAC-approved clean first install to the trusted Program Files directory, ACL/owner/manifest health, old v0.11.2 task/shortcut/data migration, package and runtime self-uninstall); evidence is in docs/vm-acceptance/ and docs/screenshot-vm-*.png. Code signing, standard-user UAC/multi-user, old tag-updater clients, Chinese-locale legacy shortcut creation, the Windows Update lock/update engine in the VM, and live self-update were not covered.
+v0.12.2 closes the first-run loop for ordinary users. A fresh first install now opens a First-Run Setup dialog after deployment with three defaults checked: lock Windows Update now, create a desktop shortcut for the current user, and start in the tray at sign-in; Get started applies them in the background and shows a result summary, while Skip setup makes no changes and explains how to enable them later. The package now includes a friendly top-level 1-一键安装并启动.cmd entry and 0-先看我.txt guide, and the deployment notice no longer implies a launcher exists by default. Onboarding appears only on a fresh first install; old v0.11.2 upgrades keep the normal migration notice. Real VM acceptance covered the default path, skip path and old-upgrade regression (T150-T152; screenshots docs/screenshot-vm-firstrun-*.png and upgrade-v0122; logs docs/vm-acceptance/v0122-*), with real UAC approved by host keystrokes and dialogs clicked by in-VM UI automation; the VM UI was en-US. Code signing, standard-user/multi-user, Chinese-locale first-run clicking, live old tag updater, live self-update and the Windows Update engine remain uncovered; T153 records final build/release verification after release.

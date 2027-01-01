@@ -1,0 +1,21 @@
+﻿=== OLD SETUP 2027-01-01 19:22:40 ===
+whoami=wul-win11\wuladmin
+oldRoot=C:\WUL\old-extract\WinUpdateLock-old
+oldCoreVersion=0.11.2
+dataDir=D:\ProgramData\WinUpdateLock
+Enable-UpdateStartup=ok
+Enable-UpdateReminder=ok
+OLD_SHORTCUT_ERROR Unable to save shortcut "D:\Users\wuladmin\Desktop\Windows????.lnk".
+OLD_SHORTCUT_FALLBACK_CREATED=D:\Users\wuladmin\Desktop\WinUpdateLock.lnk
+Register-UpdateWatchdog=ok
+OLD_TASK WinUpdateLock-AutoRelock | Execute=powershell.exe | Arguments=-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\WUL\old-extract\WinUpdateLock-old\UpdateLock.ps1" -Action autolock -NoPause | WorkingDirectory=C:\WUL\old-extract\WinUpdateLock-old | Principal=SYSTEM/Highest | State=Ready
+OLD_TRIGGER WinUpdateLock-AutoRelock | MSFT_TaskTimeTrigger:2027-01-01T21:22:43+08:00:True
+OLD_TASK WinUpdateLock-Reminder | Execute=powershell.exe | Arguments=-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\WUL\old-extract\WinUpdateLock-old\UpdateLock.Reminder.ps1" | WorkingDirectory= | Principal=wuladmin/Highest | State=Ready
+OLD_TRIGGER WinUpdateLock-Reminder | MSFT_TaskTrigger:2027-01-01T09:30:00:True
+OLD_TASK WinUpdateLock-Startup | Execute=powershell.exe | Arguments=-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\WUL\old-extract\WinUpdateLock-old\UpdateLock.GUI.ps1" -Hidden | WorkingDirectory= | Principal=wuladmin/Highest | State=Ready
+OLD_TRIGGER WinUpdateLock-Startup | MSFT_TaskLogonTrigger::True
+oldShortcutCandidate=D:\Users\wuladmin\Desktop\WinUpdateLock.lnk exists=True
+OLD_SHORTCUT | Path=D:\Users\wuladmin\Desktop\WinUpdateLock.lnk | Target=D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe | Arguments=-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\WUL\old-extract\WinUpdateLock-old\UpdateLock.GUI.ps1" | WorkingDirectory=C:\WUL\old-extract\WinUpdateLock-old | Description=WinUpdateLock legacy launcher | Icon=C:\WUL\old-extract\WinUpdateLock-old\assets\win-updatelock.ico,0
+oldShortcutCandidate=D:\Users\wuladmin\Desktop\Windowsæ›´æ–°å¼€å…³.lnk exists=False
+oldDataFiles=old-install-marker.txt,update-lock.log,win-updatelock.ico
+OLD_SETUP_OK

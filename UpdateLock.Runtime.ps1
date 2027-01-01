@@ -114,6 +114,7 @@ function Test-UpdateRuntimeRelativePathAllowed {
     if ($rel -match '^docs\\(screenshot-[A-Za-z0-9._-]+\.png|RELEASE_NOTES[A-Za-z0-9._-]*\.md|TESTING\.md)$') { return $true }
     if ($rel -match '^docs\\vm-acceptance\\[A-Za-z0-9._-]+$') { return $true }
     if ($rel -match '^(README\.md|README\.en\.md|CHANGELOG\.md|LICENSE|release-manifest\.json)$') { return $true }
+    if ($rel -eq '0-先看我.txt' -or $rel -eq '1-一键安装并启动.cmd') { return $true }
     return $false
 }
 
@@ -125,6 +126,9 @@ function Get-UpdateRuntimePayloadFiles {
         'assets\win-updatelock-preview.png'
     )) {
         $files.Add($rel)
+    }
+    foreach ($rel in @('0-先看我.txt', '1-一键安装并启动.cmd')) {
+        if (Test-Path -LiteralPath (Join-Path $script:AppRoot $rel) -PathType Leaf) { $files.Add($rel) }
     }
     try {
         if (Test-Path -LiteralPath (Join-Path $script:AppRoot 'docs') -PathType Container) {
@@ -1066,7 +1070,7 @@ function Get-UpdateRuntimeDeploymentNotices {
             $lines.Add((T '旧任务或快捷方式迁移未完成。请先不要删除绿色包；关闭所有 WinUpdateLock 后重新运行绿色包。'))
         } else {
             $lines.Add(((T '已部署受保护运行文件到: ') + [string]$Result.RuntimeRoot))
-            $lines.Add((T '绿色包目录现在可以移动或删除；之后可直接使用桌面启动器或受保护运行文件。'))
+            $lines.Add((T '绿色包目录现在可以移动或删除；之后可从受保护运行目录或已创建的桌面快捷方式打开。'))
         }
     } elseif ($Result.UsedNewerRuntime) {
         $lines.Add(((T '当前绿色包版本低于已安装的运行版本，将使用已安装的运行版本: v') + [string]$Result.RuntimeVersion))

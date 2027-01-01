@@ -1,0 +1,29 @@
+﻿19:39:41 UNINSTALL_CLEAN_START
+19:39:41 kill pid=1104 cmd="D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "D:\Program Files\WinUpdateLock\UpdateLock.GUI.ps1" -FirstRun 
+19:39:43 uninstallerExists=True
+19:40:03 uninstallExit=0
+19:40:03 OUT Permanently restoring Windows Update...
+19:40:03 OUT [2027-01-01 19:39:46] [INFO] Starting to unlock Windows Update...
+19:40:03 OUT [2027-01-01 19:39:58] [WARN] Task StartOobeAppsScanAfterUpdate setting failed: Element not found.
+19:40:03 OUT 
+19:40:03 OUT [2027-01-01 19:40:00] [OK] Unlock complete; Windows Update is back to normal.
+19:40:03 OUT [2027-01-01 19:40:00] [INFO] Current status: Unlocked (Windows Update working normally)
+19:40:03 OUT   wuauserv: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:40:03 OUT   UsoSvc: Status=Running StartType=Automatic RegStart=2 AclLocked=False
+19:40:03 OUT   WaaSMedicSvc: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:40:03 OUT   Update scheduled tasks: 15 item(s), available/ready=11, disabled=4
+19:40:03 OUT   Policy: DisableWindowsUpdateAccess= SetDisableUXWUAccess= NoAutoUpdate=
+19:40:03 OUT   Backup: Present (2027-01-01T19:37:59.7402154+08:00, service start values/task states/policies/DACL were recorded)
+19:40:03 OUT   Log: D:\ProgramData\WinUpdateLock\update-lock.log
+19:40:03 OUT Windows Update has been restored.
+19:40:03 OUT Deleting WinUpdateLock scheduled tasks...
+19:40:03 OUT   Scheduled task deleted: WinUpdateLock-Startup
+19:40:03 OUT Removing WinUpdateLock desktop/Start Menu/taskbar shortcuts...
+19:40:03 OUT   Shortcut deleted: D:\Users\wuladmin\Desktop\WinUpdateLock.lnk
+19:40:03 OUT Deleted the data directory: D:\ProgramData\WinUpdateLock
+19:40:03 OUT Deleted protected runtime directory: D:\Program Files\WinUpdateLock
+19:40:03 OUT 
+19:40:03 OUT The WinUpdateLock uninstall process is complete.
+19:40:05 runtimeExistsAfter=False
+19:40:05 dataExistsAfter=False
+19:40:05 UNINSTALL_CLEAN_DONE

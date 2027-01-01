@@ -1,0 +1,58 @@
+﻿19:16:58 UNINSTALL_CLEAN_START
+19:16:58 kill pid=1484 cmd="D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "D:\Program Files\WinUpdateLock\UpdateLock.GUI.ps1" -FirstRun 
+19:17:00 uninstallerExists=True
+19:17:20 uninstallExit=0
+19:17:20 OUT Permanently restoring Windows Update...
+19:17:20 OUT [2027-01-01 19:17:03] [INFO] Starting to unlock Windows Update...
+19:17:20 OUT [2027-01-01 19:17:15] [WARN] Task StartOobeAppsScanAfterUpdate setting failed: Element not found.
+19:17:20 OUT 
+19:17:20 OUT [2027-01-01 19:17:17] [OK] Unlock complete; Windows Update is back to normal.
+19:17:20 OUT [2027-01-01 19:17:17] [INFO] Current status: Unlocked (Windows Update working normally)
+19:17:20 OUT   wuauserv: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:17:20 OUT   UsoSvc: Status=Running StartType=Automatic RegStart=2 AclLocked=False
+19:17:20 OUT   WaaSMedicSvc: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:17:20 OUT   Update scheduled tasks: 15 item(s), available/ready=11, disabled=4
+19:17:20 OUT   Policy: DisableWindowsUpdateAccess= SetDisableUXWUAccess= NoAutoUpdate=
+19:17:20 OUT   Backup: Present (2027-01-01T19:15:33.1369386+08:00, service start values/task states/policies/DACL were recorded)
+19:17:20 OUT   Log: D:\ProgramData\WinUpdateLock\update-lock.log
+19:17:20 OUT Windows Update has been restored.
+19:17:20 OUT Deleting WinUpdateLock scheduled tasks...
+19:17:20 OUT   Scheduled task deleted: WinUpdateLock-Startup
+19:17:20 OUT Removing WinUpdateLock desktop/Start Menu/taskbar shortcuts...
+19:17:20 OUT   Shortcut deleted: D:\Users\wuladmin\Desktop\WinUpdateLock.lnk
+19:17:20 OUT Deleted the data directory: D:\ProgramData\WinUpdateLock
+19:17:20 OUT Deleted protected runtime directory: D:\Program Files\WinUpdateLock
+19:17:20 OUT 
+19:17:20 OUT The WinUpdateLock uninstall process is complete.
+19:17:22 runtimeExistsAfter=False
+19:17:22 dataExistsAfter=False
+19:17:22 UNINSTALL_CLEAN_DONE
+19:19:22 UNINSTALL_CLEAN_START
+19:19:22 kill pid=6088 cmd="D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "D:\Program Files\WinUpdateLock\UpdateLock.GUI.ps1" -FirstRun 
+19:19:24 uninstallerExists=True
+19:19:43 uninstallExit=0
+19:19:43 OUT Permanently restoring Windows Update...
+19:19:43 OUT [2027-01-01 19:19:26] [INFO] Starting to unlock Windows Update...
+19:19:43 OUT [2027-01-01 19:19:39] [WARN] Task StartOobeAppsScanAfterUpdate setting failed: Element not found.
+19:19:43 OUT 
+19:19:43 OUT [2027-01-01 19:19:40] [OK] Unlock complete; Windows Update is back to normal.
+19:19:43 OUT [2027-01-01 19:19:40] [INFO] Current status: Unlocked (Windows Update working normally)
+19:19:43 OUT   wuauserv: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:19:43 OUT   UsoSvc: Status=Running StartType=Automatic RegStart=2 AclLocked=False
+19:19:43 OUT   WaaSMedicSvc: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:19:43 OUT   Update scheduled tasks: 15 item(s), available/ready=11, disabled=4
+19:19:43 OUT   Policy: DisableWindowsUpdateAccess= SetDisableUXWUAccess= NoAutoUpdate=
+19:19:43 OUT   Backup: Present (2027-01-01T19:18:36.1425339+08:00, service start values/task states/policies/DACL were recorded)
+19:19:43 OUT   Log: D:\ProgramData\WinUpdateLock\update-lock.log
+19:19:43 OUT Windows Update has been restored.
+19:19:43 OUT Deleting WinUpdateLock scheduled tasks...
+19:19:43 OUT   Scheduled task deleted: WinUpdateLock-Startup
+19:19:43 OUT Removing WinUpdateLock desktop/Start Menu/taskbar shortcuts...
+19:19:43 OUT   Shortcut deleted: D:\Users\wuladmin\Desktop\WinUpdateLock.lnk
+19:19:43 OUT Deleted the data directory: D:\ProgramData\WinUpdateLock
+19:19:43 OUT Deleted protected runtime directory: D:\Program Files\WinUpdateLock
+19:19:43 OUT 
+19:19:43 OUT The WinUpdateLock uninstall process is complete.
+19:19:45 runtimeExistsAfter=False
+19:19:45 dataExistsAfter=False
+19:19:45 UNINSTALL_CLEAN_DONE

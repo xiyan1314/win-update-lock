@@ -1,0 +1,107 @@
+﻿19:39:41 UNINSTALL_CLEAN_START
+19:39:41 kill pid=1104 cmd="D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "D:\Program Files\WinUpdateLock\UpdateLock.GUI.ps1" -FirstRun 
+19:39:43 uninstallerExists=True
+19:40:03 uninstallExit=0
+19:40:03 OUT Permanently restoring Windows Update...
+19:40:03 OUT [2027-01-01 19:39:46] [INFO] Starting to unlock Windows Update...
+19:40:03 OUT [2027-01-01 19:39:58] [WARN] Task StartOobeAppsScanAfterUpdate setting failed: Element not found.
+19:40:03 OUT 
+19:40:03 OUT [2027-01-01 19:40:00] [OK] Unlock complete; Windows Update is back to normal.
+19:40:03 OUT [2027-01-01 19:40:00] [INFO] Current status: Unlocked (Windows Update working normally)
+19:40:03 OUT   wuauserv: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:40:03 OUT   UsoSvc: Status=Running StartType=Automatic RegStart=2 AclLocked=False
+19:40:03 OUT   WaaSMedicSvc: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:40:03 OUT   Update scheduled tasks: 15 item(s), available/ready=11, disabled=4
+19:40:03 OUT   Policy: DisableWindowsUpdateAccess= SetDisableUXWUAccess= NoAutoUpdate=
+19:40:03 OUT   Backup: Present (2027-01-01T19:37:59.7402154+08:00, service start values/task states/policies/DACL were recorded)
+19:40:03 OUT   Log: D:\ProgramData\WinUpdateLock\update-lock.log
+19:40:03 OUT Windows Update has been restored.
+19:40:03 OUT Deleting WinUpdateLock scheduled tasks...
+19:40:03 OUT   Scheduled task deleted: WinUpdateLock-Startup
+19:40:03 OUT Removing WinUpdateLock desktop/Start Menu/taskbar shortcuts...
+19:40:03 OUT   Shortcut deleted: D:\Users\wuladmin\Desktop\WinUpdateLock.lnk
+19:40:03 OUT Deleted the data directory: D:\ProgramData\WinUpdateLock
+19:40:03 OUT Deleted protected runtime directory: D:\Program Files\WinUpdateLock
+19:40:03 OUT 
+19:40:03 OUT The WinUpdateLock uninstall process is complete.
+19:40:05 runtimeExistsAfter=False
+19:40:05 dataExistsAfter=False
+19:40:05 UNINSTALL_CLEAN_DONE
+19:42:53 UNINSTALL_CLEAN_START
+19:42:53 kill pid=9760 cmd="D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\WUL\pkg\WinUpdateLock-v0.12.2\UpdateLock.GUI.ps1" 
+19:42:55 uninstallerExists=True
+19:43:14 uninstallExit=0
+19:43:14 OUT Permanently restoring Windows Update...
+19:43:14 OUT [2027-01-01 19:42:57] [INFO] Starting to unlock Windows Update...
+19:43:14 OUT [2027-01-01 19:42:57] [WARN] No valid backup found; Windows defaults will be restored.
+19:43:14 OUT [2027-01-01 19:43:10] [OK] Unlock complete; Windows Update is back to normal.
+19:43:14 OUT [2027-01-01 19:43:11] [INFO] Current status: Unlocked (Windows Update working normally)
+19:43:14 OUT   wuauserv: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:43:14 OUT   UsoSvc: Status=Running StartType=Automatic RegStart=2 AclLocked=False
+19:43:14 OUT   WaaSMedicSvc: Status=Stopped StartType=Manual RegStart=3 AclLocked=False
+19:43:14 OUT   Update scheduled tasks: 14 item(s), available/ready=14, disabled=0
+19:43:14 OUT   Policy: DisableWindowsUpdateAccess= SetDisableUXWUAccess= NoAutoUpdate=
+19:43:14 OUT   Backup: Not found (Windows defaults will be used when unlocking)
+19:43:14 OUT   Log: D:\ProgramData\WinUpdateLock\update-lock.log
+19:43:14 OUT Windows Update has been restored.
+19:43:14 OUT Deleting WinUpdateLock scheduled tasks...
+19:43:14 OUT Removing WinUpdateLock desktop/Start Menu/taskbar shortcuts...
+19:43:14 OUT Deleted the data directory: D:\ProgramData\WinUpdateLock
+19:43:14 OUT Deleted protected runtime directory: D:\Program Files\WinUpdateLock
+19:43:14 OUT 
+19:43:14 OUT The WinUpdateLock uninstall process is complete.
+19:43:16 runtimeExistsAfter=False
+19:43:16 dataExistsAfter=False
+19:43:16 UNINSTALL_CLEAN_DONE
+19:44:27 UNINSTALL_CLEAN_START
+19:44:28 kill pid=4152 cmd="D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\WUL\pkg\WinUpdateLock-v0.12.2\UpdateLock.GUI.ps1" 
+19:44:30 uninstallerExists=True
+19:44:49 uninstallExit=0
+19:44:49 OUT Permanently restoring Windows Update...
+19:44:49 OUT [2027-01-01 19:44:32] [INFO] Starting to unlock Windows Update...
+19:44:49 OUT [2027-01-01 19:44:32] [WARN] No valid backup found; Windows defaults will be restored.
+19:44:49 OUT [2027-01-01 19:44:46] [OK] Unlock complete; Windows Update is back to normal.
+19:44:49 OUT [2027-01-01 19:44:46] [INFO] Current status: Unlocked (Windows Update working normally)
+19:44:49 OUT   wuauserv: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:44:49 OUT   UsoSvc: Status=Running StartType=Automatic RegStart=2 AclLocked=False
+19:44:49 OUT   WaaSMedicSvc: Status=Stopped StartType=Manual RegStart=3 AclLocked=False
+19:44:49 OUT   Update scheduled tasks: 14 item(s), available/ready=14, disabled=0
+19:44:49 OUT   Policy: DisableWindowsUpdateAccess= SetDisableUXWUAccess= NoAutoUpdate=
+19:44:49 OUT   Backup: Not found (Windows defaults will be used when unlocking)
+19:44:49 OUT   Log: D:\ProgramData\WinUpdateLock\update-lock.log
+19:44:49 OUT Windows Update has been restored.
+19:44:49 OUT Deleting WinUpdateLock scheduled tasks...
+19:44:49 OUT Removing WinUpdateLock desktop/Start Menu/taskbar shortcuts...
+19:44:49 OUT Deleted the data directory: D:\ProgramData\WinUpdateLock
+19:44:49 OUT Deleted protected runtime directory: D:\Program Files\WinUpdateLock
+19:44:49 OUT 
+19:44:49 OUT The WinUpdateLock uninstall process is complete.
+19:44:51 runtimeExistsAfter=False
+19:44:51 dataExistsAfter=False
+19:44:51 UNINSTALL_CLEAN_DONE
+19:45:53 UNINSTALL_CLEAN_START
+19:45:54 kill pid=8292 cmd="D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\WUL\pkg\WinUpdateLock-v0.12.2\UpdateLock.GUI.ps1" 
+19:45:56 uninstallerExists=True
+19:46:12 uninstallExit=0
+19:46:12 OUT Permanently restoring Windows Update...
+19:46:12 OUT [2027-01-01 19:45:58] [INFO] Starting to unlock Windows Update...
+19:46:12 OUT [2027-01-01 19:45:58] [WARN] No valid backup found; Windows defaults will be restored.
+19:46:12 OUT [2027-01-01 19:46:09] [OK] Unlock complete; Windows Update is back to normal.
+19:46:12 OUT [2027-01-01 19:46:09] [INFO] Current status: Unlocked (Windows Update working normally)
+19:46:12 OUT   wuauserv: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:46:12 OUT   UsoSvc: Status=Running StartType=Automatic RegStart=2 AclLocked=False
+19:46:12 OUT   WaaSMedicSvc: Status=Stopped StartType=Manual RegStart=3 AclLocked=False
+19:46:12 OUT   Update scheduled tasks: 14 item(s), available/ready=14, disabled=0
+19:46:12 OUT   Policy: DisableWindowsUpdateAccess= SetDisableUXWUAccess= NoAutoUpdate=
+19:46:12 OUT   Backup: Not found (Windows defaults will be used when unlocking)
+19:46:12 OUT   Log: D:\ProgramData\WinUpdateLock\update-lock.log
+19:46:12 OUT Windows Update has been restored.
+19:46:12 OUT Deleting WinUpdateLock scheduled tasks...
+19:46:12 OUT Removing WinUpdateLock desktop/Start Menu/taskbar shortcuts...
+19:46:12 OUT Deleted the data directory: D:\ProgramData\WinUpdateLock
+19:46:12 OUT Deleted protected runtime directory: D:\Program Files\WinUpdateLock
+19:46:12 OUT 
+19:46:12 OUT The WinUpdateLock uninstall process is complete.
+19:46:14 runtimeExistsAfter=False
+19:46:14 dataExistsAfter=False
+19:46:14 UNINSTALL_CLEAN_DONE

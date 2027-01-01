@@ -1,6 +1,23 @@
-# v0.12.1 真实管理员 VM 验收记录 / Real administrator VM acceptance
+# 真实管理员 VM 验收记录（v0.12.1 / v0.12.2） / Real administrator VM acceptance
 
 日期：2027-01-01
+
+## v0.12.2 首次使用闭环验收 / First-run onboarding acceptance
+
+环境：同一台 VMware 17.6.3 临时 VM（Windows 11 Pro 26H2 build 26300.9457 en-US，BIOS/MBR，Windows 在 D:，UAC 默认开启）；每轮重置 `clean-tools` 快照。界面语言为 en-US，所以首次设置/摘要/跳过窗口为英文；855/855 英文资源覆盖通过。UAC 为真实提示，由主机键盘输入（Left+Enter）在 VMware 窗口批准；首次设置、摘要、跳过提示为真实 WinForms 窗口，由 VM 内高完整性 UI 自动化点击（不是产品桩，也不是人工点击）；T155 另用 VM 内输入验证 Enter 键盘路径。启动入口为友好入口 `1-一键安装并启动.cmd`（run-firstrun 记录 LAUNCHING_FRIENDLY_ENTRY）。T150-T152 使用 47-file 中间构建；T154/T155 使用最终 63-file 构建（SHA-256 E712816FBC91FFFEC51595A548A59EA045C5FD406C42A17875875B64E59465AB）；docs/screenshot-vm-firstrun-setup.png / -done.png 为最终构建截图。
+
+- **T150 默认首次设置（全选，真实 VM，47-file 中间构建）**：真实 UAC 后部署到 `D:\Program Files\WinUpdateLock`；运行时 GUI 弹出首次设置窗口，三项默认已勾选（`docs/screenshot-vm-firstrun-setup.png`）；点击 Get started 后后台依次创建当前用户桌面快捷方式、启用登录启动、锁定 Windows 更新；完成后弹出摘要（`docs/screenshot-vm-firstrun-done.png`：Windows Update: locked / Desktop shortcut: created / Start at sign-in: enabled / You can change all of these options later in Settings...）。
+  - 状态（`v0122-run2-verified.txt`）：manifest v0.12.2 / 47 files；health Healthy=True、ManifestValid=True；overallState=Locked；backupExists=True；桌面 `WinUpdateLock.lnk` 指向运行目录；`WinUpdateLock-Startup` 为 wuladmin/Highest 且指向运行目录 GUI；settingsExists=False；无 Reminder/AutoRelock（未进入更新会话）。
+  - 从绿色包卸载：退出码 0；恢复 Windows 更新；删除 Startup 任务、桌面快捷方式、数据目录（含 backup.json）与运行目录；绿色包保留（`v0122-run2-uninstall.log`）。
+- **T151 跳过首次设置（真实 VM）**：全新首装后首次设置窗口三项默认勾选，点击 Skip setup；弹出提示（`docs/screenshot-vm-firstrun-skip.png`：First-run setup was skipped. Click "Lock Update" on the main window; you can enable the desktop shortcut and start at sign-in in Settings...），点 OK。状态（`v0122-skip-verified.txt`）：runtime 健康、overallState=Unlocked、backupExists=False、settingsExists=False、WinUpdateLock-Startup MISSING、无桌面快捷方式；卸载清理运行目录与数据（`v0122-skip-uninstall.log`）。
+- **T152 旧版 v0.11.2 升级回归（真实 VM）**：重置快照后创建真实旧任务/旧式 ASCII 快捷方式/旧 marker；经友好入口运行新包并通过真实 UAC；只显示普通迁移提示（`docs/screenshot-vm-upgrade-v0122.png`：deployed + green package may be moved/deleted + migrated old scheduled tasks and desktop shortcuts），**未出现首次设置窗口**；AutoRelock/Reminder/Startup 全部迁移到受信任绝对 PowerShell + 运行目录，旧快捷方式重写为运行目录，old marker 保留；overallState=Unlocked、backupExists=False（旧版未锁定，不在升级时强制锁定）。卸载清理干净（`v0122-old2-*.txt/log`）。
+- **T154 升级/跳过门槛修复（最终构建）**：审查发现原门槛可能把“已安装但未配置”或“已跳过”的升级误判为全新首装；修复为部署前捕获运行目录与数据目录/指针是否存在。实测：v0.12.1 干净安装但不配置（Unlocked、无 backup/settings/Startup/快捷方式）→ 运行 v0.12.2 包：只显示普通部署提示，**未弹首次设置**；状态 63-file manifest、Unlocked、无 backup/Startup/快捷方式。仅创建 `D:\ProgramData\WinUpdateLock\old-install-marker.txt`（无运行目录）→ 运行 v0.12.2 包：只显示普通部署提示，**未弹首次设置**，oldMarker 保留、Unlocked、无 backup/Startup/快捷方式。因此已跳过安装（运行目录已存在）在后续升级也不会重弹。证据：`v0122-v0121-unconfigured.txt`、`v0122-upgrade-unconfigured-verified.txt`、`v0122-upgrade-unconfigured.png`、`v0122-marker-create.txt`、`v0122-marker2-verified.txt`、`v0122-marker-only.png`。
+- **T155 最终构建键盘路径**：最终构建干净首装；真实 UAC 后首次设置窗口初始焦点在 Get started；通过 VM 内输入发送 Enter（未鼠标点击）即执行默认三项；锁定完成后摘要窗口再发送 Enter 即 OK。状态（`v0122-final-verified2.txt`）：63-file manifest、health Healthy=True、overallState=Locked、backupExists=True、桌面快捷方式与 WinUpdateLock-Startup 指向运行目录；卸载清理任务/快捷方式/数据/运行目录（`v0122-final-uninstall.log`）。证据：docs/screenshot-vm-firstrun-setup.png、screenshot-vm-firstrun-done.png（最终构建）、`v0122-final-enter-test.log`、`v0122-final-verified2.txt`。
+- **测试编排事件**：一次旧版升级尝试与测试用一次性计划任务的 +10 分钟触发重叠，出现并发首装保护报错“Exit WinUpdateLock first... (PID 3540)”；重置快照并只保留一个首装任务后 T152 通过。T154 的 v0.12.1→v0.12.2 首次尝试也遇到残留 v0.12.1/0.12.2 包 GUI 进程；清理进程后复验通过。属于测试脚本重复触发/残留，不是产品缺陷；产品对并发首装按设计拒绝并明确提示。
+
+证据：docs/screenshot-vm-firstrun-setup.png、screenshot-vm-firstrun-done.png（最终构建）、screenshot-vm-firstrun-skip.png、screenshot-vm-upgrade-v0122.png；本目录 v0122-run2-verified.txt、v0122-run2-ui-auto.log（含一次窗口查找未命中后于 19:18 成功；实际点击在 19:18 段）、v0122-run2-uninstall.log、v0122-firstrun.log、v0122-skip-verified.txt、v0122-ui-skip.log、v0122-skip-uninstall.log、v0122-old2-state.txt、v0122-old2-verified.txt、v0122-old2-firstrun.log、v0122-old2-uninstall.log、v0122-after-onboard.txt、v0122-v0121-unconfigured.txt、v0122-upgrade-unconfigured-verified.txt、v0122-upgrade-unconfigured.png、v0122-marker-create.txt、v0122-marker2-verified.txt、v0122-marker-only.png、v0122-final-enter-test.log、v0122-final-verified2.txt、v0122-final-uninstall.log、v0122-install-v0121.log、v0122-kill-gui.log。
+
+## v0.12.1 真实管理员 VM 验收 / v0.12.1 acceptance
 
 ## 环境 / Environment
 

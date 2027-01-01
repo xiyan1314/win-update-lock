@@ -1,0 +1,30 @@
+﻿19:23:52 UNINSTALL_CLEAN_START
+19:23:52 kill pid=9064 cmd="D:\WINDOWS\system32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\WUL\pkg\WinUpdateLock-v0.12.2\UpdateLock.GUI.ps1" 
+19:23:54 uninstallerExists=True
+19:24:18 uninstallExit=0
+19:24:18 OUT Permanently restoring Windows Update...
+19:24:18 OUT [2027-01-01 19:23:56] [INFO] Starting to unlock Windows Update...
+19:24:18 OUT [2027-01-01 19:23:56] [WARN] No valid backup found; Windows defaults will be restored.
+19:24:18 OUT [2027-01-01 19:24:14] [INFO] The update timeout guard has been canceled.
+19:24:18 OUT [2027-01-01 19:24:14] [OK] Unlock complete; Windows Update is back to normal.
+19:24:18 OUT [2027-01-01 19:24:14] [INFO] Current status: Unlocked (Windows Update working normally)
+19:24:18 OUT   wuauserv: Status=Running StartType=Manual RegStart=3 AclLocked=False
+19:24:18 OUT   UsoSvc: Status=Running StartType=Automatic RegStart=2 AclLocked=False
+19:24:18 OUT   WaaSMedicSvc: Status=Stopped StartType=Manual RegStart=3 AclLocked=False
+19:24:18 OUT   Update scheduled tasks: 14 item(s), available/ready=14, disabled=0
+19:24:18 OUT   Policy: DisableWindowsUpdateAccess= SetDisableUXWUAccess= NoAutoUpdate=
+19:24:18 OUT   Backup: Not found (Windows defaults will be used when unlocking)
+19:24:18 OUT   Log: D:\ProgramData\WinUpdateLock\update-lock.log
+19:24:18 OUT Windows Update has been restored.
+19:24:18 OUT Deleting WinUpdateLock scheduled tasks...
+19:24:18 OUT   Scheduled task deleted: WinUpdateLock-Reminder
+19:24:18 OUT   Scheduled task deleted: WinUpdateLock-Startup
+19:24:18 OUT Removing WinUpdateLock desktop/Start Menu/taskbar shortcuts...
+19:24:18 OUT   Shortcut deleted: D:\Users\wuladmin\Desktop\WinUpdateLock.lnk
+19:24:18 OUT Deleted the data directory: D:\ProgramData\WinUpdateLock
+19:24:18 OUT Deleted protected runtime directory: D:\Program Files\WinUpdateLock
+19:24:18 OUT 
+19:24:18 OUT The WinUpdateLock uninstall process is complete.
+19:24:20 runtimeExistsAfter=False
+19:24:20 dataExistsAfter=False
+19:24:20 UNINSTALL_CLEAN_DONE

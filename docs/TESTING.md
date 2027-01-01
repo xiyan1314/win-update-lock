@@ -1,5 +1,27 @@
 # 测试记录
 
+## v0.12.2（首次设置引导 + 友好入口，2027-01-01）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T149 | 首次设置动作助手 Invoke-UpdateFirstRunActions 隔离桩测试 | 临时副本 + 覆写 Invoke-Lock/Enable-UpdateStartup/Test-UpdateStartupEnabled/Set-UpdateDesktopLauncher/Get-UpdateDesktopLauncherPath/Get-OverallState；三例全过（ALL_OK=True）：①全选成功：Locked=True、DesktopCreated=True 且路径返回、StartupEnabled=True、无错误；②三个动作分别抛错：Locked=False、DesktopCreated=False、StartupEnabled=False，三个 Error 字段均记录对应异常；③全不选：不调用任何动作，状态查询仍执行。未改真实系统。 |
+| T150 | 真实管理员 VM 首次设置默认路径（onboarding + 摘要 + 锁定/快捷方式/登录启动 + 卸载） | 见 docs/vm-acceptance/README.md 的 v0.12.2 节。VMware 17.6.3 新建 Win11 Pro 26H2 build 26300.9457 en-US，BIOS/MBR，Windows 在 D:；UAC 默认开启。经友好入口 `1-一键安装并启动.cmd` 启动（run-firstrun 记录 LAUNCHING_FRIENDLY_ENTRY）。真实 UAC 提示由主机键盘（Left+Enter）在 VMware 窗口批准；部署后运行时 GUI 弹出首次设置窗口，默认三项均勾选（截图 docs/screenshot-vm-firstrun-setup.png），VM 内高完整性 UI 自动化点击 Get started；锁定完成后弹出完成摘要（截图 docs/screenshot-vm-firstrun-done.png），点击 OK。验证：manifest v0.12.2 / 47 files、health Healthy=True、overallState=Locked、backupExists=True、桌面 WinUpdateLock.lnk 指向 D:\Program Files\WinUpdateLock、WinUpdateLock-Startup 任务指向运行目录、settingsExists=False；从绿色包卸载退出码 0，任务/快捷方式/数据/运行目录删除，绿色包保留。证据：docs/vm-acceptance/v0122-run2-verified.txt、v0122-run2-ui-auto.log、v0122-run2-uninstall.log、v0122-firstrun.log。 |
+| T151 | 真实管理员 VM 首次设置跳过路径 | 同一 VM 再次干净首装；首次设置窗口默认三项均勾选，点击 Skip setup；弹出提示“First-run setup was skipped...”并可点 OK（截图 docs/screenshot-vm-firstrun-skip.png）。验证：runtime 健康、overallState=Unlocked、backupExists=False、settingsExists=False、WinUpdateLock-Startup MISSING、无桌面快捷方式；从绿色包卸载退出码 0，运行目录/数据删除。证据：docs/vm-acceptance/v0122-skip-verified.txt、v0122-ui-skip.log、v0122-skip-uninstall.log。 |
+| T152 | 真实管理员 VM 旧版 v0.11.2 升级回归（不得弹首次设置） | 重置 clean-tools 快照后，用旧 v0.11.2 Core 创建旧 AutoRelock/Reminder/Startup 任务、旧式 ASCII 快捷方式与 ProgramData marker（旧版硬编码中文快捷方式名在 en-US 仍不可保存，沿用等价 ASCII 替身）。经友好入口运行新包并通过真实 UAC；显示普通迁移提示（截图 docs/screenshot-vm-upgrade-v0122.png），**未出现首次设置窗口**；三个任务迁移到受信任绝对 PowerShell + 运行目录动作/WorkingDirectory（Principal/Trigger 保留），快捷方式重写为运行目录，old marker 保留，overallState=Unlocked、backupExists=False；卸载清理任务/快捷方式/数据/运行目录。证据：docs/vm-acceptance/v0122-old2-state.txt、v0122-old2-verified.txt、v0122-old2-firstrun.log、v0122-old2-uninstall.log。 |
+| T154 | 首次设置触发门槛修复（已有安装/跳过后升级不得重弹） | 复核发现原门槛只看迁移/backup/settings/Startup/启动器，会把“已安装但未配置”或“已跳过”的升级误判为全新首装；修复为在部署前捕获受保护运行目录与数据目录/指针是否存在，二者任一已存在即不弹首次设置（并保留原有迁移/警告/错误/backup/settings/Startup/启动器检查）。真实 VM 复验（最终构建 E712816F…）：①v0.12.1 干净安装但不配置（Unlocked、无 backup/settings/Startup/快捷方式）→ 运行 v0.12.2 包：只显示普通部署提示，**未弹首次设置**；状态 manifest v0.12.2/63 files、overallState=Unlocked、无 backup/Startup/快捷方式。②仅创建 D:\ProgramData\WinUpdateLock\old-install-marker.txt（无运行目录）→ 运行 v0.12.2 包：只显示普通部署提示，**未弹首次设置**；oldMarker 保留、overallState=Unlocked、无 backup/Startup/快捷方式。因此已跳过安装（运行目录已存在）在后续升级也不会重弹。证据：v0122-v0121-unconfigured.txt、v0122-upgrade-unconfigured-verified.txt、v0122-upgrade-unconfigured.png、v0122-marker-create.txt、v0122-marker2-verified.txt、v0122-marker-only.png。 |
+| T155 | 最终构建首次设置键盘路径（Enter 接受默认、摘要 Enter OK） | 最终构建 E712816F… 干净首装；真实 UAC 由主机键盘批准后，首次设置窗口初始焦点在 Get started；通过 VM 内高完整性输入发送 Enter（未鼠标点击）即开始默认动作（锁定+桌面快捷方式+登录启动）；锁定完成后摘要窗口再发送 Enter 即点 OK。状态（v0122-final-verified2.txt）：manifest v0.12.2/63 files、health Healthy=True、overallState=Locked、backupExists=True、WinUpdateLock-Startup 指向运行目录、桌面 WinUpdateLock.lnk 指向运行目录；卸载退出码 0 并清理任务/快捷方式/数据/运行目录。证据：docs/screenshot-vm-firstrun-setup.png、docs/screenshot-vm-firstrun-done.png（均为最终构建 E712816F… 截图）、v0122-final-enter-test.log、v0122-final-verified2.txt、v0122-final-uninstall.log。 |
+| T153 | v0.12.2 最终构建与发布资产验证 | 发布后记录（见下方/后续 main 更新）。VM 验收覆盖中间构建（47 files）与最终构建 E712816F…（63 files）；最终发布构建在文档冻结后重跑。 |
+
+### 备注（v0.12.2）
+
+- 首次设置仅在“部署前既没有受保护运行目录、也没有程序数据目录/指针，且刚完成部署、没有迁移任务/快捷方式、没有错误/警告、没有 backup.json、没有 settings.json、没有 Startup 任务、没有桌面启动器”的全新首次安装时出现。已有安装（含 v0.12.1 未配置、跳过首次设置）与旧版数据升级不会弹；T152/T154 验证。原实现仅检查迁移/backup/settings/Startup/启动器，已由 T154 修复为部署前状态门槛。
+- 首次设置窗口在部署完成并已由 UAC 提权后出现；勾选后点 Get started，程序在后台任务中依次创建当前用户桌面快捷方式、启用登录启动、调用 Invoke-Lock；完成后显示摘要。选择 Skip setup 或关闭窗口则不执行任何操作，并显示“已跳过”提示；主界面仍可手动锁定，设置中仍可单独开启快捷方式/登录启动。
+- 桌面快捷方式当前用户；登录启动为 wuladmin/Highest 的 WinUpdateLock-Startup；锁定备份在 D:\ProgramData\WinUpdateLock\backup.json。T150 中 summary 显示 Windows Update: locked / Desktop shortcut: created / Start at sign-in: enabled；T151 中 Unlocked 且无 backup/快捷方式/Startup。
+- 真实 VM 的界面语言为 en-US，首次设置/摘要/跳过提示截图均为英文；855/855 英文资源覆盖通过，中文文案由资源与静态检查覆盖（未在中文区域实机点选）。UAC 提示由主机键盘输入批准；T150/T151/T152 的首次设置/摘要/跳过窗口由 VM 内高完整性 UI 自动化点击（非人工点击），T155 进一步验证最终构建的 Enter 键盘路径（初始焦点 Get started；摘要 Enter 确认）；均为真实 UAC 与真实窗口，不是桩。
+- 测试编排事件：一次旧版升级尝试与测试用一次性计划任务的 +10 分钟触发重叠，出现并发首装保护报错“Exit WinUpdateLock first... (PID 3540)”；重置快照并只保留一个首装任务后 T152 通过。这是测试脚本重复触发，不是产品缺陷；产品对并发首装按设计拒绝并给出明确提示。T154 的 v0.12.1→v0.12.2 首次尝试也遇到残留 v0.12.1/0.12.2 包 GUI 进程；清理进程后复验通过（并发保护正常）。
+- 友好入口：`1-一键安装并启动.cmd` 在 en-US VM 上多次启动成功（调用 `UpdateLock.GUI.cmd`）；`0-先看我.txt` 与入口文件随运行目录部署（manifest 47 files）。
+- 未覆盖：首次设置中文区域实机点选、标准用户 UAC、多用户、旧 tag 自动更新真实客户端、自更新联网、Windows Update 引擎/任务真实触发、中文区域旧快捷方式实机、多显示器/DPI；代码签名仍未提供。旧 v0.11.2 在英文 Windows 不能创建其中文名快捷方式仍为旧版限制。
+
 ## v0.12.1（设置 OK + 真实管理员 VM 验收，2027-01-01）
 
 | 编号 | 测试 | 结果 |
