@@ -1,5 +1,10 @@
 # Changelog
 
+## 发布后补测 - 2027-01-01
+
+- T90 真实 Reapply 活动修复（用户选择 A，不整体解锁）：真实 C:\ProgramData\WinUpdateLock 数据、管理员权限；把额外发现的 \Microsoft\Windows\WaaSMedic\DeferredWork 从 Disabled 改为 Ready 制造 Mixed，自动查找 Complete/Saved、16 个更新任务（13 内置 + 3 额外）；诊断 Repairable=True、Mode=Reapply；Invoke-UpdateRepair 成功（Actions=1、RemainingIssues=0），状态 Mixed→Locked。最终自检 Healthy、三服务 Stopped/Disabled、备份有效且 13→16 个任务、真实 discovery.json 生成（Complete=True）、无临时 WinUpdateLock 计划任务；未调用 Invoke-Unlock。修复前备份副本：C:\Users\29179\AppData\Local\Temp\wul-real-backup-before-repair.json。
+- 本补测在 v0.9.0 tag 发布之后完成，因此 v0.9.0 tag 内的发布文档不包含它；tag 未移动，仅追加 main 文档。完整永久解锁→重新锁定与真实 Windows 更新安装仍未执行。
+
 ## v0.9.0 - 2027-01-01
 
 ### 新增

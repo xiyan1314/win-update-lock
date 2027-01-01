@@ -176,6 +176,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
   - 当前 Locked/Mixed 且备份缺失/损坏：先永久解锁（恢复 Windows 默认），再重新锁定并建立新的备份（Rebuild）。
   - 当前 Unlocked：重新锁定并建立新备份（Relock）。
 - 修复会先重新自动查找；Rebuild 期间会短暂恢复 Windows 更新可用性。备份不可用时，解锁按 backup.json 中仍可读取的内容恢复，缺失项由内置默认处理。
+- 本机实测（v0.9.0 发布后补测）：在真实 DataDir 下临时启用 WaaSMedic DeferredWork 制造 Mixed，诊断给出 Reapply，修复后恢复 Locked、自检 Healthy、备份任务 13→16、discovery.json 生成；没有执行完整 Invoke-Unlock→Invoke-Lock 或真实 Windows 更新安装。详见 docs/TESTING.md T90。
 - 设置底部的“诊断与修复...”会先关闭设置窗口并提示未保存更改不会保留，然后打开诊断窗口。
 - 自动查找不保证覆盖所有 Windows 版本或第三方更新组件；无法识别的服务/任务仍需手动处理，详见“风险与限制”。
 - 命令行 `-Action selfcheck` 仍然只读，不触发修复；如果发现自检问题，请在 GUI 中使用“诊断与修复...”。

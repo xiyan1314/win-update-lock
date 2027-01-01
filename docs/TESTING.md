@@ -16,7 +16,7 @@
 ### 备注
 
 - 这轮独立只读审查先报告了 3 个高危问题，修复后复审又报告 1 个残留问题：不完整查找替换缓存目标；修复方式为：自动查找对象显式传入状态/自检/锁定/修复调用链并用 Test-UpdateDiscoveryComplete / Get-EffectiveUpdateDiscovery 与旧完整缓存取并集；自动修复要求 Complete+Saved；Enter-UpdateMode 进入前合并有效备份；Invoke-Lock 已锁定快捷路径合并；不完整扫描在 Unlocked+有效备份时保留备份。T82、T84、T85、T87 分别覆盖这些分支；没有再次请求复审。
-- 没有实际执行“永久解锁”、改变本机真实锁定状态或运行会修改真实系统的自动修复；管理员测试只做了只读发现/诊断、临时备份扩展、Invoke-Lock 已锁定快捷路径（临时 DataDir、无真实重锁任务）和诊断修复空操作。真实系统没有 Windows 更新安装流程重跑。
+- 发布前测试没有实际执行“永久解锁”或运行会修改真实系统的主动修复；管理员测试只做了只读发现/诊断、临时备份扩展、Invoke-Lock 已锁定快捷路径（临时 DataDir、无真实重锁任务）和诊断修复空操作。真实系统没有 Windows 更新安装流程重跑。发布后按用户选择 A 补做了真实 Reapply 活动修复（见下方 T90）；完整永久解锁→重新锁定仍未执行。
 - 管理员自动查找在本机完整（Complete=True）；不完整查找情况通过非管理员真实扫描、合成缓存和函数替换验证，没有人为破坏真实任务目录/XML/注册表来要求管理员发现失败。
 - 设置保存主题测试使用注入定时器点击真实控件和真实 Save-AppSettings，但把桌面启动器/登录启动/提醒任务替换成无操作函数，避免修改真实计划任务/快捷方式；因此它不验证这三项的真实保存副作用。测试读回的时间控件值为 17 日、23:45。
 - GUI 主题“跟随系统”的注册表读取和默认 system 已验证；未实际切换 Windows 的系统主题来做动态跟随。深色/浅色截图是在临时测试副本中注入 Theme 到内存（settings.json 亦为临时文件）生成，主窗口/设置使用真实 ProgramData 只读生成，未保存主题到真实 settings。
@@ -25,6 +25,12 @@
 - 所有产品 .ps1 和临时测试脚本最终以 UTF-8 with BOM 保存，Windows PowerShell 5.1 Parser 复核 0 错误；编辑后再次出现无 BOM 导致解析错的临时测试脚本已重新保存。
 - 仓库 ACL 加固在上一轮完成；本轮无法从非管理员会话写 E:\deep seek\win-update-lock，因此最终提交需用 UAC。产品仓库的两个脚本和文档没有被本非管理员会话直接改写。
 - 本轮没有改 Uninstall.ps1、UpdateLock.ps1、启动/提醒脚本；新增的 discovery.json 位于数据目录，卸载时随 DataDir 递归清理。
+
+### 发布后补测（2027-01-01 07:58）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T90 | 真实 Reapply 活动修复（用户选择 A，不整体解锁） | 管理员 UAC、使用真实 C:\ProgramData\WinUpdateLock 数据；前置：状态 Locked、自检 Healthy、备份完整 13 个任务。前置自动查找 Complete=True/Saved=True，发现 16 个更新任务（13 内置 + 3 个 WaaSMedic 额外任务）。通过 SYSTEM 辅助任务把 \Microsoft\Windows\WaaSMedic\DeferredWork 从 Disabled 改为 Ready，状态变为 Mixed，自检 2 个问题；Get-UpdateDiagnostics 返回 IsAdmin=True、Repairable=True、Mode=Reapply、BackupValid=True、Discovery Complete/Saved=True。随后 Invoke-UpdateRepair 返回 Success=True、Mode=Reapply、StateBefore=Mixed、StateAfter=Locked、Actions=1（重新应用 Windows 更新锁定）、RemainingIssues=0；目标任务恢复 Disabled，没有调用 Invoke-Unlock。最终：状态 Locked、自检 Healthy；wuauserv/UsoSvc/WaaSMedicSvc 均为 Stopped/Disabled；无 WinUpdateLock-* 计划任务残留（临时 SYSTEM 任务已清理）；真实 backup.json 有效且 13→16 个任务（ExtendedAt=2027-01-01T07:58:04.3038288+08:00）；真实 discovery.json 已创建（Complete=True、额外任务 3 个）；update-mode.json 不存在。修复前真实备份副本：C:\Users\29179\AppData\Local\Temp\wul-real-backup-before-repair.json（SHA256=98C961A59836288D915BA52D2D10313AF8CAD8D88F0764C7EAFA50305547E9B2）。结果记录：C:\Users\29179\AppData\Local\Temp\wul-real-repair-result.txt。完整 Invoke-Unlock→Invoke-Lock、真实 Windows 更新安装和真实 Windows 主题切换仍未验证。此补测在 v0.9.0 tag 发布之后完成；tag 未移动，tag 内文档不含本 T90。 |
 
 ## v0.8.0（2026-12-31）
 
