@@ -1,5 +1,28 @@
 # 测试记录
 
+## v0.11.0（未发布，2027-01-01）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T97 | 语言资源、设置与语言切换 | Windows PowerShell 5.1：AST 提取的五个脚本 T() 字面量键 696 个，locales/en-US.json 696 个，missing=0、extra=0；六个产品脚本 Parser 0 错误且含中文字面量的脚本均为 UTF-8 BOM。wul-lang-test.ps1（临时 ProgramData + settings Language=en-US）：language=en-US、setting=en-US；T 查询匹配；Show-Help 输出无汉字；帮助包含 UpdateLock.Localization.ps1 与 locales\en-US.json；默认 Language=system；切换 zh-CN/en-US 的 T 查询、Save/Read Language=en-US、非法 xx-YY 被拒绝。 |
+| T98 | 语言保存与 GUI 自动重启 | 隔离临时 GUI 副本（临时 ProgramData、替换管理员检查，无真实系统写入）打开设置并保存 Theme=light、ReminderDay=17、ReminderTime=23:45、Language=en-US。stdout 记录“设置已保存。”；临时 settings.json 读回相同四项；旧 GUI 窗口消失（进程退出），随后新启动同一临时 GUI 的 PowerShell 进程（PID 21460，测试后已结束）。实际生效语言变化后的自动重启路径有效。 |
+| T99 | 高 DPI 界面（150%） | 当前显示器物理 1920×1200、缩放 150%（GetDpiForWindow=144）。加载 WinForms 前设置 Per-Monitor V2 后：主窗体 ClientSize 760×632 → 1140×948（窗口 1162×1004）。主窗口浅色中文/英文、设置中文/英文、数据与历史英文（含种子日志）、诊断与修复英文、更新选择英文、更新通知英文均截图检查，未见裁剪或重叠；窗口尺寸分别约 1162×1004、982×986、982×929、1072×956、952×701、892×770。英文数据与历史说明文本换行后默认目录行不再被覆盖（自适应高度使窗口由 881 增至 929）；更新通知英文“Open download URL”按钮加宽后可完整显示；主窗口头部图标使用 256px 源帧。全部截图使用临时 ProgramData/临时数据，未触碰真实 C:\ProgramData\WinUpdateLock。 |
+| T100 | 动态 DPI 缩放函数模拟 | 从最终 GUI 抽取真实缩放函数：144 DPI 初始缩放一次（760×632 → 1140×948），重复初始化不再缩放；模拟移动到 168 DPI 调用 Update-UiFormDpi 后 ClientSize=1330×1106、缩放 1.75；再调用 UiTimer 使用的 Update-UiOpenFormDpi，按实际 GetDpiForWindow=144 缩回 1140×948、state Dpi=144。当前仅一台显示器，真实多显示器移动未测。 |
+| T101 | 全机互斥与会话隔离 | 临时 ProgramData：SessionId=1、SID S-1-5-21-...-1001；Get-UpdateSessionRuntimeDir 与 GUI Update-GuiRuntimeFilePaths 生成 ...\runtime\session-1-S-1-5-21-...-1001\，7 个 gui-*.json 全部位于该目录内（allUnderSessionDir=0）。跨 PowerShell 进程：持锁进程持有 Global\WinUpdateLock-Operation-v1 时第二个进程 Enter-UpdateOperationLock 返回 tryAcquired=False；释放后返回 True。Start-UiJob 临时测试：正常路径 Completed、marker=True、状态 Ok=True，作业结束后锁可立即获取；父进程持锁时后台作业状态 Ok=False，错误文本为“Another Windows session is performing a Windows Update operation. Try again later.”。CLI 与卸载的锁接入经代码检查；测试未执行真实 Windows Update 或解锁操作。 |
+| T102 | 后台作业取消/超时/恢复 | 从 GUI 抽取真实 Start-UiJob、Check-UiJob、Request-UiJobCancel、Stop-UiJobHostProcess、Start-UiRecoveryJob 等函数，使用假 Core 与唯一测试互斥量：① 1 秒超时 → busy=False，提示“软件更新检查已超时。”；② 用户取消 → busy=False，提示“软件更新检查已取消。”；③ Thread.Sleep(30000) 模拟不可中断作业，宽限期 2 秒后作业宿主被强制结束，busy=False；④ query 1 秒超时 → 自动启动 recovery 作业并提示“后台任务已超时，已自动恢复 Windows 更新锁定状态。 更新查询未完成。”。测试中 T 使用桩函数，因此消息为中文测试键；真实英文界面由 T97/T99 覆盖。 |
+| T103 | 收尾校验 | 最终 Core/GUI/CLI/Reminder/Uninstall/SystemTaskAction Parser 全部 0 错误；五个含中文产品脚本 BOM=True，Localization/SystemTaskAction 为 ASCII 无 BOM。语言源键=字典键=696，missing=0、extra=0；版本引用一致（Core 0.11.0、GUI 头文件 0.11.0、README 当前 v0.11.0，CHANGELOG/TESTING 新增 v0.11.0 节）。最终主窗口英文 150% 截图 1162×1004，页脚显示 v0.11.0。 |
+
+### 备注（v0.11.0）
+
+- 测试均在可写克隆 E:\deep seek\win-update-lock-next 上进行；所有测试脚本、隔离 GUI 副本、临时程序数据根和截图都在临时目录。真实 C:\ProgramData\WinUpdateLock 未被用于测试；窗口/截图测试使用临时 ProgramData，作业测试使用假 Core 或抽取的真实函数。
+- 字面量翻译键从 Core/GUI/CLI/Reminder/Uninstall 五个脚本的 AST 中按 T() 调用提取；保留为逻辑值的两个更新类别正则和快捷方式文件名不受影响。T() 对未收录文本会回退原文；当前覆盖为 696/696。
+- 语言自动重启测试在临时 GUI 中通过真实设置窗口保存按钮触发；重启后的新进程只用于验证启动，随后结束。测试中发现过一次测试副本因脚本漏 BOM 导致 Core 解析失败，最终所有 .ps1 已复核：五个含中文产品脚本带 BOM 且 Parser 0 错误；该问题不属于产品的运行路径。
+- DPI 测试环境只有一台 1920×1200、150% 缩放的显示器。主 UiTimer 的显示器 DPI 轮询用模拟 DPI 值调用实际缩放函数验证，没有在真实多显示器间移动窗口；字体在显示器间移动时的最终渲染未单独抓图。手工缩放使用 Form.Scale 并额外缩放 CardPanel/FlatButton 自定义属性，字体点值由进程 DPI 感知在物理 DPI 下渲染。
+- 作业取消测试确认异步 Stop-Job 和宽限期后强杀宿主可用；没有人为中断真实 Windows Update 安装 COM 调用，也未执行卸载/真实 Windows 更新。恢复作业使用 Core 的 Invoke-Lock 并在假 Core 路径下写完状态；真实锁定状态未改变。
+- 全机互斥测试使用实际 Global\WinUpdateLock-Operation-v1 和临时工作目录，跨进程持锁 12 秒验证竞争；没有同时运行另一个交互式 Windows 用户会话，会话隔离以当前 SessionId/SID 下的路径生成和文件归属验证，真实多会话并发未做端到端测试。
+- GUI 作业取消与 T102 的测试为隔离函数测试，未通过真实鼠标点击安装/取消流程；界面上的取消按钮位置和确认路径由代码检查，T99 的英文界面截图覆盖了对话框布局。高 DPI 的项目截图保存在临时目录；README 的旧版窗口截图未在本轮重拍。
+- 本轮英文布局修复（数据与历史的自适应高度、更新通知按钮加宽）在 150% 下复测；125%/175% 缩放和其它 Windows 版本未逐一验证。代码签名发布未实现，仅完成简体中文与 English 两种语言。
+
 ## v0.10.0（未发布，2027-01-01）
 
 | 编号 | 测试 | 结果 |

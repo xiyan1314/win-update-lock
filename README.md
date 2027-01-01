@@ -10,8 +10,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.10.0**（图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
+当前版本：**v0.11.0**（图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录、界面语言（跟随系统 / 简体中文 / English）、Per-Monitor V2 高 DPI、后台作业取消/超时、多会话并发隔离）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
 
+> v0.11.0：设置新增界面语言（跟随系统 / 简体中文 / English），界面、帮助、日志和命令行使用同一语言（英文资源 696 条），实际语言变化时自动重启；新增 Per-Monitor V2 高 DPI 缩放，按各窗体所在显示器的 DPI 缩放窗口、自定义绘制控件与数据与历史占比条，显示器 DPI 变化时轮询重排；数据与历史窗口高度按本地化文本自适应。后台作业新增取消与超时终止，锁定/解锁/查询/安装/修复被取消或超时后自动恢复锁定；所有会修改 Windows 更新/锁定状态的操作使用全机互斥，GUI 后台文件按 Windows 会话隔离。代码签名发布仍待后续。
+>
 > v0.10.0：在“设置 → 数据与历史...”中新增 **程序数据目录**。默认数据目录仍是 `C:\ProgramData\WinUpdateLock`，现在可以打开、读取路径，或整体迁移到其他**本地固定 NTFS/ReFS 盘上的空文件夹**，并可一键恢复默认。迁移会携带备份、设置、自动查找缓存、应用更新备份、任务临时文件、启动器图标和日志；日志若在数据目录内会一起移动，若已单独存放则保持不变。新目录使用仅 Administrators/SYSTEM 可写、Users 读取执行的 ACL；会校验磁盘类型、路径、空目录和容量，核对文件清单与大小并校验关键文件哈希。引导指针保存在 `C:\ProgramData\WinUpdateLock\data-dir.json`（无论数据放在哪里，这个很小的指针文件都保留在 ProgramData）；卸载会清理自定义数据目录和指针。桌面启动器图标在迁移后刷新；若图标更新失败或旧目录清理失败，程序会保留旧目录并在界面提示。
 >
 > v0.9.0：新增自动查找 Windows 更新相关服务、计划任务和策略：额外发现的服务/任务会自动纳入锁定与备份目标，额外策略只展示、不自动改写。新增诊断与修复（F6、“更多...”或设置底部“诊断与修复...”）：显示自动查找结果、自检问题和修复方式，支持重新应用锁定、在备份不可用时先永久解锁再重新锁定、或在未锁定时重新锁定，并在修复后重新校验。设置新增主题（跟随系统 / 浅色 / 深色），主窗口、设置、数据、更新选择和通知窗口同步换肤，标题栏跟随主题（主窗口品牌头部保留深色）；设置新增诊断入口，提醒时间改为主题化的时/分选择器。修复 Windows PowerShell 5.1 下设置、备份和查找缓存原子保存时 File.Replace 第三个参数不能为 $null 导致保存失败的问题。
@@ -48,15 +50,19 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **自动查找更新组件**：扫描 Windows 更新相关服务、计划任务（Task Scheduler）和策略（注册表），识别内置目标之外的项目并记录到 discovery.json；额外服务/任务在后续锁定/修复时纳入锁定与备份，额外策略只展示、不自动改写。完整查找需要管理员权限；查找不完整时不会覆盖已有查找目标
 - **我要更新**：临时解锁 → 查询 Windows 更新 → 选择更新（功能更新默认隐藏，可在选择窗口勾选显示；可用“只选安全更新”预设）→ 下载、安装 → 自动重新上锁；可选择更新完成后自动重启
 - **更新模式**：更新期间只放开 Windows 更新服务；自动更新任务和策略保持关闭，只安装你明确勾选的更新
-- **GUI**：现代卡片界面、状态卡与汇总指标、锁定/解锁/更新选择、最近操作日志与 Ctrl+F 筛选、设置窗口；锁定/解锁、Windows 更新查询/安装、软件更新检查和下载在后台任务中执行，界面保持可响应
+- **GUI**：现代卡片界面、状态卡与汇总指标、锁定/解锁/更新选择、最近操作日志与 Ctrl+F 筛选、设置窗口；锁定/解锁、Windows 更新查询/安装、软件更新检查和下载在后台任务中执行，界面保持可响应，并可在界面中取消或超时终止
 - **托盘图标**：最小化到系统托盘，双击恢复窗口；图标按锁定状态着色（绿=已锁定、橙=未锁定、红=混合）；右键托盘菜单显示当前状态，并可快速锁定/永久解锁、检查软件更新、卸载 WinUpdateLock、打开窗口或退出
 - **单实例**：再次启动只会唤醒已运行窗口，不会出现第二个托盘图标
+- **多会话并发隔离**：会修改 Windows 更新/锁定状态的操作（GUI 后台作业、CLI 的 lock/unlock/update/autolock/updateapp 和卸载）使用全机互斥；GUI 后台状态、查询、安装和选择文件按 Windows 会话写到数据目录的 `runtime\session-<会话>-<SID>`
+- **后台作业取消与超时**：GUI 后台作业可取消并有类型化超时；不可中断的作业宿主会在宽限期后被强制结束，锁定/解锁/查询/安装/修复被取消或超时后会自动恢复锁定。取消 Windows 更新安装或软件更新前会确认
 - **快捷键**：F1 帮助、F5 刷新、F6 诊断与修复（含自动查找）、F7 开启/关闭每月更新提醒、F8 设置、Ctrl+F 筛选日志、Ctrl+E 我要更新、Ctrl+L 锁定、Ctrl+U 永久解锁、Ctrl+Shift+U 检查软件更新
 - **软件更新（自身）**：从 GitHub 标签检查并下载 WinUpdateLock 新版本，通知窗口显示目标版本的更新说明，自动备份旧文件，重启后生效；是否更新由用户决定，失败时通知并给出 GitHub 地址
 - **卸载程序**：一键永久恢复 Windows 更新，并删除计划任务、快捷方式、数据与程序文件
 - **更新超时保护**：选择更新或安装阶段若长时间未完成，会由 SYSTEM 计划任务自动重新上锁；如果选择窗口还开着，会自动关闭并提示，即使 GUI 被强制结束
 - **诊断与修复**：F6、“更多...”或设置底部“诊断与修复...”打开诊断窗口，显示自动查找结果、自检问题、备份状态与可用的修复方式；可在确认后重新应用锁定、在备份不可用时先永久解锁再重新锁定，或在未锁定时重新锁定，并重新校验。修复会先重新自动查找，只有查找完整且结果已保存时才可用；命令行 `-Action selfcheck` 保留只读自检
 - **主题**：设置中选择跟随系统 / 浅色 / 深色；主窗口、设置、数据与历史、更新选择和通知窗口同步换肤，标题栏跟随主题（主窗口深色品牌头部在两个主题下保持深色）。跟随系统读取 Windows 应用主题（AppsUseLightTheme）并在运行中轮询切换
+- **界面语言**：设置中可选跟随系统 / 简体中文 / English；界面、帮助与日志同步切换，实际语言变化时自动重启
+- **高 DPI**：Per-Monitor V2 感知与按窗口 DPI 的手工缩放覆盖所有 WinForms 窗口；移动到不同 DPI 显示器时轮询并重新缩放
 - **每月更新提醒（可选）**：F7 或“更多...”菜单开启/关闭；默认关闭。开启后由 Windows 计划任务“WinUpdateLock-Reminder”运行提醒窗口（默认每月 1 日 10:00，可在设置中改为 1-28 日的任意时间），窗口会显示当天的锁状态自检结果，并可打开 WinUpdateLock 主界面
 - **设置、桌面启动器与数据**：“设置...”链接 / F8 / 更多...菜单打开设置窗口；可切换登录时启动到托盘、关闭到托盘、桌面启动器位置（当前用户桌面 / 公共桌面 / 不创建）、主题和提醒时间；其中的“诊断与修复...”会关闭设置并打开诊断窗口（未保存设置会提示丢失），“数据与历史...”可管理程序数据目录、操作日志保存位置、分类统计与清除
 - **自定义程序数据目录**：在“设置 → 数据与历史...”中把整个程序数据目录迁移到其他本地固定 NTFS/ReFS 磁盘的空文件夹，或恢复默认。目标必须是本地固定磁盘上的空文件夹，不能是网络盘、移动盘、系统目录或程序目录；程序会设置仅 Administrators/SYSTEM 可写的 ACL，并迁移、校验全部数据后清理旧目录。引导指针在 ProgramData 下，卸载会一并清理
@@ -76,7 +82,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
    - **刷新状态**：重新读取服务、任务、策略、备份和日志
    - **最小化/托盘**：点最小化后窗口隐藏到系统托盘；双击托盘图标恢复窗口；右键托盘菜单可查看状态、快捷锁定/解锁、打开窗口或退出。点关闭按钮(X)默认直接退出程序；开启“关闭主窗口时最小化到托盘”后会隐藏到托盘
    - **单实例**：重复启动会通知已运行的窗口显示并退出（程序需要管理员权限，重复启动时仍可能先出现 UAC）
-   - **设置...**（顶部按钮或 F8）：主题（跟随系统 / 浅色 / 深色）、启动与后台、桌面启动器、每月更新提醒日期/时间；窗口里还有“诊断与修复...”和“数据与历史...”入口
+   - **设置...**（顶部按钮或 F8）：界面语言（跟随系统 / 简体中文 / English）、主题（跟随系统 / 浅色 / 深色）、启动与后台、桌面启动器、每月更新提醒日期/时间；窗口里还有“诊断与修复...”和“数据与历史...”入口
    - **诊断与修复**（F6）：自动查找更新相关服务/任务/策略，查看自检问题，并在确认后修复
    - **更多...**：检查软件更新、查看快捷键、设置、诊断与修复、每月更新提醒（开启/关闭）、卸载 WinUpdateLock
    - **快捷键**：F1 显示帮助，其他快捷键见下方“快捷键”章节
@@ -206,9 +212,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 
 ![数据与历史窗口](docs/screenshot-data-history.png)
 
-- 打开方式：窗口顶部的“设置...”按钮、F8，或“更多...” → “设置...”；保存后立即生效
-- 设置文件：程序数据目录下的 settings.json（默认 C:\ProgramData\WinUpdateLock；可在“数据与历史”中整体迁移）；字段包括 CloseToTray、ReminderDay、ReminderTime、LogDir、Theme；写入时先写临时文件再替换，读取失败时备份为 settings.json.bad 并使用默认值
+- 打开方式：窗口顶部的“设置...”按钮、F8，或“更多...” → “设置...”；保存后立即生效（界面实际语言变化时 GUI 会自动重启）
+- 设置文件：程序数据目录下的 settings.json（默认 C:\ProgramData\WinUpdateLock；可在“数据与历史”中整体迁移）；字段包括 CloseToTray、ReminderDay、ReminderTime、LogDir、Theme、Language；写入时先写临时文件再替换，读取失败时备份为 settings.json.bad 并使用默认值
 - 外观/主题：窗口顶部选择跟随系统 / 浅色 / 深色。跟随系统读取注册表 HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize 的 AppsUseLightTheme，并在运行中轮询切换；保存后主窗口、设置、数据与历史、更新选择和软件更新通知立即换肤，标题栏跟随主题（主窗口深色品牌头部在两个主题下保持深色）。Theme 取 system / light / dark，默认 system
+- 界面语言：窗口顶部选择跟随系统 / 简体中文 / English。Language 取 system / zh-CN / en-US，默认 system；界面、帮助、日志和命令行使用同一语言。跟随系统时，系统界面语言为中文则用简体中文，否则用 English。保存后如果实际语言发生变化，程序会自动重启使新语言生效；英文资源位于 locales\en-US.json。
 - 启动与后台：
   - “登录 Windows 时启动到托盘”：创建计划任务 WinUpdateLock-Startup，在登录时以隐藏窗口启动图形界面；需要当前用户登录；取消勾选并保存会删除该任务
   - “关闭主窗口时最小化到托盘”：开启后点 X / Alt+F4 会隐藏到托盘；主窗口“退出”按钮或托盘“退出”仍会完全退出；默认关闭
@@ -233,7 +240,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
   - **已保存的历史**：显示日志占用空间、最早记录时间，以及信息/警告/错误三类日志的占用和比例条
   - **清除**：确认后只删除当前日志文件，不会动 `backup.json`、`settings.json`、Windows 更新锁定状态或 `app-backups`
   - 这些控件参考了 Argus 的设置页“数据与历史”信息结构；没有复制其代码
-- 参考：Argus（https://github.com/Ray-lea/Argus）的卡片布局、设置/数据层次，以及 Pavise（https://github.com/dulaiduwang003/Pavise-Game）的状态优先界面；v0.8.0 / v0.9.0 / v0.10.0 只借鉴界面与交互思路，没有复制其代码。
+- 参考：Argus（https://github.com/Ray-lea/Argus）的卡片布局、设置/数据层次和界面语言列表，以及 Pavise（https://github.com/dulaiduwang003/Pavise-Game）的状态优先界面；v0.8.0 / v0.9.0 / v0.10.0 / v0.11.0 只借鉴界面与交互思路，没有复制其代码。语言设置只实现简体中文与 English。
 
 ## “上锁”做了什么
 
@@ -266,11 +273,20 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
   - 手动下载地址：https://github.com/xiyan1314/win-update-lock
   - 检查和下载在后台任务中执行；检查期间可以看到进度且窗口保持可操作，确认后才开始下载/安装
 - **命令行**：-Action checkupdate 只检查；-Action updateapp 下载并安装；发现新版本时会打印更新说明，失败时会打印手动下载地址
-- 更新来源是仓库的版本标签（tags，例如 v0.10.0），下载该标签的源码压缩包
+- 更新来源是仓库的版本标签（tags，例如 v0.11.0），下载该标签的源码压缩包
 - 安装前会校验版本号和 PowerShell 语法，并把当前程序文件备份到当前程序数据目录的 app-backups\<时间>-<旧版本>；软件更新只覆盖程序目录，不迁移或重置程序数据目录，`C:\ProgramData\WinUpdateLock\data-dir.json` 指针保持不变
 - 更新完成后需要关闭并重新打开程序；Windows 更新的锁定状态不受影响
 - Windows 更新会话进行中不能安装软件更新
 - 需要能访问 GitHub；如果你使用 git clone，.git 目录不会被覆盖
+
+## 后台作业与并发
+
+- GUI 把锁定、解锁、Windows 更新查询/安装、软件更新检查/下载和诊断修复放到后台作业中。作业进行时显示“取消”按钮；超时会自动请求取消。取消通过独立的 PowerShell 运行空间异步 Stop-Job；如果作业在 20 秒宽限期内仍未结束，程序会强制结束该后台作业宿主进程（只匹配当前 GUI 启动的 PowerShell -s 子进程）。
+- 超时（默认，单位秒）：lock/unlock/relock 600，Windows 更新查询 2400，更新安装 9000，诊断修复 1800，软件更新检查 600，软件更新安装 1800，恢复锁定 600。测试时可用 WUL_TEST_JOB_TIMEOUT_SECONDS 和 WUL_TEST_JOB_STOP_GRACE_SECONDS 覆盖。
+- 被取消或超时的 lock/unlock/relock、更新查询、更新安装和诊断修复会启动“恢复 Windows 更新锁定状态”作业：如果状态不是已锁定，就执行锁定。软件更新检查和软件更新安装不会启动锁定恢复；软件更新安装被取消或超时后会警告程序文件可能不完整。
+- 全机操作互斥：会修改 Windows 更新或锁定状态的 GUI 后台作业、CLI 操作（lock、unlock、update、autolock、updateapp）和卸载都会先获取全局互斥量 Global\WinUpdateLock-Operation-v1，同一时刻只有一个能执行。GUI 后台作业拿不到锁时会把失败状态写回界面（“另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。”），不会修改系统。
+- 每个 Windows 会话的 GUI 中间文件位于数据目录的 runtime\session-<SessionId>-<SID>\（gui-*.json），按会话隔离；数据目录迁移后会重新计算这些路径。
+- 设置、备份、日志、程序数据目录和软件自身更新的文件仍由所有会话共享；这些写入没有全部纳入全机操作互斥，多个会话同时操作时仍可能互相覆盖。
 
 ## 卸载程序
 
@@ -289,7 +305,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - 设置：`settings.json`（读取失败时原文件备份为 settings.json.bad）
 - 日志：默认是数据目录下的 `update-lock.log`；可在“设置 → 数据与历史”中更改保存位置（日志目录记录在 settings.json 的 LogDir 中）
 - 自动查找缓存：`discovery.json`（仅在查找完整时更新；额外服务/任务目标来自这里）
-- 诊断/修复的后台临时结果与 GUI 后台任务文件：`gui-repair.json` 等（下一次操作前覆盖/清除，随数据目录整体迁移）
+- GUI 后台状态与临时文件：数据目录的 `runtime\session-<SessionId>-<SID>\` 下的 `gui-job-status.json`、`gui-query.json`、`gui-install.json`、`gui-selection.json`、`gui-app-update-check.json`、`gui-app-update-install.json`、`gui-repair.json`（每个 Windows 会话独立，下一次操作前覆盖/清除，随数据目录整体迁移）
 - 旧程序文件备份（软件更新时）：`app-backups\`
 - 引导指针（仅当数据目录自定义时）：`C:\ProgramData\WinUpdateLock\data-dir.json`，记录数据目录绝对路径
 - 自定义数据目录的 ACL：仅 Administrators / SYSTEM 可写，Users 读取执行（默认 ProgramData 目录沿用 Windows 继承权限）
@@ -298,6 +314,8 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 ## 文件
 
 - **UpdateLock.Core.ps1**：共享核心（服务、任务、策略、ACL、备份恢复、Windows Update 查询/安装、CLI 菜单）
+- **UpdateLock.Localization.ps1**：界面/日志语言解析、`T` 文本查找和语言设置
+- **locales/en-US.json**：English 语言资源（696 条）
 - **UpdateLock.GUI.ps1**：图形界面（WinForms + 后台任务）
 - **UpdateLock.ps1**：命令行入口
 - **SystemTaskAction.ps1**：以 SYSTEM 身份启用/禁用受保护更新任务的辅助脚本
@@ -342,10 +360,11 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - 命令行锁状态自检（`-Action selfcheck`）只读；GUI 诊断中的修复按钮会改变系统配置。如果选择了“永久解锁”，诊断会显示未锁定并提示 Relock，这是预期状态。
 - 自动查找基于已知的 ServiceDll/服务显示名、任务 XML/命令和 Windows Update 策略位置，不保证覆盖所有 Windows 版本或第三方更新工具；无法识别的项目不会自动纳入锁定，需要手动处理。额外策略只展示、不自动修改；查找不完整或结果未能保存时不会更新 discovery.json，并会禁用自动修复；锁定/更新模式会使用当前扫描结果并保留上一次完整查找到的目标，且记录警告；当前未锁定且已有有效备份时不会用不完整结果覆盖备份。
 - 主题使用自定义浅色/深色调色板并在运行中切换到原生标题栏；主窗口品牌头部在两个主题下都保持深色，MessageBox、文件夹选择器等系统对话框仍由 Windows 自身绘制。
-- 不同 Windows 版本的更新服务/任务名称可能变化；v0.10.0 未改变核心锁定/解锁策略，新增的是程序数据目录迁移及相关校验、UI 与卸载清理；当前在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
-- 后台作业（锁定、解锁、Windows 更新查询/安装、软件更新检查/下载、诊断修复）没有界面取消按钮或超时终止机制；极端情况下系统更新 COM 调用长时间不返回时，窗口可能保持忙碌状态。Windows 更新守护任务仍会在超时后重新上锁。
-- 设置文件、备份、系统任务请求/结果、软件更新结果以及固定名称的计划任务都是全机共享的；同一会话内 GUI 是单实例，但多个 Windows 用户会话、CLI 与计划任务并发操作时可能互相覆盖。建议不要在更新/锁定进行中同时启动第二个操作端。
-- 当前 GUI 由 Windows PowerShell 5.1 与 WinForms 托管，未启用进程级 DPI 感知；在 125%/150% 缩放下由系统进行位图缩放，字体可能略软。启用 DPI 感知需要同时重做各窗口的缩放布局，本轮未改动，归入后续适配。
+- 不同 Windows 版本的更新服务/任务名称可能变化；v0.11.0 未改变核心锁定/解锁策略，新增的是界面语言、高 DPI、后台作业取消/超时、全机互斥与会话隔离，以及数据与历史窗口的本地化高度自适应；当前在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
+- 后台作业的取消/超时不能立即中断正在阻塞的 Windows Update COM 调用；程序会异步停止作业并在 20 秒宽限期后强制结束作业宿主，锁定/解锁/查询/安装/修复随后会启动恢复锁定作业。已开始的 Windows 更新安装仍可能部分完成，恢复不是回滚；软件更新安装被取消或超时后程序文件可能不完整，需要重新打开程序或重新下载完整包。超时默认值见“后台作业与并发”。
+- 全机互斥覆盖会修改 Windows 更新/锁定状态的 GUI 后台作业、CLI 和卸载，但设置保存、日志目录/程序数据目录迁移和软件自身更新的文件写入并未全部纳入该互斥；多个会话同时操作这些共享文件仍可能互相影响。每个 Windows 会话有独立的 GUI 后台文件，但 settings.json、backup.json 和操作日志仍是全机共享的。
+- 高 DPI 使用 Per-Monitor V2 和手工窗体缩放；已在 150% 缩放下验证主窗口、设置、数据与历史、诊断与修复、更新选择和更新通知。当前测试环境只有一台显示器，显示器间移动时的动态 DPI 变化仅通过调用缩放函数的模拟方式验证，未在真实多显示器环境中移动测试；125%/175% 等其它缩放比例和其它 Windows 版本尚未逐一验证。
+- 界面语言只提供简体中文与 English。跟随系统时，系统界面语言为中文则使用简体中文，否则使用 English；保存后实际语言变化时 GUI 会自动重启。
 - 如果标准用户安装/开启功能时在 UAC 中输入了另一个管理员凭据，登录启动、每月提醒和“当前用户桌面”启动器会绑定到提权后的账户，而不是原先的标准用户。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
@@ -366,7 +385,7 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - [x] GUI 中显示功能更新
 - [x] 超时后自动关闭仍然打开的选择窗口
 - [x] 计划提醒与锁状态自检
-- [x] 设置窗口（主题、启动与后台、桌面启动器、提醒时间，参考 Argus）
+- [x] 设置窗口（界面语言、主题、启动与后台、桌面启动器、提醒时间，参考 Argus）
 - [x] 数据与历史（程序数据目录迁移/恢复默认、日志保存位置、占用与分类统计、清除）
 - [x] 现代卡片界面、状态汇总、日志 Ctrl+F 筛选与托盘状态着色
 - [x] Task Scheduler COM 读取、后台软件更新检查/下载
@@ -374,9 +393,10 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - [x] 主题（跟随系统 / 浅色 / 深色）
 - [x] 诊断与修复（F6、更多...、设置入口）
 - [x] 仓库 ACL 加固（本机部署，仅 Administrators / SYSTEM 可写）
-- [ ] 原生高 DPI 适配
-- [ ] 后台作业取消/超时与多会话并发隔离
-- [ ] 代码签名发布、多语言（English）
+- [x] 原生高 DPI 适配（Per-Monitor V2，150% 实测）
+- [x] 后台作业取消/超时与多会话并发隔离
+- [x] 多语言（简体中文 / English；跟随系统设置，界面/帮助/日志/命令行同步切换）
+- [ ] 代码签名发布
 
 ## License
 
@@ -391,3 +411,5 @@ v0.8.0 redesigns the UI with rounded cards, a dark header, state summary chips, 
 v0.9.0 adds automatic discovery of Windows Update-related services, scheduled tasks, and policies; newly discovered services/tasks become part of the state, lock, and backup targets, while extra policies are reported but not modified. A Diagnostics & Repair window (F6, More menu, or Settings) shows discovery results, self-check findings, and backup status, and can reapply the lock, unlock-then-relock when the backup is unusable, or lock and recreate a backup when unlocked, then revalidate. Settings now offers System / Light / Dark themes for the main window, settings, data, update selection, and update notice, with the title bar following the theme (the main dark brand header intentionally stays dark); the time selector and Settings diagnostics link are also new. v0.9.0 fixes File.Replace calls with a null backup path that broke atomic settings/backup saves on Windows PowerShell 5.1.
 
 v0.10.0 adds a configurable program data directory. The default remains C:\ProgramData\WinUpdateLock, but Data & History can migrate backups, settings, the discovery cache, app-update backups, task/GUI temporary files, the launcher icon, and logs to an empty folder on another local fixed NTFS/ReFS drive, or restore the default. The target is validated and ACL-hardened (Administrators/SYSTEM write, Users read/execute), files are verified, and the old directory is removed after the pointer switch. A small data-dir.json pointer remains in ProgramData; the uninstaller removes it and the custom data directory. The desktop launcher icon is refreshed; if icon update or old-directory cleanup fails, the old directory is kept and a warning is shown.
+
+v0.11.0 adds a language setting (System / Simplified Chinese / English) that switches the UI, help, logs, and CLI output. Saving a changed effective language restarts the GUI. It adds Per-Monitor V2 high-DPI scaling for all WinForms windows, including custom-drawn controls and data-history bars, with polling for monitor DPI changes; the Data & History height adapts to localized text. Background jobs can now be canceled and have per-kind timeouts, with a forced stop after a grace period and automatic relock recovery for lock/query/install/repair jobs. A machine-wide operation mutex serializes state-changing operations, and GUI runtime files are isolated per Windows session. Code signing remains future work.

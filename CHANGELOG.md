@@ -1,5 +1,50 @@
 # Changelog
 
+## v0.11.0（未发布，2027-01-01）
+
+### 新增
+
+- 界面语言（参考 Argus 的语言选择）：
+  - 设置新增界面语言：跟随系统 / 简体中文 / English，保存在 settings.json 的 Language（system / zh-CN / en-US，默认 system）。保存后如果实际语言发生变化，GUI 会自动重启；界面、帮助、日志、CLI 和卸载输出使用同一语言。
+  - 新增 UpdateLock.Localization.ps1 与 locales\en-US.json（696 条）；Core、GUI、CLI、提醒和卸载脚本的中文字面量经 T() 查找；更新类别匹配正则与桌面快捷方式文件名等逻辑值保持原样。
+  - 英文界面布局调整：主窗口/设置/数据与历史/诊断与修复/更新选择/更新通知的按钮与说明；英文文本移除 & 以避免 WinForms 助记符解析；修复更新通知“Open download URL”按钮截断。
+- 高 DPI（Per-Monitor V2）：
+  - 在加载 WinForms 前调用 SetProcessDpiAwarenessContext(PerMonitorV2)；所有窗体在显示前按 GetDpiForWindow 的 DPI/96 调用 Form.Scale，并缩放自定义 CardPanel/FlatButton 的圆角、边线、强调条和标题位置；字体不重复缩放。设置 AutoScaleMode=None 防止与系统自动缩放叠加。
+  - 主 UiTimer 轮询 Application.OpenForms 中各窗体的实时 DPI，在移动到不同 DPI 的显示器后按比例重新缩放。
+  - 数据与历史窗口按本地化说明文本的实际高度调整默认目录行、后续卡片和窗口高度；日志占比条尺寸按窗体 DPI 缩放；主窗口头部图标改用 256px 源帧。
+- 后台作业取消与超时：
+  - 后台作业显示取消按钮；超时自动请求取消。取消使用独立 PowerShell 运行空间异步 Stop-Job；20 秒宽限后仍未结束时强制结束当前 GUI 启动的 PowerShell -s 作业宿主。
+  - lock/unlock/relock、Windows 更新查询/安装、诊断修复被取消或超时后自动启动 recovery 作业；软件更新检查/安装不启动锁定恢复，取消或超时后的软件更新安装会提示程序文件可能不完整。
+  - 取消 Windows 更新安装或软件更新前需要确认。
+- 多会话并发隔离：
+  - 全机互斥 Global\WinUpdateLock-Operation-v1：GUI 后台作业、CLI 修改操作（lock/unlock/update/autolock/updateapp）和卸载在修改 Windows 更新/锁定状态前获取互斥量，拿不到时返回明确错误且不修改系统。
+  - GUI 后台文件改为按 Windows 会话存放：数据目录的 runtime\session-<SessionId>-<SID>\ 下的 gui-job-status.json、gui-query.json、gui-install.json、gui-selection.json、gui-app-update-check.json、gui-app-update-install.json、gui-repair.json；数据目录迁移后重建路径。
+- 版本号升至 0.11.0；核心锁定/解锁策略未变。
+
+### 修复
+
+- 英文数据与历史说明行变长后会覆盖“Default: ...”默认目录行；窗口现在按当前文本的实际高度自适应。
+- 更新通知的英文下载按钮不再显示省略号。
+- 语言/设置保存后自动重启会释放单实例互斥，避免新进程被旧实例挡住。
+
+### 验证
+
+- T97：语言资源 696/696、T 查询、英文帮助无中文、设置读写与非法语言拦截。
+- T98：语言设置保存后自动重启（英文帮助见 T97，英文界面见 T99）。
+- T99：Per-Monitor V2 设置、150% 缩放下主窗口与设置/数据与历史/诊断与修复/更新选择/更新通知截图；数据与历史英文高度自适应、更新通知英文按钮修复。
+- T100：DPI 缩放手法的隔离模拟：144 DPI 初始化只缩放一次，模拟 168 DPI 缩放与 UiTimer 轮询恢复到 144 DPI。
+- T101：跨进程操作互斥竞争；GUI 后台文件按会话路径（当前 SessionId/SID）；Start-UiJob 持锁、释放和锁竞争状态。
+- T102：作业超时、用户取消、不可中断作业强制结束、query 超时后的 recovery 作业。
+- T103：最终 Parser、语言键覆盖、版本一致性、截图与文档一致性（详见 docs/TESTING.md）。
+
+### 未覆盖与已知限制
+
+- 当前只有一台显示器，无法真实移动窗口验证多显示器 DPI 变化；动态缩放路径用调用缩放函数的模拟与 UiTimer 轮询恢复验证。只在 150% 缩放和本机 Windows 11 25H2 上做了界面截图验证。
+- 只提供简体中文与 English；跟随系统时中文系统用简体中文，其他系统语言用 English。切换实际语言会使 GUI 重启。
+- 作业取消/超时不能中断正在阻塞的 Windows Update COM 调用；20 秒后强制结束的是该 GUI 启动的作业宿主。已开始的 Windows 更新安装不会回滚；取消/超时后的恢复只负责重新锁定。
+- 设置保存、日志目录/程序数据目录迁移、软件自身更新文件写入没有全部纳入全机操作互斥；多会话可共享数据目录时仍应避免同时修改这些共享状态。
+- 本轮未实现代码签名发布。
+
 ## v0.10.0（未发布，2027-01-01）
 
 ### 新增
