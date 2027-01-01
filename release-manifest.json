@@ -12,7 +12,7 @@
                   },
                   {
                       "Path":  "CHANGELOG.md",
-                      "Sha256":  "9C6B94231663496E0D884663758BDE0CC5348A0FA42A0C273E04777F9C27D96D"
+                      "Sha256":  "9804F611EE525058B2D18FA23DA72FA552C78E00F301B1AF1BBDE94FAA30DAC8"
                   },
                   {
                       "Path":  "docs\\RELEASE_NOTES_v0.12.0.md",
@@ -20,7 +20,7 @@
                   },
                   {
                       "Path":  "docs\\RELEASE_NOTES_v0.12.1.md",
-                      "Sha256":  "42F4CA65A289AE864CEF7E0BF541652D7F86984AE1D85FE38A44993F0704C5A2"
+                      "Sha256":  "9AF2D6F8E4E8F0ED8C139F805ECA9217ED2144F3291A2A732CBA825EB598FD98"
                   },
                   {
                       "Path":  "docs\\screenshot-data-history.png",
@@ -68,7 +68,7 @@
                   },
                   {
                       "Path":  "docs\\TESTING.md",
-                      "Sha256":  "8558F24236185171CC7BAD83CC0E69601C2A5602D20AD3F0F13A7A0F3AC87B11"
+                      "Sha256":  "EBC62434EA8DBEA8EB813E73AA79610890DADDB00E7145E94E4E73FA430B5C68"
                   },
                   {
                       "Path":  "docs\\vm-acceptance\\clean-after.txt",
@@ -104,7 +104,7 @@
                   },
                   {
                       "Path":  "docs\\vm-acceptance\\README.md",
-                      "Sha256":  "1ED94593B014589B641497BC06874F0991D716A07C6EC7DA30286AC1CFD00196"
+                      "Sha256":  "B34E36B801528299025A48F83C6F8BADEFCDB11C7EA9B2800F7DAABB4659EBB2"
                   },
                   {
                       "Path":  "docs\\vm-acceptance\\uac-elevated.txt",
@@ -132,11 +132,11 @@
                   },
                   {
                       "Path":  "README.en.md",
-                      "Sha256":  "4219C04995E45B59851531B9C33D45B38BBAC352C924635928483DE05E6EFE35"
+                      "Sha256":  "357A0A4F242CB531F0C602064FE6CC589917F9AF054B4BF779E2F2AA8D6F5197"
                   },
                   {
                       "Path":  "README.md",
-                      "Sha256":  "0288C07275B91C97B5DEFD76DA4A9D390887E70C34F82E9025B02F0A7F6C804A"
+                      "Sha256":  "4827EC2E6D14594EA9F586CE053C1FE95A66E21FA66C1EBA7D3F325FA91A8D7E"
                   },
                   {
                       "Path":  "SystemTaskAction.ps1",

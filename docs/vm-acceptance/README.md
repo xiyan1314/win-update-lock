@@ -9,7 +9,7 @@
 - 客户机：Windows 11 Pro 26H2（build 26300.9457），en-US，全新安装；本地管理员 wuladmin，自动登录。
 - UAC：保持默认（EnableLUA=1，ConsentPromptBehaviorAdmin=5，PromptOnSecureDesktop=1）；UAC 提示由用户在 VMware 窗口中点击批准。
 - 说明：26H2 ISO 在该版本 VMware 的 EFI 下 CD 引导超时，因此改用 BIOS/MBR；Windows 安装在 D:（C: 为 500 MB 引导分区），受保护运行目录经受信任 Program Files 解析为 D:\Program Files\WinUpdateLock，数据目录为 D:\ProgramData\WinUpdateLock。这也验证了运行目录不是硬编码 C:。
-- 测试包：干净首装使用含 Settings OK 的 v0.12.1 中间构建（SHA-256 DA897BEAA53834FCDAF9C789E0E2EAC719490B0EB368F0E7E3572E100426FC84）；旧版升级/启动器/运行目录卸载使用加入 ASCII 快捷方式修复的下一构建（SHA-256 FA683C1EF12768EEEE9F1AC9D67D73E60BFE9D15EAD24769B96968FCEB6C19C0）；最终发布构建仅在此基础上增加文档/截图。
+- 测试包：干净首装使用含 Settings OK 的 v0.12.1 中间构建（SHA-256 DA897BEAA53834FCDAF9C789E0E2EAC719490B0EB368F0E7E3572E100426FC84）；旧版升级/启动器/运行目录卸载使用加入 ASCII 快捷方式修复的下一构建（SHA-256 FA683C1EF12768EEEE9F1AC9D67D73E60BFE9D15EAD24769B96968FCEB6C19C0）；最终发布构建仅在此基础上增加文档/4 张截图/验收日志（manifest 从 27 files 增至 45 files，见 docs/TESTING.md T148）。
 
 ## 场景 A：干净首装 / Clean first install
 

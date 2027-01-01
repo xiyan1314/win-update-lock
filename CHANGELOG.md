@@ -14,11 +14,11 @@
 - 旧版升级：用旧 v0.11.2 Core 创建 AutoRelock/Reminder/Startup 任务、数据 marker 与旧式快捷方式；新绿色包通过真实 UAC 部署并将三个任务改为受信任绝对 PowerShell 路径与运行目录动作/WorkingDirectory（保留 Principal/Trigger）、重写快捷方式、保留 ProgramData 数据；迁移成功提示。
 - 卸载：从绿色包卸载退出码 0，删除运行目录与数据并恢复 Windows Update 默认状态（无备份路径）；从运行目录自身卸载删除任务/快捷方式/数据，退出后由 inline EncodedCommand 删除运行目录；两种方式均保留绿色包。
 - 旧版快捷方式限制与替身：旧 v0.11.2 在 en-US 无法保存硬编码中文名快捷方式，验收使用等价旧式 ASCII 快捷方式（旧目标/参数/图标/描述）验证迁移；新版本新装/保存使用 ASCII 名称，兼容旧中文名识别。
-- 未覆盖：代码签名/自更新签名验证、标准用户代输管理员凭据、多管理员/多用户、旧 v0.11.x tag 自动更新真实客户端、中文区域下旧中文快捷方式实际创建/迁移、Windows Update 锁定/更新/安装流程、Startup/Reminder 迁移后真实触发、自更新联网下载/重启、多显示器/DPI；VM 使用 BIOS/MBR 且 Windows 在 D:。详见 docs/TESTING.md T142-T147 与 docs/vm-acceptance/README.md。
+- 未覆盖：代码签名/自更新签名验证、标准用户代输管理员凭据、多管理员/多用户、旧 v0.11.x tag 自动更新真实客户端、中文区域下旧中文快捷方式实际创建/迁移、Windows Update 锁定/更新/安装流程、Startup/Reminder 迁移后真实触发、自更新联网下载/重启、多显示器/DPI；VM 使用 BIOS/MBR 且 Windows 在 D:。详见 docs/TESTING.md T142-T148 与 docs/vm-acceptance/README.md。
 
 ### 发布
 
-- 版本号升至 0.12.1；绿色包 WinUpdateLock-v0.12.1-portable.zip 与 .sha256 将上传到 GitHub Releases（发布状态与 T148 在发布后记录到 main）；代码签名仍延后，自更新不校验发布签名。
+- 已发布（2027-01-01）：main/tag v0.12.1（tag annotated f005132 → commit b3baf04）；GitHub Release id 506379723（https://github.com/xiyan1314/win-update-lock/releases/tag/v0.12.1）已上传 WinUpdateLock-v0.12.1-portable.zip（2,979,925 bytes，SHA-256 3A45E9594498DC29A2DD550FA4BECC6322BA477F3A0E165981109BFEA9396622）与同名 .sha256，并从发布页下载复验；topics 保持。最终构建 45 payload + manifest = 46 归档文件（相比 VM 验收中间构建增加文档、4 张 VM 截图和 docs/vm-acceptance 日志）；T148 与发布状态在发布后补记到 main，标签/Release 资产保持 b3baf04。代码签名仍延后，自更新不校验发布签名。
 
 ## v0.12.0（2027-01-01，绿色便携版）
 

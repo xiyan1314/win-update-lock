@@ -411,7 +411,7 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - 需要 64 位 Windows 11 与 64 位 Windows PowerShell 5.1；32 位 PowerShell/ProgramFiles 重定向未支持。
 - 从桌面/任务直接启动受保护运行目录时，不重新执行完整 manifest/ACL 全量校验（部署和自更新时已校验）；管理员对 Program Files 的篡改不在保护范围。
 - WinUpdateLock-SystemTaskAction 为按需 SYSTEM 临时任务，执行程序数据目录中受 ACL 保护的 SystemTaskAction.ps1 副本；它不是持久迁移对象，卸载会删除，迁移不会主动改写旧 helper 任务。
-- v0.12.0 的运行时部署、自更新、任务/快捷方式迁移、卸载清理和清单/构建已在隔离临时副本/桩中验证。v0.12.1 在 VMware Workstation 新建的 Windows 11 Pro 26H2 en-US 临时管理员 VM 中补做了真实管理员环境验收：UAC 干净首装、Program Files/owner/ACL、manifest/健康检查、旧版 v0.11.2 任务/快捷方式/数据迁移、绿色包卸载、运行目录自身卸载与英文 Windows 启动器创建；详见 docs/TESTING.md T142-T147 与 docs/vm-acceptance/README.md。仍未在 VM 覆盖：代码签名/自更新签名、标准用户 UAC、多管理员/多用户、旧 v0.11.x tag 自动更新真实客户端、中文区域旧快捷方式实机、Windows Update 锁定/更新流程、自更新联网下载/重启、多显示器/DPI；VM 为 BIOS/MBR 且 Windows 在 D:，旧 v0.11.2 在英文 Windows 不能创建其中文名快捷方式（验收用等价 ASCII 替身；新版已修复新装/保存）。
+- v0.12.0 的运行时部署、自更新、任务/快捷方式迁移、卸载清理和清单/构建已在隔离临时副本/桩中验证。v0.12.1 在 VMware Workstation 新建的 Windows 11 Pro 26H2 en-US 临时管理员 VM 中补做了真实管理员环境验收：UAC 干净首装、Program Files/owner/ACL、manifest/健康检查、旧版 v0.11.2 任务/快捷方式/数据迁移、绿色包卸载、运行目录自身卸载与英文 Windows 启动器创建；详见 docs/TESTING.md T142-T147 与 docs/vm-acceptance/README.md。仍未在 VM 覆盖：代码签名/自更新签名、标准用户 UAC、多管理员/多用户、旧 v0.11.x tag 自动更新真实客户端、中文区域旧快捷方式实机、Windows Update 锁定/更新流程、自更新联网下载/重启、多显示器/DPI；VM 为 BIOS/MBR 且 Windows 在 D:，旧 v0.11.2 在英文 Windows 不能创建其中文名快捷方式（验收用等价 ASCII 替身；新版已修复新装/保存）。最终 v0.12.1 构建/发布资产验证见 docs/TESTING.md T148：45 payload + manifest = 46 归档文件，SHA-256 3A45E9594498DC29A2DD550FA4BECC6322BA477F3A0E165981109BFEA9396622，Release id 506379723，tag v0.12.1 → commit b3baf04。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
 ## 路线图
