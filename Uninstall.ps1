@@ -26,6 +26,33 @@ $ErrorActionPreference = 'Continue'
 $script:UninstallRoot = $PSScriptRoot
 . (Join-Path $PSScriptRoot 'UpdateLock.Core.ps1')
 
+$script:UninstallFailures = New-Object System.Collections.Generic.List[string]
+
+if ($DataPath) {
+    $dataPathFull = ''
+    try { $dataPathFull = [IO.Path]::GetFullPath($DataPath) } catch { }
+    if ($dataPathFull.Length -gt 3) { $dataPathFull = $dataPathFull.TrimEnd('\') }
+    $tempRoots = @()
+    foreach ($tempValue in @($env:TEMP, $env:TMP)) {
+        if (-not $tempValue) { continue }
+        try { $tempRoots += ([IO.Path]::GetFullPath($tempValue).TrimEnd('\')) } catch { }
+    }
+    $underTemp = $false
+    if ($dataPathFull) {
+        foreach ($tempRoot in $tempRoots) {
+            if ($dataPathFull.StartsWith(($tempRoot + [IO.Path]::DirectorySeparatorChar), [System.StringComparison]::OrdinalIgnoreCase)) {
+                $underTemp = $true
+                break
+            }
+        }
+    }
+    if (-not $underTemp -or -not (Test-Path -LiteralPath $dataPathFull -PathType Container) -or -not (Test-AppDataPointerPathAllowed -Path $dataPathFull)) {
+        Write-Host (T '错误: -DataPath 只能指向 %TEMP% 下已存在且可信的本地目录。')
+        exit 1
+    }
+    $DataPath = $dataPathFull
+}
+
 if (-not (Test-IsAdministrator)) {
     $argLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '"'
     if ($Force) { $argLine += ' -Force' }
@@ -33,9 +60,9 @@ if (-not (Test-IsAdministrator)) {
     if ($KeepFiles) { $argLine += ' -KeepFiles' }
     if ($SkipWindowsUpdateRestore) { $argLine += ' -SkipWindowsUpdateRestore' }
     if ($WaitForPid -gt 0) { $argLine += (' -WaitForPid ' + $WaitForPid) }
-    if ($DataPath) { $argLine += (' -DataPath "' + $DataPath + '"') }
+    if ($DataPath) { $argLine += (' -DataPath ' + (ConvertTo-WindowsCommandLineArgument -Value $DataPath)) }
     try {
-        Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -Verb RunAs | Out-Null
+        Start-Process -FilePath $script:PowerShellExePath -ArgumentList $argLine -Verb RunAs | Out-Null
     } catch {
         Write-Host (T '需要管理员权限，UAC 被取消或失败。')
     }
@@ -112,12 +139,22 @@ if (-not (Enter-UpdateOperationLock -Kind 'uninstall')) {
     exit 1
 }
 
+try { Initialize-AppData }
+catch {
+    Write-Host ((T '错误: 无法安全访问程序数据目录: ') + $_.Exception.Message)
+    exit 1
+}
+
 if (-not $SkipWindowsUpdateRestore) {
     Write-Host (T '正在永久恢复 Windows 更新...')
     Invoke-Unlock
-    $state = Get-OverallState
-    if ($state -ne 'Unlocked') {
-        Write-Host ((T '错误: Windows 更新未恢复（当前状态: ') + $state + (T '）。为安全起见已停止卸载，未删除程序或数据。'))
+    $verification = $null
+    try { $verification = Test-UpdateRestoreComplete } catch { $verification = $null }
+    if (-not $verification -or -not $verification.Success) {
+        Write-Host (T '错误: Windows 更新恢复校验未通过，为安全起见已停止卸载，未删除程序或数据。')
+        if ($verification -and $verification.Issues) {
+            foreach ($issue in @($verification.Issues)) { Write-Host ('  - ' + [string]$issue) }
+        }
         exit 1
     }
     Write-Host (T 'Windows 更新已恢复。')
@@ -134,6 +171,7 @@ foreach ($taskName in @($script:AutoRelockTaskName, $script:SystemTaskName, $scr
             Write-Host ((T '  已删除计划任务: ') + $taskName)
         } catch {
             Write-Host ((T '  无法删除计划任务 ') + $taskName + ': ' + $_.Exception.Message)
+            [void]$script:UninstallFailures.Add(((T '无法删除计划任务 ') + $taskName + ': ' + $_.Exception.Message))
         }
     }
 }
@@ -158,8 +196,13 @@ foreach ($folder in $shortcutFolders) {
             $targetsApp = ($target -and ($target.StartsWith($appRootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or $target.Equals($script:AppRoot, [System.StringComparison]::OrdinalIgnoreCase)))
             $argsApp = ($shortcutArgs -and ($shortcutArgs.IndexOf($appRootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -ge 0))
             if ($targetsApp -or $argsApp) {
-                Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction SilentlyContinue
-                Write-Host ((T '  已删除快捷方式: ') + $lnk.FullName)
+                try {
+                    Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction Stop
+                    Write-Host ((T '  已删除快捷方式: ') + $lnk.FullName)
+                } catch {
+                    Write-Host ((T '  无法删除快捷方式 ') + $lnk.FullName + ': ' + $_.Exception.Message)
+                    [void]$script:UninstallFailures.Add(((T '无法删除快捷方式 ') + $lnk.FullName + ': ' + $_.Exception.Message))
+                }
             }
         } catch { }
     }
@@ -168,12 +211,35 @@ foreach ($folder in $shortcutFolders) {
 if (-not $KeepData) {
     $dataDeleted = $true
     if (Test-Path -LiteralPath $script:DataDir) {
+        $dataDirSafe = $true
+        $dataDirProblem = ''
         try {
-            Remove-Item -LiteralPath $script:DataDir -Recurse -Force -ErrorAction Stop
-            Write-Host ((T '已删除数据目录: ') + $script:DataDir)
-        } catch {
+            $dataItem = Get-Item -LiteralPath $script:DataDir -Force -ErrorAction Stop
+            if (($dataItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { $dataDirProblem = (T '数据目录是符号链接或目录联接') }
+            elseif (-not (Test-AppTrustedPathOwner -Path $script:DataDir)) { $dataDirProblem = (T '数据目录所有者不可信') }
+            else {
+                $dataFull = [IO.Path]::GetFullPath($script:DataDir)
+                $driveRoot = [IO.Path]::GetPathRoot($dataFull)
+                if ($driveRoot -and $dataFull.Equals($driveRoot, [System.StringComparison]::OrdinalIgnoreCase)) { $dataDirProblem = (T '数据目录不能是磁盘根目录') }
+                elseif (Test-UpdateDirectoryHasReparsePoint -Path $script:DataDir) { $dataDirProblem = (T '数据目录包含符号链接或目录联接') }
+            }
+        } catch { $dataDirProblem = [string]$_.Exception.Message }
+        if ($dataDirProblem) {
+            $dataDirSafe = $false
+            Write-Host ((T '错误: 数据目录不安全，已停止删除: ') + $dataDirProblem)
+            [void]$script:UninstallFailures.Add(((T '数据目录不安全，已停止删除: ') + $dataDirProblem))
+        }
+        if ($dataDirSafe) {
+            try {
+                Remove-Item -LiteralPath $script:DataDir -Recurse -Force -ErrorAction Stop
+                Write-Host ((T '已删除数据目录: ') + $script:DataDir)
+            } catch {
+                $dataDeleted = $false
+                Write-Host ((T '无法删除数据目录 ') + $script:DataDir + ': ' + $_.Exception.Message)
+                [void]$script:UninstallFailures.Add(((T '无法删除数据目录 ') + $script:DataDir + ': ' + $_.Exception.Message))
+            }
+        } else {
             $dataDeleted = $false
-            Write-Host ((T '无法删除数据目录 ') + $script:DataDir + ': ' + $_.Exception.Message)
         }
     }
     if (-not $usingDataPathOverride -and $script:DataDirIsCustom) {
@@ -194,6 +260,7 @@ if (-not $KeepData) {
                 }
             } catch {
                 Write-Host ((T '无法清理数据目录指针: ') + $_.Exception.Message)
+                [void]$script:UninstallFailures.Add(((T '无法清理数据目录指针: ') + $_.Exception.Message))
             }
         } else {
             Write-Host (T '自定义数据目录未完全删除，已保留 data-dir.json 指针；请手动处理该目录。')
@@ -205,6 +272,7 @@ if (-not $KeepData) {
             Write-Host ((T '已删除自定义位置的操作日志: ') + $customLogFile)
         } catch {
             Write-Host ((T '无法删除自定义位置的操作日志 ') + $customLogFile + ': ' + $_.Exception.Message)
+            [void]$script:UninstallFailures.Add(((T '无法删除自定义位置的操作日志 ') + $customLogFile + ': ' + $_.Exception.Message))
         }
     }
 } else {
@@ -223,14 +291,24 @@ if (-not $KeepFiles) {
         'Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue'
     )
     $cleanupPath = Join-Path $env:TEMP ('WinUpdateLock-uninstall-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6) + '.ps1')
-    Set-Content -LiteralPath $cleanupPath -Value ($cleanupLines -join [Environment]::NewLine) -Encoding UTF8
-    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $cleanupPath + '"')) -WorkingDirectory $env:TEMP -WindowStyle Hidden | Out-Null
-    Write-Host (T '程序文件夹将在本卸载进程退出后删除：')
-    Write-Host ('  ' + $script:AppRoot)
+    try {
+        Set-Content -LiteralPath $cleanupPath -Value ($cleanupLines -join [Environment]::NewLine) -Encoding UTF8 -ErrorAction Stop
+        Start-Process -FilePath $script:PowerShellExePath -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $cleanupPath + '"')) -WorkingDirectory $env:TEMP -WindowStyle Hidden -ErrorAction Stop | Out-Null
+        Write-Host (T '程序文件夹将在本卸载进程退出后删除：')
+        Write-Host ('  ' + $script:AppRoot)
+    } catch {
+        Write-Host ((T '无法启动程序文件夹清理: ') + $_.Exception.Message)
+        [void]$script:UninstallFailures.Add(((T '无法启动程序文件夹清理: ') + $_.Exception.Message))
+    }
 } else {
     Write-Host ((T '程序文件保留: ') + $script:AppRoot)
 }
 
 Write-Host ''
+if ($script:UninstallFailures.Count -gt 0) {
+    Write-Host (T '卸载未完全完成，以下项目失败: ') -ForegroundColor Yellow
+    foreach ($failure in @($script:UninstallFailures)) { Write-Host ('  - ' + [string]$failure) }
+    exit 1
+}
 Write-Host (T 'WinUpdateLock 卸载流程完成。') -ForegroundColor Green
 exit 0

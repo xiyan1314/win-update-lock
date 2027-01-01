@@ -10,8 +10,12 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.11.2**（图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录、界面语言（跟随系统 / 简体中文 / English）、Per-Monitor V2 高 DPI、后台作业取消/超时、多会话并发隔离）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
+当前版本：**v0.11.3**（图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录、界面语言（跟随系统 / 简体中文 / English）、Per-Monitor V2 高 DPI、后台作业取消/超时、多会话并发隔离）。实测环境：Windows 11 25H2 家庭中文版，Windows PowerShell 5.1。
 
+> v0.11.3：安全与可靠性加固（经多轮独立审查与复审修正）。管理员态数据操作对数据目录、引导指针、备份、设置、自动查找缓存、更新模式标记等只信任 Administrators/SYSTEM 所有者，并在启动时同时收紧默认指针目录与自定义目录的 ACL；data-dir.json、-DataPath 和迁移目标使用同一路径白名单：拒绝系统/程序/共享用户资料根、包含受保护目录的父级、物理重定向和经过符号链接/目录联接的路径，含联接的数据树也会被拒绝。恢复服务 ACL/启动类型时，除基线和自动发现的服务外，也接受所有者/完整性校验通过的备份中记录的额外更新服务；卸载恢复校验会忽略 Windows 自然新增或移除的任务以及不存在的非基线服务，但仍对备份中原本启用却仍禁用的任务、服务启动类型/ACL/策略未恢复或枚举不完整判失败。超时守护在首次超时后每 5 分钟重试最长 24 小时；autolock 先以零等待尝试操作互斥量，拿不到或正常上锁失败时执行应急上锁（服务、策略和服务键 ACL，不处理更新任务、不使用共享 SYSTEM 辅助任务），仅成功后删除守护任务。设置保存以当前已保存值为基线，只对改动控件重放启动项/桌面启动器/提醒副作用；无改动保存不写设置文件、不重放副作用；数据目录迁移按操作锁→设置锁顺序串行化。任务枚举的额外任务读取、后备未找到分类和自检二次枚举已修正；LogDir 仅接受盘符绝对或 UNC 路径，提醒任务改用绝对 schtasks.exe。语言选择约 0.25 秒后自动保存，关闭设置时提交尚未落盘的最后选择（立即取消也会提交并在实际语言变化时重启）；提示与确认框文案同步；英文资源 755 条。代码签名发布仍未能完成，当前版本未签名；自更新仍未校验签名。
+>
+> 复审补充（v0.11.3）：全部共享/系统已知文件夹（公共开始菜单、模板、公共文档/图片/音乐/视频、公共管理工具、OEM Links、Users\Default 等）及其子路径也禁止作为数据目录；正常上锁结束前复核最终状态，未达到 Locked 不删除守护任务，autolock 转入应急或等待重试，应急上锁会校验全部目标服务的启动类型、服务键 ACL 与停止状态；无有效备份或备份任务列表为空时，卸载恢复校验要求所有当前更新任务已启用；提醒副作用使用合并后的已保存日期/时间，无改动保存会从磁盘刷新进程内设置；已保存语言更改但其他系统副作用失败时，错误提示会说明关闭设置后将重启，关闭设置仍会应用语言；在语言防抖窗口内点击“诊断与修复...”会先处理待提交语言，若需要重启则诊断需在重启后重新打开。
+>
 > v0.11.2：设置中的界面语言现在选中后立即保存，无需再点“保存”；实际语言发生变化时 GUI 会自动重启，实际语言未变化时只保存偏好、不重启。切换实际语言前，如果启动与后台、桌面启动器或每月更新提醒还有未保存的更改，会弹出确认（默认按钮为“否”）：选“否”恢复语言选项并保留其他更改，选“是”仅保存语言并重启，其他未保存更改不保留；已即时保存的主题不算未保存更改。语言控件与设置提示同步更新。语言资源共 698 条。
 >
 > v0.11.1：设置中的主题单选项现在点击即立即生效并自动保存，无需再点“保存”；保存/取消仍管理其余设置，主题旁有工具提示。修复深色主题下“每月更新提醒”的日期/小时/分钟数字在提醒未启用时对比度低的问题：数字字段保持可用并使用主题文字色，未启用时也可以预先设定提醒时间。英文界面的 Monthly 标签不再遮挡日期数字，提醒行会按本地化标签的实际宽度重新排布。语言资源增加到 697 条。
@@ -57,7 +61,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **GUI**：现代卡片界面、状态卡与汇总指标、锁定/解锁/更新选择、最近操作日志与 Ctrl+F 筛选、设置窗口；锁定/解锁、Windows 更新查询/安装、软件更新检查和下载在后台任务中执行，界面保持可响应，并可在界面中取消或超时终止
 - **托盘图标**：最小化到系统托盘，双击恢复窗口；图标按锁定状态着色（绿=已锁定、橙=未锁定、红=混合）；右键托盘菜单显示当前状态，并可快速锁定/永久解锁、检查软件更新、卸载 WinUpdateLock、打开窗口或退出
 - **单实例**：再次启动只会唤醒已运行窗口，不会出现第二个托盘图标
-- **多会话并发隔离**：会修改 Windows 更新/锁定状态的操作（GUI 后台作业、CLI 的 lock/unlock/update/autolock/updateapp 和卸载）使用全机互斥；GUI 后台状态、查询、安装和选择文件按 Windows 会话写到数据目录的 `runtime\session-<会话>-<SID>`
+- **多会话并发隔离**：会修改 Windows 更新/锁定状态或共享程序数据的操作（GUI 后台作业、CLI 的 lock/unlock/update/updateapp、卸载、数据目录迁移和日志位置变更）使用全机互斥；超时守护 autolock 会以零等待尝试获取该互斥量：空闲时按正常流程上锁；若被卡住的操作占用，或正常上锁失败，则执行应急上锁（服务、策略和服务键 ACL，不使用共享 SYSTEM 辅助任务），避免被阻塞或与卡死作业争用辅助任务。GUI 后台状态、查询、安装和选择文件按 Windows 会话写到数据目录的 `runtime\session-<会话>-<SID>`；设置保存另用独立的全机设置写入锁
 - **后台作业取消与超时**：GUI 后台作业可取消并有类型化超时；不可中断的作业宿主会在宽限期后被强制结束，锁定/解锁/查询/安装/修复被取消或超时后会自动恢复锁定。取消 Windows 更新安装或软件更新前会确认
 - **快捷键**：F1 帮助、F5 刷新、F6 诊断与修复（含自动查找）、F7 开启/关闭每月更新提醒、F8 设置、Ctrl+F 筛选日志、Ctrl+E 我要更新、Ctrl+L 锁定、Ctrl+U 永久解锁、Ctrl+Shift+U 检查软件更新
 - **软件更新（自身）**：从 GitHub 标签检查并下载 WinUpdateLock 新版本，通知窗口显示目标版本的更新说明，自动备份旧文件，重启后生效；是否更新由用户决定，失败时通知并给出 GitHub 地址
@@ -65,11 +69,11 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - **更新超时保护**：选择更新或安装阶段若长时间未完成，会由 SYSTEM 计划任务自动重新上锁；如果选择窗口还开着，会自动关闭并提示，即使 GUI 被强制结束
 - **诊断与修复**：F6、“更多...”或设置底部“诊断与修复...”打开诊断窗口，显示自动查找结果、自检问题、备份状态与可用的修复方式；可在确认后重新应用锁定、在备份不可用时先永久解锁再重新锁定，或在未锁定时重新锁定，并重新校验。修复会先重新自动查找，只有查找完整且结果已保存时才可用；命令行 `-Action selfcheck` 保留只读自检
 - **主题**：设置中选择跟随系统 / 浅色 / 深色，点击后立即生效并自动保存；主窗口、设置、数据与历史、更新选择和通知窗口同步换肤，标题栏跟随主题（主窗口深色品牌头部在两个主题下保持深色）。跟随系统读取 Windows 应用主题（AppsUseLightTheme）并在运行中轮询切换
-- **界面语言**：设置中可选跟随系统 / 简体中文 / English；选中后立即保存，界面、帮助与日志同步切换，实际语言变化时自动重启（有未保存的其他设置时先确认）
+- **界面语言**：设置中可选跟随系统 / 简体中文 / English；选择停止约 0.25 秒后自动保存，关闭设置时也会提交尚未落盘的最后选择，界面、帮助与日志同步切换，实际语言变化时自动重启（有未保存的其他设置时先确认）
 - **高 DPI**：Per-Monitor V2 感知与按窗口 DPI 的手工缩放覆盖所有 WinForms 窗口；移动到不同 DPI 显示器时轮询并重新缩放
 - **每月更新提醒（可选）**：F7 或“更多...”菜单开启/关闭；默认关闭。开启后由 Windows 计划任务“WinUpdateLock-Reminder”运行提醒窗口（默认每月 1 日 10:00，可在设置中改为 1-28 日的任意时间），窗口会显示当天的锁状态自检结果，并可打开 WinUpdateLock 主界面
 - **设置、桌面启动器与数据**：“设置...”链接 / F8 / 更多...菜单打开设置窗口；可切换登录时启动到托盘、关闭到托盘、桌面启动器位置（当前用户桌面 / 公共桌面 / 不创建）、主题和提醒时间；其中的“诊断与修复...”会关闭设置并打开诊断窗口（未保存设置会提示丢失），“数据与历史...”可管理程序数据目录、操作日志保存位置、分类统计与清除
-- **自定义程序数据目录**：在“设置 → 数据与历史...”中把整个程序数据目录迁移到其他本地固定 NTFS/ReFS 磁盘的空文件夹，或恢复默认。目标必须是本地固定磁盘上的空文件夹，不能是网络盘、移动盘、系统目录或程序目录；程序会设置仅 Administrators/SYSTEM 可写的 ACL，并迁移、校验全部数据后清理旧目录。引导指针在 ProgramData 下，卸载会一并清理
+- **自定义程序数据目录**：在“设置 → 数据与历史...”中把整个程序数据目录迁移到其他本地固定 NTFS/ReFS 磁盘的空文件夹，或恢复默认。目标必须是本地固定磁盘上的空文件夹，不能是网络盘、移动盘、系统目录、程序目录、系统/共享用户资料根及其系统已知文件夹（公共开始菜单、模板、公共文档/图片/音乐/视频、Users\Default 等）或其父级/子路径，也不能经过符号链接/目录联接；程序会设置仅 Administrators/SYSTEM 可写的 ACL，并迁移、校验全部数据后清理旧目录。默认指针目录也会同步收紧；引导指针在 ProgramData 下，卸载会一并清理
 - **可回滚**：全部通过 Windows 自带机制（服务、计划任务、策略、注册表权限）实现，没有内核驱动
 
 ## 快速开始
@@ -86,7 +90,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
    - **刷新状态**：重新读取服务、任务、策略、备份和日志
    - **最小化/托盘**：点最小化后窗口隐藏到系统托盘；双击托盘图标恢复窗口；右键托盘菜单可查看状态、快捷锁定/解锁、打开窗口或退出。点关闭按钮(X)默认直接退出程序；开启“关闭主窗口时最小化到托盘”后会隐藏到托盘
    - **单实例**：重复启动会通知已运行的窗口显示并退出（程序需要管理员权限，重复启动时仍可能先出现 UAC）
-   - **设置...**（顶部按钮或 F8）：界面语言（跟随系统 / 简体中文 / English，选择即保存，实际变化时自动重启）、主题（跟随系统 / 浅色 / 深色，点击即保存）、启动与后台、桌面启动器、每月更新提醒日期/时间；窗口里还有“诊断与修复...”和“数据与历史...”入口
+   - **设置...**（顶部按钮或 F8）：界面语言（跟随系统 / 简体中文 / English，选择后自动保存，关闭设置时提交最后选择，实际变化时自动重启）、主题（跟随系统 / 浅色 / 深色，点击即保存）、启动与后台、桌面启动器、每月更新提醒日期/时间；窗口里还有“诊断与修复...”和“数据与历史...”入口
    - **诊断与修复**（F6）：自动查找更新相关服务/任务/策略，查看自检问题，并在确认后修复
    - **更多...**：检查软件更新、查看快捷键、设置、诊断与修复、每月更新提醒（开启/关闭）、卸载 WinUpdateLock
    - **快捷键**：F1 显示帮助，其他快捷键见下方“快捷键”章节
@@ -168,10 +172,11 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 
 ### 更新超时自动上锁
 
-- 选择更新阶段默认 **30 分钟**，安装阶段默认 **120 分钟**；超时后由系统计划任务 `WinUpdateLock-AutoRelock` 自动重新上锁
+- 选择更新阶段默认 **30 分钟**，安装阶段默认 **120 分钟**；超时后由系统计划任务 `WinUpdateLock-AutoRelock` 自动重新上锁。首次超时后每 5 分钟重试，最长持续 24 小时；上锁成功、手动锁定或取消更新会话后，守护任务会被删除
 - 选择窗口打开期间每 3 秒检查一次更新模式；自动上锁后窗口会自动关闭，并弹出“等待超时，Windows 更新已自动重新上锁，本次更新选择已取消。”
-- 守护任务以 SYSTEM 身份运行；即使 GUI 被强制结束、退出托盘，到期仍会锁上
-- 正常完成更新、取消选择或点击锁定/解锁后，守护任务会被删除
+- 守护任务以 SYSTEM 身份运行；即使 GUI 被强制结束、退出托盘，到期仍会重试并上锁
+- 正常上锁结束前会复核最终状态；未达到已锁定不会删除守护任务，autolock 会改用应急上锁或等待下次重试。若全机操作互斥量被卡死占用，或正常上锁失败（包括任务禁用、ACL 或启动类型失败导致最终状态不是已锁定），autolock 会转入应急上锁；应急上锁不处理 Windows 更新任务，也不使用共享 SYSTEM 辅助任务，但会校验全部目标服务（含自动发现服务）的启动类型、服务键 ACL 与停止状态以及策略；失败时保留守护任务等待重试
+- 正常完成更新、取消选择、点击锁定/解锁或应急上锁成功后，守护任务会被删除
 - 可用环境变量 `WINUPDATELOCK_UPDATE_TIMEOUT_MINUTES` 设置分钟数（同时覆盖两个阶段，主要用于测试）
 - 守护任务会调用仓库中的 UpdateLock.ps1；守护任务存在期间不要移动或删除仓库目录
 
@@ -216,10 +221,11 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 
 ![数据与历史窗口](docs/screenshot-data-history.png)
 
-- 打开方式：窗口顶部的“设置...”按钮、F8，或“更多...” → “设置...”；保存后立即生效（界面语言和主题都是立即保存项：语言实际变化时 GUI 会立即自动重启，实际语言未变时只保存偏好；其余设置仍由保存/取消控制。切换实际语言前如果有未保存的其他设置会先确认）
-- 设置文件：程序数据目录下的 settings.json（默认 C:\ProgramData\WinUpdateLock；可在“数据与历史”中整体迁移）；字段包括 CloseToTray、ReminderDay、ReminderTime、LogDir、Theme、Language；写入时先写临时文件再替换，读取失败时备份为 settings.json.bad 并使用默认值
+- 打开方式：窗口顶部的“设置...”按钮、F8，或“更多...” → “设置...”；保存后立即生效（主题点击即保存；界面语言在停止选择约 0.25 秒后自动保存，关闭设置时提交尚未落盘的最后选择，实际语言变化时 GUI 会自动重启，实际语言未变时只保存偏好；其余设置仍由保存/取消控制。切换实际语言前如果有未保存的其他设置会先确认）
+- 设置文件：程序数据目录下的 settings.json（默认 C:\ProgramData\WinUpdateLock；可在“数据与历史”中整体迁移）；字段包括 CloseToTray、ReminderDay、ReminderTime、LogDir、Theme、Language；保存使用字段级合并和独立的全机设置写入锁（只更新本次改动的字段，多个窗口/会话改不同字段不会互相覆盖），写入时先写临时文件再替换，读取失败时备份为 settings.json.bad 并使用默认值
+- 保存副作用与锁：保存时以当前已保存值为基线；登录启动、桌面启动器和每月提醒这些系统状态只在对应控件相对打开设置时发生变化时才应用，无改动保存不写设置文件也不重放副作用。提醒任务使用合并后的已保存日期/时间（外部会话改过的日期/时间不会被旧控件值覆盖，文件与任务保持一致）；无改动保存会从磁盘刷新进程内设置，避免后续菜单/设置继续使用旧值。程序数据目录迁移同时持有操作锁和设置锁（顺序：操作→设置），与设置保存和日志位置切换串行化。
 - 外观/主题：窗口顶部选择跟随系统 / 浅色 / 深色，选择后立即生效并自动保存。跟随系统读取注册表 HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize 的 AppsUseLightTheme，并在运行中轮询切换；主窗口、设置、数据与历史、更新选择和软件更新通知同步换肤，标题栏跟随主题（主窗口深色品牌头部在两个主题下保持深色）。Theme 取 system / light / dark，默认 system
-- 界面语言：窗口顶部选择跟随系统 / 简体中文 / English。Language 取 system / zh-CN / en-US，默认 system；界面、帮助、日志和命令行使用同一语言。跟随系统时，系统界面语言为中文则用简体中文，否则用 English。选中后立即保存；实际语言发生变化时会自动重启使新语言生效，实际语言未变化时只保存偏好、不重启。切换实际语言前如果启动与后台、桌面启动器或每月更新提醒存在未保存更改，会先弹出确认（默认按钮为“否”）；选“是”仅保存语言并重启，其他未保存更改不会保留。英文资源位于 locales\en-US.json。
+- 界面语言：窗口顶部选择跟随系统 / 简体中文 / English。Language 取 system / zh-CN / en-US，默认 system；界面、帮助、日志和命令行使用同一语言。跟随系统时，系统界面语言为中文则用简体中文，否则用 English。选择停止约 0.25 秒后自动保存；关闭设置（保存、取消、Esc/X）时也会提交尚未落盘的最后选择；点击“诊断与修复...”时会先处理待提交的语言选择，若实际语言变化而需要重启（或已有保存待重启的语言更改），诊断窗口需在重启后重新打开。实际语言发生变化时会自动重启使新语言生效，实际语言未变化时只保存偏好、不重启。若语言更改已保存但其他系统副作用失败，错误提示会说明关闭设置后仍会自动重启以应用新语言；取消不会回滚已保存的语言。切换实际语言前如果启动与后台、桌面启动器或每月更新提醒存在未保存更改，会先弹出确认（默认按钮为“否”）；选“是”仅保存语言并重启，其他未保存更改不会保留。英文资源位于 locales\en-US.json。
 - 启动与后台：
   - “登录 Windows 时启动到托盘”：创建计划任务 WinUpdateLock-Startup，在登录时以隐藏窗口启动图形界面；需要当前用户登录；取消勾选并保存会删除该任务
   - “关闭主窗口时最小化到托盘”：开启后点 X / Alt+F4 会隐藏到托盘；主窗口“退出”按钮或托盘“退出”仍会完全退出；默认关闭
@@ -232,14 +238,14 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
   - 勾选“启用每月更新提醒”，选择每月 1-28 日和本地时间 HH:mm（小时/分钟两个数字选择器）；保存后创建/更新 WinUpdateLock-Reminder 计划任务
   - 该日期/时间也会用于 F7 快捷开关
   - 日期/小时/分钟数字字段在提醒未启用时仍可预先设定；只有勾选启用并保存后才会创建/更新计划任务。
-- 诊断与修复：设置窗口底部的“诊断与修复...”会先关闭设置并打开诊断窗口；如有未保存更改会提示不会保留。等同于 F6 / “更多... → 诊断与修复...”
+- 诊断与修复：设置窗口底部的“诊断与修复...”会先关闭设置并打开诊断窗口；如有未保存更改会提示不会保留。等同于 F6 / “更多... → 诊断与修复...”。如果界面语言选择仍在约 0.25 秒的自动保存窗口内，会先按语言切换规则处理；若因此需要重启（或已有保存待重启的语言更改），诊断窗口应在重启后重新打开
 - 数据与历史（页面内操作立即生效）：
   - **程序数据目录**：显示当前目录；提供“打开”“更改...”“恢复默认”。默认位置是 `C:\ProgramData\WinUpdateLock`；可迁移到其他本地固定 NTFS/ReFS 盘上的空文件夹。
-  - 更改会整体移动备份、设置、自动查找缓存、应用更新备份、任务临时文件、启动器图标和日志（日志若在数据目录内；若已单独存放则保持不变）。迁移前检查磁盘类型、路径、空目录、容量等，复制后校验关键文件和文件清单，成功后才写入引导指针并清理旧目录。新目录 ACL 只允许 Administrators/SYSTEM 写入、Users 读取执行。
+  - 更改会整体移动备份、设置、自动查找缓存、应用更新备份、任务临时文件、启动器图标和日志（日志若在数据目录内；若已单独存放则保持不变）。迁移前检查磁盘类型、路径、空目录、容量等，复制后校验关键文件和文件清单，成功后才写入引导指针并清理旧目录。新目录与默认指针目录的 ACL 只允许 Administrators/SYSTEM 写入、Users 读取执行；迁移目标与加载时使用同一路径白名单（拒绝系统/共享用户资料根及其父级/系统已知文件夹（含公共开始菜单、模板、公共文档/图片/音乐/视频、Users\Default 等）及其子路径、物理重定向和经过联接的路径）；迁移同时持有操作锁与设置锁（顺序：操作→设置）。
   - 引导指针固定为 `C:\ProgramData\WinUpdateLock\data-dir.json`，其中记录当前自定义数据目录；ProgramData 下只保留这个很小的指针（以及旧目录清理失败时的数据）。恢复默认会移除指针。
   - 迁移完成后会更新桌面启动器图标；如果启动器图标更新失败或旧目录清理失败，程序会保留旧数据目录并在界面提示，避免把桌面图标或数据弄丢。
-  - 目标磁盘必须是始终可用的本地固定磁盘；网络盘、移动盘、FAT/exFAT、系统目录和程序目录会被拒绝。自定义目录不存在/不可访问时，相关操作会报出明确错误；此时可恢复该磁盘/目录，或手动移除 `data-dir.json` 后回到默认数据目录。
-  - **日志保存位置**：显示并管理操作日志 `update-lock.log` 的目录；提供“打开”“更改...”“恢复默认”。默认日志目录就是当前程序数据目录；可单独放到其他可写目录。
+  - 目标磁盘必须是始终可用的本地固定磁盘；网络盘、移动盘、FAT/exFAT、系统目录、程序目录、系统/共享用户资料根及其父级/系统已知文件夹（含公共开始菜单、模板、公共文档/图片/音乐/视频、Users\Default 等）及其子路径、经过符号链接/目录联接的路径会被拒绝；目标数据树不能包含联接。自定义目录不存在/不可访问时，相关操作会报出明确错误；此时可恢复该磁盘/目录，或手动移除 `data-dir.json` 后回到默认数据目录。
+  - **日志保存位置**：显示并管理操作日志 `update-lock.log` 的目录；提供“打开”“更改...”“恢复默认”。默认日志目录就是当前程序数据目录；可单独放到其他可写目录（必须是盘符绝对路径或 UNC 路径，根相对路径会被拒绝）。
   - 更改日志保存位置时会把现有日志移动到新目录；新目录里已有同名日志时合并，避免丢失记录。恢复默认会移回当前程序数据目录（若数据目录后来迁移，会随数据目录更新）。
   - 日志目录保存在 settings.json 的 `LogDir` 中；命令行、提醒任务和后台任务在新进程中读取该字段，因此更改后后续日志也会写到新位置。
   - **已保存的历史**：显示日志占用空间、最早记录时间，以及信息/警告/错误三类日志的占用和比例条
@@ -289,17 +295,18 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - GUI 把锁定、解锁、Windows 更新查询/安装、软件更新检查/下载和诊断修复放到后台作业中。作业进行时显示“取消”按钮；超时会自动请求取消。取消通过独立的 PowerShell 运行空间异步 Stop-Job；如果作业在 20 秒宽限期内仍未结束，程序会强制结束该后台作业宿主进程（只匹配当前 GUI 启动的 PowerShell -s 子进程）。
 - 超时（默认，单位秒）：lock/unlock/relock 600，Windows 更新查询 2400，更新安装 9000，诊断修复 1800，软件更新检查 600，软件更新安装 1800，恢复锁定 600。测试时可用 WUL_TEST_JOB_TIMEOUT_SECONDS 和 WUL_TEST_JOB_STOP_GRACE_SECONDS 覆盖。
 - 被取消或超时的 lock/unlock/relock、更新查询、更新安装和诊断修复会启动“恢复 Windows 更新锁定状态”作业：如果状态不是已锁定，就执行锁定。软件更新检查和软件更新安装不会启动锁定恢复；软件更新安装被取消或超时后会警告程序文件可能不完整。
-- 全机操作互斥：会修改 Windows 更新或锁定状态的 GUI 后台作业、CLI 操作（lock、unlock、update、autolock、updateapp）和卸载都会先获取全局互斥量 Global\WinUpdateLock-Operation-v1，同一时刻只有一个能执行。GUI 后台作业拿不到锁时会把失败状态写回界面（“另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。”），不会修改系统。
+- 全机操作互斥：会修改 Windows 更新/锁定状态或共享程序数据的 GUI 后台作业、CLI 操作（lock、unlock、update、updateapp）、卸载、数据目录迁移和日志位置切换都会先获取全局互斥量 Global\WinUpdateLock-Operation-v1，同一时刻只有一个能执行。超时守护 autolock 先以零等待尝试获取该互斥量：空闲时按正常流程上锁；若互斥量仍被卡住的操作占用（或正常上锁失败），则执行应急上锁（只锁定服务、策略和服务键 ACL，不处理更新任务，也不使用共享 SYSTEM 辅助任务）。GUI 后台作业拿不到锁时会把失败状态写回界面（“另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。”），不会修改系统。
 - 每个 Windows 会话的 GUI 中间文件位于数据目录的 runtime\session-<SessionId>-<SID>\（gui-*.json），按会话隔离；数据目录迁移后会重新计算这些路径。
-- 设置、备份、日志、程序数据目录和软件自身更新的文件仍由所有会话共享；这些写入没有全部纳入全机操作互斥，多个会话同时操作时仍可能互相覆盖。
+- 设置保存使用独立的全机设置写入锁，且只合并本次修改的字段（主题/语言即时保存只改对应字段），不同会话修改不同字段不会互相覆盖。程序数据目录迁移和日志位置切换在更新会话期间会被拒绝。软件自身更新的文件写入和操作日志仍是共享写，不纳入上述两个锁。
 
 ## 卸载程序
 
 - **GUI**：“更多...” → “卸载 WinUpdateLock...”，确认后程序会启动卸载脚本并退出
 - **命令行**：运行 Uninstall.cmd，或管理员 PowerShell 运行 Uninstall.ps1；默认需要输入 UNINSTALL 确认（-Force 可跳过）
 - 卸载会永久恢复 Windows 更新，并删除 WinUpdateLock 计划任务、指向本程序的快捷方式、数据目录和程序目录；数据目录可以是默认的 ProgramData 位置，也可以是自定义位置。若数据目录已迁移，卸载会删除自定义数据目录、`C:\ProgramData\WinUpdateLock\data-dir.json` 指针，并在默认目录只剩指针时移除该目录。如果通过“数据与历史”把日志移到了其他位置，还会删除该位置里的 `update-lock.log`（不会清空该目录中的其他文件）
-- 如果恢复 Windows 更新失败，卸载会停止，不删除数据和程序文件
+- 如果恢复 Windows 更新失败，卸载会停止，不删除数据和程序文件；恢复校验会检查服务启动类型/ACL、策略、任务状态、更新模式标记和超时守护任务，并返回非零退出码；Windows 自然新增/移除的任务或不存在的非基线服务不会单独阻止卸载，但备份中原本启用的任务仍被禁用、服务/策略仍处于锁定状态、任务枚举不完整，或者没有有效备份/备份任务列表为空而当前仍有禁用任务时，卸载会停止并保留程序与数据
 - -KeepData 可保留数据目录；-KeepFiles 可保留程序文件（用于维护/测试）
+- -SkipWindowsUpdateRestore 仅用于测试/维护（跳过恢复及校验）；-DataPath 仅用于隔离测试，必须指向 %TEMP% 下已存在且可信的本地目录，并满足与 data-dir.json 相同的路径白名单（拒绝共享根、父级目标和经过联接的路径）。数据删除前会校验路径、所有者和符号链接/目录联接。真实 UAC 提权下目标目录所有者必须为 Administrators/SYSTEM；普通用户在 %TEMP% 下创建的测试目录会被所有者校验拒绝（正常卸载不经过此参数）
 - 卸载后本程序将不能再锁定 Windows 更新
 
 ## 备份与日志
@@ -313,14 +320,14 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - GUI 后台状态与临时文件：数据目录的 `runtime\session-<SessionId>-<SID>\` 下的 `gui-job-status.json`、`gui-query.json`、`gui-install.json`、`gui-selection.json`、`gui-app-update-check.json`、`gui-app-update-install.json`、`gui-repair.json`（每个 Windows 会话独立，下一次操作前覆盖/清除，随数据目录整体迁移）
 - 旧程序文件备份（软件更新时）：`app-backups\`
 - 引导指针（仅当数据目录自定义时）：`C:\ProgramData\WinUpdateLock\data-dir.json`，记录数据目录绝对路径
-- 自定义数据目录的 ACL：仅 Administrators / SYSTEM 可写，Users 读取执行（默认 ProgramData 目录沿用 Windows 继承权限）
+- 程序数据目录的 ACL：管理员运行时会把默认、默认指针目录与自定义目录收紧为仅 Administrators / SYSTEM 可写、Users 读取执行；管理员态只信任 Administrators/SYSTEM 所有的数据目录、指针及关键数据文件，所有者不可信时会被拒绝使用
 - 工具不安装服务、不写注册表自启动；可选的登录启动和每月提醒使用 Windows 计划任务；卸载请使用“卸载程序”章节
 
 ## 文件
 
 - **UpdateLock.Core.ps1**：共享核心（服务、任务、策略、ACL、备份恢复、Windows Update 查询/安装、CLI 菜单）
 - **UpdateLock.Localization.ps1**：界面/日志语言解析、`T` 文本查找和语言设置
-- **locales/en-US.json**：English 语言资源（698 条）
+- **locales/en-US.json**：English 语言资源（755 条）
 - **UpdateLock.GUI.ps1**：图形界面（WinForms + 后台任务）
 - **UpdateLock.ps1**：命令行入口
 - **SystemTaskAction.ps1**：以 SYSTEM 身份启用/禁用受保护更新任务的辅助脚本
@@ -346,10 +353,10 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - **长期不安装安全补丁有真实安全风险。** 这个工具的前提是你知道自己在做什么；请按需更新。
 - 这是非微软支持的系统配置方式；Windows 大版本升级、修复安装或某些系统修复可能重置锁定，升级后请重新检查状态并按需再锁。
 - 某些 OEM 驱动/固件安装器会临时修改 Windows 更新服务，锁定状态下它们可能记录错误或部分失败；装 OEM 驱动前建议先解锁。
-- **更新模式窗口期**：点击“我要更新…”后会临时解锁 Windows 更新。正常情况下完成/取消会自动上锁；若 GUI 被强制结束或托盘退出，系统计划任务会在超时后自动上锁（默认选择阶段 30 分钟、安装阶段 120 分钟）；如果选择窗口还开着，它会检测到上锁并自动关闭。守护任务依赖仓库脚本路径，移动仓库可能导致守护任务无法执行。
+- **更新模式窗口期**：点击“我要更新…”后会临时解锁 Windows 更新。正常情况下完成/取消会自动上锁；若 GUI 被强制结束或托盘退出，系统计划任务会在超时后自动上锁并每 5 分钟重试（最长 24 小时；默认选择阶段 30 分钟、安装阶段 120 分钟）；如果选择窗口还开着，它会检测到上锁并自动关闭。正常上锁结束前会复核最终状态，未达到已锁定不会删除守护任务；操作互斥量被卡死作业占用或正常上锁失败时，autolock 会改为应急上锁（验证全部目标服务的启动类型、服务键 ACL 和停止状态，以及策略；不处理更新任务、不使用共享 SYSTEM 辅助任务）；应急上锁失败则保留守护任务等待重试。守护任务依赖仓库脚本路径，移动仓库可能导致守护任务无法执行。
 - 重复启动 GUI 仍可能先请求 UAC（因为程序需要管理员权限），确认后才会唤醒已有窗口；不会产生第二个实例或托盘图标。
 - 功能更新（Windows 大版本升级）默认隐藏，需要在更新选择窗口中勾选“显示功能更新”；安装大版本升级可能耗时较长并需要重启。
-- 软件更新会从 GitHub 下载并覆盖本地程序文件；“软件更新”使用仓库标签而不是签名安装包，在受限网络/代理环境中可能失败。
+- 软件更新会从 GitHub 下载并覆盖本地程序文件；“软件更新”使用仓库标签而不是签名安装包，在受限网络/代理环境中可能失败。代码签名发布仍未能完成：构建环境没有可用的代码签名证书或签名工具，因此当前版本仍未签名；软件自更新仍未校验发布签名。
 - 卸载程序会永久取消本工具的 Windows 更新锁定并删除程序和备份；仅在确认恢复 Windows 更新后再删除。
 - 安全更新识别是启发式规则：依赖 Windows Update 返回的类别名/MSRC 严重性；不同系统语言或第三方更新可能识别不准，使用“只选安全更新”后请自己核对勾选结果。
 - 更新完成后自动重启选项会实际调用 shutdown.exe 计划重启；如果安装只是部分成功、结果要求重启但没有完全成功，或者系统未确认重新上锁，则不会自动重启。使用时请先保存工作，以免 60 秒倒计时造成数据丢失。
@@ -358,8 +365,13 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - 登录启动和每月提醒任务都以最高权限运行仓库中的脚本；请确保仓库目录只有管理员可写（不要把仓库放在所有标准用户都可写的位置），或不要开启这些计划任务。
 - 设置保存在程序数据目录（默认 ProgramData，可在“数据与历史”中迁移），对这台电脑的所有用户生效；登录启动任务和提醒任务只对开启设置时的当前 Windows 用户生效；公共桌面启动器对所有用户可见。
 - 桌面启动器直接启动图形界面但仍需要管理员权限，双击时会出现程序的 UAC 提权流程；启动器依赖仓库中的 PowerShell 脚本路径，移动仓库后需要重新保存设置中的桌面启动器位置。图标会被复制到当前程序数据目录的 win-updatelock.ico；迁移数据目录时会刷新启动器图标，若只删除该文件而保留快捷方式，图标会丢失，重新保存设置即可恢复。
-- “数据与历史”中的程序数据目录、日志保存位置、打开、更改、恢复默认和清除都会立即生效，不受设置窗口“保存/取消”控制；程序数据目录迁移会移动数据并在成功后清理旧目录（图标更新或旧目录清理失败时会保留并提示），日志更改只移动日志；清除只删除当前日志文件。自定义数据目录受本地固定磁盘/ACL 限制；日志仍可放在任意可写目录，卸载只清理该目录里的 `update-lock.log`。
-- 程序数据目录迁移（v0.10.0）：目标必须是本地固定磁盘上的 NTFS/ReFS 空文件夹，不能是网络盘、移动盘、FAT/exFAT、系统目录或程序目录；目标盘需要有足够空间，迁移期间不要同时进行更新/锁定。自定义目录的 ACL 仅允许 Administrators/SYSTEM 写入、Users 读取执行；ProgramData 下会保留很小的 data-dir.json 指针（内容为自定义路径）。目标盘必须在登录前及计划任务运行时可用；自定义目录不可用时相关操作会报错，而不是悄悄改用默认目录。若目录丢失，可恢复磁盘/目录，或手动删除 `C:\ProgramData\WinUpdateLock\data-dir.json` 后回到默认目录。迁移会复制并校验数据，成功后清理旧目录；桌面图标更新失败或旧目录清理失败时会保留旧目录并在界面提示。
+- “数据与历史”中的程序数据目录、日志保存位置、打开、更改、恢复默认和清除都会立即生效，不受设置窗口“保存/取消”控制；程序数据目录迁移会移动数据并在成功后清理旧目录（图标更新或旧目录清理失败时会保留并提示），日志更改只移动日志；清除只删除当前日志文件。自定义数据目录受本地固定磁盘/ACL 限制；日志目录必须是盘符绝对路径或 UNC 路径（不接受根相对路径），卸载只清理该目录里的 `update-lock.log`。
+- 程序数据目录迁移（v0.10.0；v0.11.3 起白名单更严）：目标必须是本地固定磁盘上的 NTFS/ReFS 空文件夹，不能是网络盘、移动盘、FAT/exFAT、系统目录、程序目录、系统/共享用户资料根及其父级、公共开始菜单/模板/公共文档等系统已知文件夹及其子路径、Users\Default 及其子路径，也不能经过符号链接/目录联接；目标盘需要有足够空间，迁移期间不要同时进行更新/锁定。自定义目录与默认指针目录的 ACL 仅允许 Administrators/SYSTEM 写入、Users 读取执行，管理员态只信任 Administrators/SYSTEM 所有的数据目录与关键文件；ProgramData 下会保留很小的 data-dir.json 指针（内容为自定义路径）。目标盘必须在登录前及计划任务运行时可用；自定义目录不可用时相关操作会报错，而不是悄悄改用默认目录。若目录丢失，可恢复磁盘/目录，或手动删除 `C:\ProgramData\WinUpdateLock\data-dir.json` 后回到默认目录。迁移会复制并校验数据，成功后清理旧目录；桌面图标更新失败或旧目录清理失败时会保留旧目录并在界面提示。
+- 管理员态只信任 Administrators/SYSTEM 所有的程序数据目录与关键数据文件；由标准用户创建的目录、指针或备份会被视为不可信并停止使用。提权运行的 -DataPath 测试目录也需满足相同所有者要求；非管理员隔离测试按当前用户所有者处理。
+- 旧有自定义数据目录若位于系统/共享用户资料根或其父级、公共开始菜单/模板/公共文档等系统已知文件夹或 Users\Default 及其子路径、或路径经过符号链接/目录联接，加载时会视为不安全并回退默认目录；需要把数据迁移到合规路径。
+- 后台作业：GUI 的 Start-UiJob 仍对所有后台作业持有全机操作锁，包括只读的软件更新检查（最长 600 秒）；因此这类检查可能阻塞其他会话的锁定/解锁/更新操作，autolock 已通过应急路径绕过此限制。
+- 应急上锁按设计不处理 Windows 更新任务；若任务仍处于启用状态，状态会显示为 Mixed，需在之后运行诊断与修复。
+- 任务枚举在非管理员上下文中无法区分“更新任务目录不存在”与“目录存在但当前账户不可见”；生产管理员环境应复核任务可见性。
 - 程序需要管理员权限：UAC 开启时，启动或执行需要提权的操作会出现 UAC 弹窗（本次重启后已由用户确认公共快捷方式的 UAC 弹窗路径覆盖）；UAC 关闭时会直接以管理员权限运行。与 UAC 直接相关的后台组件只有 Windows 自带的 Appinfo 手动服务，实测空闲 15 秒 CPU 增量为 0、工作集约 3.2 MB、空闲时没有常驻 consent.exe，开销可忽略。
 - 诊断与修复在管理员、非更新模式、自动查找完整且结果已保存时才可用；修复前会重新自动查找，Rebuild 期间会短暂恢复 Windows 更新可用性；修复只处理本工具的锁定/备份漂移，不负责修复损坏的 Windows 更新组件。
 - 命令行锁状态自检（`-Action selfcheck`）只读；GUI 诊断中的修复按钮会改变系统配置。如果选择了“永久解锁”，诊断会显示未锁定并提示 Relock，这是预期状态。
@@ -367,9 +379,9 @@ WinUpdateLock 可以从 GitHub 仓库获取自身的新版本：
 - 主题使用自定义浅色/深色调色板并在运行中切换到原生标题栏；主窗口品牌头部在两个主题下都保持深色，MessageBox、文件夹选择器等系统对话框仍由 Windows 自身绘制。
 - 不同 Windows 版本的更新服务/任务名称可能变化；v0.11.0 未改变核心锁定/解锁策略，新增的是界面语言、高 DPI、后台作业取消/超时、全机互斥与会话隔离，以及数据与历史窗口的本地化高度自适应；当前在一台 Windows 11 25H2 家庭版上实测过，其他版本欢迎反馈。
 - 后台作业的取消/超时不能立即中断正在阻塞的 Windows Update COM 调用；程序会异步停止作业并在 20 秒宽限期后强制结束作业宿主，锁定/解锁/查询/安装/修复随后会启动恢复锁定作业。已开始的 Windows 更新安装仍可能部分完成，恢复不是回滚；软件更新安装被取消或超时后程序文件可能不完整，需要重新打开程序或重新下载完整包。超时默认值见“后台作业与并发”。
-- 全机互斥覆盖会修改 Windows 更新/锁定状态的 GUI 后台作业、CLI 和卸载，但设置保存、日志目录/程序数据目录迁移和软件自身更新的文件写入并未全部纳入该互斥；多个会话同时操作这些共享文件仍可能互相影响。每个 Windows 会话有独立的 GUI 后台文件，但 settings.json、backup.json 和操作日志仍是全机共享的。
+- 全机操作互斥覆盖会修改 Windows 更新/锁定状态及共享程序数据的 GUI 后台作业、CLI、卸载、数据目录迁移和日志位置切换；超时守护 autolock 先零等待尝试获取该互斥量，拿不到或正常上锁失败时执行应急上锁。设置保存另用全机设置写入锁并进行字段级合并。软件自身更新的文件写入和操作日志不在上述锁内；每个 Windows 会话有独立的 GUI 后台文件，settings.json、backup.json 和操作日志仍是全机共享的。
 - 高 DPI 使用 Per-Monitor V2 和手工窗体缩放；已在 150% 缩放下验证主窗口、设置、数据与历史、诊断与修复、更新选择和更新通知。当前测试环境只有一台显示器，显示器间移动时的动态 DPI 变化仅通过调用缩放函数的模拟方式验证，未在真实多显示器环境中移动测试；125%/175% 等其它缩放比例和其它 Windows 版本尚未逐一验证。
-- 界面语言只提供简体中文与 English。跟随系统时，系统界面语言为中文则使用简体中文，否则使用 English；选中后立即保存，实际语言变化时 GUI 会立即自动重启。
+- 界面语言只提供简体中文与 English。跟随系统时，系统界面语言为中文则使用简体中文，否则使用 English；选择停止约 0.25 秒后自动保存，关闭设置时提交未落盘选择；若语言已保存但其他系统副作用失败，错误提示会说明关闭后仍会重启，取消不会回滚已保存语言。在防抖窗口内点击诊断会先处理语言选择，若因此重启，诊断窗口需重启后重开。实际语言变化时 GUI 会自动重启并确认新进程存活。
 - 如果标准用户安装/开启功能时在 UAC 中输入了另一个管理员凭据，登录启动、每月提醒和“当前用户桌面”启动器会绑定到提权后的账户，而不是原先的标准用户。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
@@ -422,3 +434,5 @@ v0.11.0 adds a language setting (System / Simplified Chinese / English) that swi
 v0.11.1 makes theme selection apply and save immediately when clicked while Save/Cancel still manage the other settings. The Monthly update reminder's day, hour, and minute fields remain readable and preconfigurable while the reminder is off, and the English reminder row reflows around translated labels so the date value is no longer covered. The English language catalog now has 697 strings.
 
 v0.11.2 makes language selection apply and save immediately, restarting the GUI automatically when the effective language changes. If the selected language resolves to the same effective language, only the preference is saved and no restart occurs. When other settings have unsaved changes, the app asks before restarting (default No); choosing Yes saves only the language and discards the other unsaved changes as warned. Save/Cancel still govern the remaining settings, and theme clicks were already immediate and saved, so they are not treated as unsaved changes. The English language catalog now has 698 strings.
+
+v0.11.3 hardens the data-directory and uninstall trust boundaries through repeated independent reviews. Elevated data operations trust only Administrators/SYSTEM-owned data directories, pointer files, backups, settings, caches, and markers; the default pointer directory and custom data directory are ACL-hardened on startup. Pointer, -DataPath, and migration targets share a whitelist that rejects system/shared roots, protected ancestors, physical redirects, paths through junctions/symlinks, and shared known folders such as Common Start Menu, Templates, Public Documents/Pictures/Music/Videos, and the Default user (including their subpaths); data trees containing reparse points are rejected. Restore accepts extra update services recorded in a validated, owner-trusted backup. Uninstall restore verification ignores Windows-drifted tasks and absent non-baseline services while still failing on remaining disabled backup tasks, service/ACL/policy lock state, incomplete enumeration, markers, watchdog, or any disabled current task when no usable task backup exists. A normal lock verifies the final Locked state before deleting the watchdog; autolock tries the operation mutex without waiting and falls back to an emergency lock that verifies every target service's start type, service-key ACL, and stopped state plus policies. The watchdog retries every 5 minutes for up to 24 hours. Settings save is field-merged from current state, applies startup/launcher/reminder side effects only for changed controls, uses merged saved reminder values, refreshes in-memory settings on no-op saves, and persists pending language changes even if another side effect fails; pending language selection is processed before opening diagnostics, so a required restart takes precedence. Data-directory migration serializes under the operation then settings locks. Task enumeration fallbacks/self-check, LogDir checks, and the reminder task's absolute schtasks.exe path were fixed. Language selection saves after a 250 ms debounce or when the dialog closes (fast Cancel still commits, and restarts when the effective language changes). The English catalog now has 755 strings. Code signing and signed self-update verification remain future work.

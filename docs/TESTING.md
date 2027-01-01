@@ -1,6 +1,42 @@
 # 测试记录
 
-## v0.11.2（未发布，2027-01-01）
+## v0.11.3（未发布，2027-01-01）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T112 | CLI 超时守护绕过全机操作锁与锁竞争（首轮） | Windows PowerShell 5.1，临时脚本/ProgramData，管理员检查替换；测试副本的 Invoke-Lock/Remove-UpdateWatchdog 替换为仅写标记的桩，Core 副本的全机互斥量改为唯一测试名。持有测试互斥量的子进程 HOLDER_ACQUIRED=True；autolock 在 0.8 秒内到达桩（AUTOLOCK_MARKER=True），未等待该互斥量；同时执行的 lock 未到达桩（LOCK_BLOCKED_MARKER=False，输出冲突提示），holder 释放后 lock 到达桩（LOCK_FREE_MARKER=True）。未修改 Windows 更新状态、计划任务或真实 ProgramData。 |
+| T113 | 设置字段级合并与跨进程并发 | 临时 ProgramData；依次用 Save-AppSettingsPatch 修改 CloseToTray、Theme、Language、ReminderDay/ReminderTime，每步其他字段保留；ReminderDay=99 被拒绝且文件不变。两个并发 PowerShell 5.1 进程各 30 次写入不同字段组（间隔 15 ms）；最终 settings.json 同时保留 CloseToTray=True、Theme=dark、ReminderDay=3、ReminderTime=05:15，未出现整份快照互相覆盖。 |
+| T114 | 语言/主题/未保存确认回归（v0.11.3） | 临时 GUI 副本（临时 ProgramData、管理员检查替换、测试专用单实例互斥/事件名、注入定时器）重跑 direct/same/dirty-no/dirty-yes/theme-direct 五模式，均 pass=True。在新的 250 ms 语言防抖下，direct 仍自动保存 Language=en-US 并重启（新进程打开英文设置窗口，ReminderDay=7、ReminderTime=09:30 保留）；same（zh-CN→system）只保存偏好不重启；dirty-no 选“否”保留语言和其他未保存更改；dirty-yes 选“是”只保存语言并重启，未保存的提醒日期丢弃；theme-direct 先保存 dark 主题再切语言，不误报并保留 dark。确认框“否/是”通过 Win32 BM_CLICK 点击指定按钮 ID 验证，未按 Enter 验证默认焦点，也未做物理鼠标点击。 |
+| T115 | data-dir.json 警告语言跟随设置 | 临时 settings.json 预置 Language=en-US 且 data-dir.json 指向相对路径，Core 加载后警告文本为英文；将 Language 改为 zh-CN 后同一场景的警告文本为中文，说明加载后重新本地化生效。 |
+| T116 | 目录联接/物理路径与日志安全 | 临时真实目录与目录联接；Resolve-UpdatePhysicalPath 对真实目录和联接返回相同物理路径；不存在子路径的 Test-UpdatePathUnder 也正确解析；Move-UpdateLogFile 在源目录目标与联接目标指向同一物理文件时直接返回，日志仍存在且内容不变；Test-UpdateDirectoryHasReparsePoint 能检测子目录联接。测试还确认路径包含性检查已使用物理路径。 |
+| T117 | 任务枚举完整性与恢复校验 | 非管理员、临时 ProgramData：Get-BaselineTaskSnapshot 与 Get-TaskSnapshot 对当前系统返回完整性 True；用函数覆盖模拟枚举不完整后，Get-OverallState 从 Locked 变为 Mixed，自检加入“无法完整枚举 Windows 更新任务，状态判定可能不可靠。”；Test-UpdateRestoreComplete 在无备份且系统仍锁定的当前状态下返回 Success=False，列出服务 ACL/启动类型/策略问题，未出现异常。 |
+| T118 | 卸载 -DataPath 校验与更新模式目录保护 | 以临时 ProgramData 直接运行 Uninstall.ps1 -DataPath C:\Windows\System32（非管理员；校验在 UAC 前）得到错误并以 LASTEXITCODE=1 退出，未触发 UAC；Set-UpdateLogDirectory 在更新模式标记存在时抛出更新会话拒绝错误，未修改设置；操作锁在函数返回/错误路径的释放由 finally 结构保证。 |
+| T119 | v0.11.3 收尾静态校验 | Windows PowerShell 5.1：7 个产品脚本 Parser 0 错误；Core/GUI/CLI/Reminder/Uninstall 单 BOM=True，Localization/SystemTaskAction BOM=False；AST 提取的 T() 字面量键=755、locales/en-US.json=755、missing=0、extra=0；Core/GUI 版本 0.11.3，README 当前版本 v0.11.3 且英文资源 755 条，CHANGELOG/TESTING 均含 v0.11.3 节；文档均为 CRLF、无 BOM；无重复 BOM。静态校验未修改系统。 |
+| T120 | 独立专项审查与复审 | 三名独立子代理分别做代码审查、功能审查和缺陷猎手审查。首轮确认并在第一轮修正中处理的旧问题包括：autolock 被操作锁阻塞、CLI 锁变量冲突、日志经联接/别名移动、shutdown 参数与退出码、自动重启部分成功判定、早期数据目录警告语言、drive-relative 指针、英文标点混杂、确认框默认按钮等。复审报告的新增/残留问题包括：管理员态所有者校验仍信任当前用户且默认指针目录未收紧（高）、autolock 预删守护任务且与卡死作业/共享 SYSTEM 辅助任务存在风险（高）、data-dir.json 与 -DataPath 接受 ProgramData/Users/Public 等共享根或父目录且未查祖先联接（高）、备份中额外服务不恢复、卸载恢复校验对 Windows 任务自然变化误报、设置保存无改动仍重放系统副作用、任务枚举额外读取与自检二次枚举漏记完整性、语言防抖/取消/保存交互、LogDir 根相对路径、schtasks 经 PATH、恢复校验任务快照解包与策略空值比较等。对应修正与测试见 T121-T129。第三轮复审进一步报告：共享/系统已知文件夹（Common* 与 Users\Default）保护缺口、无有效备份/空任务列表时卸载任务校验缺口、正常 Invoke-Lock 部分失败仍删除守护任务、提醒组局部修改使用旧控件值且无改动保存不刷新内存、语言防抖与诊断跳转/副作用失败重启边界、-DataPath 在真实提权下的所有者要求、非管理员上下文的任务可见性等。对应修正、扩展测试与残余记录见 T130。Start-UiJob 仍对所有 GUI 后台作业（含只读 appcheck）持全机操作锁，属于已知可用性取舍，并不是已修复项。 |
+| T121 | 路径白名单、所有者信任、LogDir 与恢复服务集合 | 临时 Core 副本/ProgramData，非管理员。Test-AppDataPointerPathAllowed：C:\ProgramData、C:\Users、C:\Users\Public、C:\Windows、AppRoot 父目录均 False；临时子目录 True；经目录联接的子目录和联接本身 False；不存在的合规子路径 True。模拟管理员态（IsElevatedProcess=True）：当前用户所有文件被拒绝，Administrators 所有的真实 C:\ProgramData\WinUpdateLock 被接受；非管理员态当前用户文件被接受。Read-AppSettings 对根相对 LogDir 回退数据目录，盘符绝对与 UNC 保留。可信备份服务集合包含 BITS 与 dot.name，包含路径分隔符/危险字符的名称被过滤。 |
+| T122 | 重解析点数据树与物理路径 | 临时 Core：联接、联接子目录及数据树调用 Test-AppPathHasReparsePoint / Test-UpdateDirectoryHasReparsePoint 均为 True；Protect-UpdateDataDirectoryTree 对联接抛出“程序数据目录包含符号链接或目录联接，已停止使用”；Test-UpdatePathUnder 对经联接与真实路径互判为同一物理路径。非管理员对真实目录设置 ACL 因无法把所有者设为 Administrators 而失败，属于预期权限限制；未用于产品判定。 |
+| T123 | 卸载恢复校验：任务/服务漂移与真实遗留 | 临时 Core，桩备份/策略/任务/服务；六场景：额外禁用任务 + 备份额外服务 BITS 已消失 → Success=True；备份中原本启用的任务当前仍禁用 → Success=False（任务仍处于禁用状态）；备份任务被 Windows 移除 → Success=True；基线服务 Start=4 → False；备份额外服务 BITS Start=4 → False；任务枚举不完整 → False（含枚举不完整问题）。测试同时覆盖策略空值比较与任务快照解包；未执行真实卸载或系统服务修改。 |
+| T124 | autolock 最终路径：正常、应急与失败回退 | 临时 CLI/Core 副本（管理员检查替换、唯一测试互斥量；Invoke-Lock、Invoke-WatchdogEmergencyLock、Remove-UpdateWatchdog、Write-AppLog 替换为日志桩）。互斥量空闲：仅 NORMAL_LOCK；由驱动进程持有：仅 EMERGENCY_LOCK；正常桩抛错且空闲：NORMAL_LOCK → 失败日志 → EMERGENCY_LOCK；正常与应急均抛错：相同两次调用并出现异常，四种场景均未出现 REMOVE_WATCHDOG。空闲与失败路径结束后操作锁可再次获取；未执行真实服务/策略/任务操作。驱动未记录退出码。 |
+| T125 | 应急上锁函数成功/失败边界 | 临时 Core 桩服务/策略/ACL：全部基线服务 Start=4、ACL 锁定、策略=1 时，应急函数不抛错并各调用一次 Remove-UpdateWatchdog / Clear-UpdateModeMarker；模拟 wuauserv ACL 未锁定时抛出“超时守护应急上锁未完成，等待重试: wuauserv: 服务键 ACL 未锁定”，且不删除守护任务、不清除更新模式标记。 |
+| T126 | 守护任务触发器与动作 | 临时 Core，预加载 ScheduledTasks 模块后把 Register-ScheduledTask 替换为捕获桩；调用 Register-UpdateWatchdog -Minutes 30：任务名 WinUpdateLock-AutoRelock，触发器 MSFT_TaskTimeTrigger，Repetition.Interval=PT5M、Duration=P1D，MultipleInstances=IgnoreNew，ExecutionTimeLimit=PT10M，动作参数含 -Action autolock -NoPause。未注册真实计划任务。 |
+| T127 | 设置保存：无改动、副作用门控与字段合并 | 临时 GUI 副本 + 临时 ProgramData + 注入定时器；启动项/启动器/提醒副作用函数换为日志桩、Restart 换为记录桩；使用真实设置窗口与保存按钮。S0 无改动保存：设置文件哈希不变、无副作用；S1 仅 CloseToTray：只写 CloseTray=true，无副作用；S2 启用提醒并改日期 17：只调用 Enable-UpdateReminder 17 09:30，文件 Day=17；S3 仅启动器 public：只调用 Set-UpdateDesktopLauncher public；S4 仅登录启动：只调用 Enable-UpdateStartup；S5 先点深色主题再保存：文件 Theme=dark，无副作用；S6 外部会话把 ReminderDay 改成 15 后仅改 CloseToTray 保存：文件保留 Day=15、CloseTray=true，无提醒副作用。全部通过；未改真实计划任务、启动项或快捷方式。 |
+| T128 | 语言防抖窗口内取消/保存 | 同一临时 GUI：初始 Language=zh-CN；在 250 ms 防抖窗口内选 English 后立即点取消（R3），以及选 English 后立即点保存（R4），均保存 Language=en-US 并请求自动重启（Restart 记录桩），无其他系统副作用；R3 不再因快速取消丢失选择。未启动真实重启后进程。 |
+| T129 | 数据目录迁移与设置锁串行化 | 临时 Core/ProgramData、唯一互斥量；子进程先持有设置锁，再调用 Set-UpdateDataDirectory（内部迁移函数替换为桩）：约 5.03 秒后抛出“无法获取设置写入锁。”，内部迁移调用 0 次，操作锁已释放；释放设置锁后再次调用成功并在持有两把锁的情况下进入内部函数 1 次。验证了操作→设置锁顺序和失败释放；未执行真实数据迁移。 |
+
+
+| T130 | 第三轮复审后的修正验证与收口 | 临时副本/桩验证（未触碰真实系统）：(1) 已知文件夹：在临时 ProgramData 环境下，C:\ProgramData\Microsoft\Windows\Start Menu、Programs/Startup/Administrative Tools、Templates、OEM Links、Users\Public\Desktop/Documents、Users\Default 及其子路径均被 Test-AppDataPointerPathAllowed 拒绝；ProgramData、Public、临时 TEMP 下专用合规子目录仍允许。(2) 卸载校验：无有效备份或备份任务列表为空且当前任务禁用 → Success=False；无备份且全部任务 Ready → True；有非空任务备份且存在额外禁用任务 → True。(3) 使用真实 Invoke-Lock + 写操作桩：任务禁用失败或服务键 ACL 失败导致最终状态 Mixed 时，不删除守护任务、不清除更新模式标记，并抛出可识别错误；CLI autolock 记录失败后转入应急桩；最终状态 Locked 时正常删除守护/清标记。(4) 应急上锁扩展验证：额外服务 Start 未禁用/ACL 未锁、基线服务仍运行、SCM StartType 非 Disabled、服务缺失均抛错且不删除守护/不清标记；全部目标通过才清理。(5) 无备份 Invoke-Unlock：任务枚举不完整时在修改前抛出；枚举完整时只取一次快照并完成恢复。(6) GUI：S7 外部 ReminderDay=15 后仅改提醒时间为 10:30，文件保持 Day=15/Time=10:30 且副作用为 EnableUpdateReminder 15 10:30；S8 外部改 Day=15 后无改动保存，文件哈希不变、无副作用、内存刷新为 Day=15；S9 语言已保存但启动器副作用抛错，错误提示含语言重启说明，取消后仍请求重启；D1 防抖窗口内选语言后立即点诊断，先保存语言并请求重启，诊断未打开；D2 已保存语言待重启时点击诊断，直接关闭设置并请求重启、不进入诊断确认；S0-S6、R3、R4 回归全部通过。(7) 文档、资源 755 键、T119/T120/T130 与未推送/未签名声明一致。残余/限制：Start-UiJob 仍对只读 appcheck 持操作锁；真实 UAC 下 -DataPath 目标需 Administrators/SYSTEM 所有；非管理员任务可见性需管理员环境复验；应急上锁按设计不处理任务；Enter-UpdateMode 第二快照守卫仅由代码审查覆盖、未单独桩测。 |
+
+### 备注（v0.11.3）
+
+- 全部测试使用临时 GUI/脚本副本和临时 ProgramData，未触碰真实 C:\ProgramData\WinUpdateLock、Windows 更新服务/策略或计划任务。真实管理员/UAC 提权、管理员 ACL 收紧、真实计划任务注册、真实服务/ACL 写入、真实卸载和真实数据迁移均未执行；相关结论由代码审查、IsElevatedProcess 仿真与隔离测试覆盖。
+- v0.11.3 收尾写版本号时曾产生 Core/GUI 双 BOM；独立审查发现后移除第二个 BOM，最终 Windows PowerShell 5.1 Parser 检查为 0 错误且无重复 BOM。最终版本/语言键/收尾校验记录见 T119。
+- 首轮 T112 的 autolock 行为已在独立复审后调整为 T124 的最终路径（先尝试操作锁，忙时应急上锁）；T114 的 250 ms 防抖测试保留，关闭设置时提交与快速取消见 T128；恢复校验漂移场景见 T123。
+- 确认框默认按钮改为“否”通过代码审查与控件参数核对；现有自动测试只点击了指定按钮 ID，未验证 Enter 默认焦点行为。语言测试通过注入定时器触发真实控件事件，不是物理鼠标或键盘输入。
+- 第三轮修正的验证：见 T130（含已知文件夹、无备份任务校验、真实 Invoke-Lock 最终状态守卫、应急上锁扩展校验、解锁前任务快照预检、S7/S8/S9/D1 GUI 场景）。
+- 已知限制：Start-UiJob 对只读 appcheck 也持全机操作锁；真实 UAC 下 -DataPath 目标必须是 Administrators/SYSTEM 所有；非管理员上下文的任务枚举可见性不能代表生产管理员环境；应急上锁按设计不处理更新任务。
+- v0.11.3 尚未推送、未打 tag、未创建 GitHub Release；代码签名发布仍因缺少可用证书与签名工具而延后。软件自身更新未校验签名。
+
+## v0.11.2（已发布，2027-01-01）
 
 | 编号 | 测试 | 结果 |
 |---|---|---|

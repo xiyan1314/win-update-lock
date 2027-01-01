@@ -10,7 +10,9 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.11.2'
+$script:Version = '0.11.3'
+$script:PowerShellExePath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if (-not (Test-Path -LiteralPath $script:PowerShellExePath)) { $script:PowerShellExePath = Join-Path $PSHOME 'powershell.exe' }
 $script:AppRoot = $PSScriptRoot
 . (Join-Path $script:AppRoot 'UpdateLock.Localization.ps1')
 $defaultDataDir = [IO.Path]::GetFullPath((Join-Path $env:ProgramData 'WinUpdateLock'))
@@ -20,29 +22,327 @@ $script:DataDirPointerFile = Join-Path $script:DefaultDataDir 'data-dir.json'
 $script:DataDir = $script:DefaultDataDir
 $script:DataDirIsCustom = $false
 $script:DataDirResolutionWarning = ''
-if (Test-Path -LiteralPath $script:DataDirPointerFile -PathType Leaf) {
+$script:DataDirAclHardenedFor = ''
+$script:DataDirOwnerTrustedAtLoad = $true
+$script:DataDirResolutionWarningCode = ''
+$script:DataDirResolutionWarningDetail = ''
+$script:DefaultDataDirAclHardenedFor = ''
+$script:IsElevatedProcess = $false
+try {
+    $elevationIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $elevationPrincipal = New-Object Security.Principal.WindowsPrincipal($elevationIdentity)
+    $script:IsElevatedProcess = $elevationPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+} catch { }
+
+function Test-AppTrustedPathOwner {
+    param([string]$Path)
+    if (-not $Path) { return $false }
     try {
-        $pointerRaw = Get-Content -LiteralPath $script:DataDirPointerFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        $pointerDir = ''
-        if ($pointerRaw -and $pointerRaw.PSObject.Properties['DataDir']) { $pointerDir = ([string]$pointerRaw.DataDir).Trim() }
-        if (-not $pointerDir) {
-            $script:DataDirResolutionWarning = (T 'data-dir.json 缺少 DataDir')
-        } elseif ($pointerDir -match '^[\\/]{2}') {
-            $script:DataDirResolutionWarning = (T 'data-dir.json 的 DataDir 是 UNC/网络路径，已忽略')
-        } elseif (-not [IO.Path]::IsPathRooted($pointerDir)) {
-            $script:DataDirResolutionWarning = (T 'data-dir.json 的 DataDir 不是绝对路径，已忽略')
+        $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+        $ownerSid = ''
+        try { $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch { $ownerSid = '' }
+        if (-not $ownerSid) { return $false }
+        if ($ownerSid -eq 'S-1-5-18' -or $ownerSid -eq 'S-1-5-32-544') { return $true }
+        # UAC elevation only changes the integrity level, not the user SID. A medium-integrity
+        # process running under the same admin account can create user-owned files in writable
+        # locations; elevated data operations must only trust Administrators/SYSTEM-owned data.
+        if ($script:IsElevatedProcess) { return $false }
+        $currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        return ($ownerSid -eq $currentSid)
+    } catch { return $false }
+}
+
+function Test-AppPathHasReparsePoint {
+    param([string]$Path)
+    if (-not $Path) { return $true }
+    $current = $Path
+    while ($current) {
+        $item = $null
+        try { $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop } catch { $item = $null }
+        if ($item -and (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { return $true }
+        $parent = Split-Path -Path $current -Parent
+        if (-not $parent -or $parent.Equals($current, [System.StringComparison]::OrdinalIgnoreCase)) { break }
+        $current = $parent
+    }
+    return $false
+}
+
+function Remove-UpdateUnsafeDataFile {
+    param([string]$Path)
+    if (-not $Path) { return }
+    $item = $null
+    try { $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop } catch { return }
+    if (-not $item -or $item.PSIsContainer) { return }
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+        return
+    }
+    $trusted = $false
+    try { $trusted = Test-AppTrustedPathOwner -Path $Path } catch { $trusted = $false }
+    if (-not $trusted) { Remove-Item -LiteralPath $Path -Force -ErrorAction Stop }
+}
+
+function Resolve-UpdatePhysicalPath {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    $full = $null
+    try { $full = [IO.Path]::GetFullPath($Path) } catch { return '' }
+    $trimmed = $full
+    if ($trimmed.Length -gt 3) { $trimmed = $trimmed.TrimEnd('\') }
+    $suffixParts = New-Object 'System.Collections.Generic.List[string]'
+    $probe = $trimmed
+    while ($probe -and -not (Test-Path -LiteralPath $probe)) {
+        $probeRoot = [IO.Path]::GetPathRoot($probe)
+        if (-not $probeRoot -or $probe.Equals($probeRoot, [System.StringComparison]::OrdinalIgnoreCase)) { break }
+        $leaf = Split-Path -Leaf $probe
+        $parent = Split-Path -Parent $probe
+        if (-not $leaf -or -not $parent -or $parent -eq $probe) { break }
+        $suffixParts.Insert(0, $leaf)
+        $probe = $parent
+    }
+    if (-not $probe -or -not (Test-Path -LiteralPath $probe)) { return $trimmed }
+    if (-not ('WulPathNative' -as [type])) {
+        $nativeSource = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+public static class WulPathNative
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle hFile, StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags);
+
+    public static string GetFinalPath(string path)
+    {
+        using (SafeFileHandle handle = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
+        {
+            if (handle == null || handle.IsInvalid) { return null; }
+            StringBuilder builder = new StringBuilder(32768);
+            uint length = GetFinalPathNameByHandleW(handle, builder, (uint)builder.Capacity, 0);
+            if (length == 0) { return null; }
+            return builder.ToString();
+        }
+    }
+}
+'@
+        try { Add-Type -TypeDefinition $nativeSource -ErrorAction Stop } catch { return $trimmed }
+    }
+    $final = $null
+    try { $final = [WulPathNative]::GetFinalPath($probe) } catch { $final = $null }
+    if (-not $final) { return $trimmed }
+    if ($final.StartsWith('\\?\UNC\')) { $final = '\\' + $final.Substring(8) }
+    elseif ($final.StartsWith('\\?\')) { $final = $final.Substring(4) }
+    if ($suffixParts.Count -gt 0) {
+        $base = $final
+        if ($base.Length -gt 3) { $base = $base.TrimEnd('\') }
+        return ($base.TrimEnd('\') + '\' + ($suffixParts -join '\'))
+    }
+    return $final
+}
+
+function Test-AppDataPointerPathAllowed {
+    param([string]$Path, [switch]$SkipOwnerCheck)
+    if (-not $Path) { return $false }
+    if ($Path -notmatch '^[A-Za-z]:[\\/]') { return $false }
+    try { $full = [IO.Path]::GetFullPath($Path) } catch { return $false }
+    if ($full.Length -gt 3) { $full = $full.TrimEnd('\') }
+    if ($full.Length -gt 200) { return $false }
+    $root = [IO.Path]::GetPathRoot($full)
+    if (-not $root -or $root.Equals($full, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    if (Test-AppPathHasReparsePoint -Path $full) { return $false }
+
+    # Reject targets that are or contain protected roots, or that live inside system/program/
+    # app/default-data roots and shared system known folders (Common Start Menu, Templates,
+    # Public Documents, etc.). Dedicated subfolders directly under ProgramData, Users or Public
+    # remain eligible if they pass owner/reparse/containment checks.
+    $knownFolderPaths = New-Object System.Collections.Generic.List[string]
+    foreach ($folderName in [Enum]::GetNames([Environment+SpecialFolder])) {
+        try {
+            $folderPath = [Environment]::GetFolderPath($folderName)
+            if ($folderPath) { $knownFolderPaths.Add([string]$folderPath) }
+        } catch { }
+    }
+    $commonForbidden = New-Object System.Collections.Generic.List[string]
+    foreach ($folderName in @(
+        'CommonStartMenu', 'CommonPrograms', 'CommonStartup', 'CommonDesktopDirectory',
+        'CommonTemplates', 'CommonDocuments', 'CommonMusic', 'CommonPictures', 'CommonVideos',
+        'CommonAdminTools', 'CommonOemLinks'
+    )) {
+        try {
+            $folderPath = [Environment]::GetFolderPath($folderName)
+            if ($folderPath) { $commonForbidden.Add([string]$folderPath) }
+        } catch { }
+    }
+    # GetFolderPath for ProgramData-based common folders follows an overridden ProgramData
+    # environment variable. Construct the real shared paths from CommonApplicationData so the
+    # loader, migration and uninstall use the same protection even in isolated test processes.
+    $commonDataRoot = ''
+    try { $commonDataRoot = [Environment]::GetFolderPath('CommonApplicationData') } catch { }
+    if (-not $commonDataRoot) { $commonDataRoot = $env:ALLUSERSPROFILE }
+    if ($commonDataRoot) {
+        foreach ($relativePath in @(
+            'Microsoft\Windows\Start Menu',
+            'Microsoft\Windows\Start Menu\Programs',
+            'Microsoft\Windows\Start Menu\Programs\Startup',
+            'Microsoft\Windows\Start Menu\Programs\Administrative Tools',
+            'Microsoft\Windows\Templates',
+            'OEM Links'
+        )) {
+            $commonForbidden.Add((Join-Path $commonDataRoot $relativePath))
+        }
+        $knownFolderPaths.Add([string]$commonDataRoot)
+    }
+    $defaultUserRoot = ''
+    try {
+        $userProfileRoot = [Environment]::GetFolderPath('UserProfile')
+        if ($userProfileRoot) {
+            $usersRoot = Split-Path -Path $userProfileRoot -Parent
+            if ($usersRoot) { $defaultUserRoot = Join-Path $usersRoot 'Default' }
+        }
+    } catch { }
+    $descendantForbidden = @(
+        $env:SystemRoot,
+        $env:ProgramFiles,
+        [Environment]::GetEnvironmentVariable('ProgramFiles(x86)'),
+        $script:AppRoot,
+        $script:DefaultDataDir,
+        $defaultUserRoot
+    ) + $commonForbidden.ToArray()
+    $protectedRoots = @(
+        $env:ProgramData,
+        $env:ALLUSERSPROFILE,
+        $env:USERPROFILE,
+        $env:PUBLIC,
+        $env:LOCALAPPDATA,
+        $env:APPDATA,
+        $defaultUserRoot
+    ) + $knownFolderPaths.ToArray()
+    $normalizeRoot = {
+        param([string]$RootPath)
+        if (-not $RootPath) { return '' }
+        try { $rootFull = [IO.Path]::GetFullPath($RootPath) } catch { return '' }
+        if ($rootFull.Length -gt 3) { $rootFull = $rootFull.TrimEnd('\') }
+        return $rootFull
+    }
+    $forbiddenNormalized = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($itemPath in $descendantForbidden) {
+        $normalizedRoot = & $normalizeRoot $itemPath
+        if ($normalizedRoot -and -not $forbiddenNormalized.Contains($normalizedRoot)) { $forbiddenNormalized.Add($normalizedRoot) }
+    }
+    $protectedNormalized = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($itemPath in @($descendantForbidden + $protectedRoots)) {
+        $normalizedRoot = & $normalizeRoot $itemPath
+        if ($normalizedRoot -and -not $protectedNormalized.Contains($normalizedRoot)) { $protectedNormalized.Add($normalizedRoot) }
+    }
+
+    # Compare the lexical path and its final physical path. This catches short names, drive
+    # aliases and reparse-based redirection while preserving the strict local-fixed-drive rule.
+    $physical = $full
+    try { $resolvedPhysical = Resolve-UpdatePhysicalPath -Path $full; if ($resolvedPhysical) { $physical = $resolvedPhysical } } catch { }
+    if ($physical.Length -gt 3) { $physical = $physical.TrimEnd('\') }
+    if ($physical.Length -gt 200) { return $false }
+    $candidates = @($full)
+    if (-not $physical.Equals($full, [System.StringComparison]::OrdinalIgnoreCase)) { $candidates += $physical }
+    foreach ($candidate in $candidates) {
+        $candidateRoot = [IO.Path]::GetPathRoot($candidate)
+        if (-not $candidateRoot -or $candidateRoot.Equals($candidate, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+        try {
+            $drive = New-Object System.IO.DriveInfo($candidateRoot)
+            if ($drive.DriveType -ne [System.IO.DriveType]::Fixed) { return $false }
+            if (@('NTFS', 'ReFS') -notcontains $drive.DriveFormat) { return $false }
+        } catch { return $false }
+        foreach ($forbiddenPath in $forbiddenNormalized) {
+            if ($candidate.Equals($forbiddenPath, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+            if ($candidate.StartsWith(($forbiddenPath + [IO.Path]::DirectorySeparatorChar), [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+        }
+        foreach ($protectedPath in $protectedNormalized) {
+            if ($candidate.Equals($protectedPath, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+            if ($protectedPath.StartsWith(($candidate + [IO.Path]::DirectorySeparatorChar), [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+        }
+    }
+    if (Test-Path -LiteralPath $full) {
+        try {
+            $item = Get-Item -LiteralPath $full -Force -ErrorAction Stop
+            if (-not $item.PSIsContainer) { return $false }
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+            if (-not $SkipOwnerCheck -and -not (Test-AppTrustedPathOwner -Path $full)) { return $false }
+        } catch { return $false }
+    }
+    return $true
+}
+
+function Resolve-DataDirResolutionWarningText {
+    $code = [string]$script:DataDirResolutionWarningCode
+    $detail = [string]$script:DataDirResolutionWarningDetail
+    switch ($code) {
+        'default-owner' { return (T '默认数据目录的所有者不可信，已停止使用。') }
+        'pointer-reparse' { return (T 'data-dir.json 是符号链接或目录联接，已忽略') }
+        'pointer-owner' { return (T 'data-dir.json 的所有者不可信，已忽略') }
+        'missing-datadir' { return (T 'data-dir.json 缺少 DataDir') }
+        'unc' { return (T 'data-dir.json 的 DataDir 是 UNC/网络路径，已忽略') }
+        'not-absolute' { return (T 'data-dir.json 的 DataDir 不是绝对路径，已忽略') }
+        'unsafe' { return (T 'data-dir.json 的 DataDir 指向不安全的目录，已忽略') }
+        'custom-unavailable' { return ((T '自定义数据目录不可用: ') + $detail) }
+        'read-failed' { return ((T '读取 data-dir.json 失败: ') + $detail) }
+        default { return '' }
+    }
+}
+
+if (Test-Path -LiteralPath $script:DefaultDataDir -PathType Container) {
+    try { $script:DataDirOwnerTrustedAtLoad = Test-AppTrustedPathOwner -Path $script:DefaultDataDir } catch { $script:DataDirOwnerTrustedAtLoad = $false }
+    if (-not $script:DataDirOwnerTrustedAtLoad) {
+        $script:DataDirResolutionWarningCode = 'default-owner'
+        $script:DataDirResolutionWarning = (T '默认数据目录的所有者不可信，已停止使用。')
+    }
+}
+if ($script:DataDirOwnerTrustedAtLoad -and (Test-Path -LiteralPath $script:DataDirPointerFile -PathType Leaf)) {
+    try {
+        $pointerItem = Get-Item -LiteralPath $script:DataDirPointerFile -Force -ErrorAction Stop
+        if (($pointerItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            $script:DataDirResolutionWarningCode = 'pointer-reparse'
+            $script:DataDirResolutionWarning = (T 'data-dir.json 是符号链接或目录联接，已忽略')
+        } elseif (-not (Test-AppTrustedPathOwner -Path $script:DataDirPointerFile)) {
+            $script:DataDirResolutionWarningCode = 'pointer-owner'
+            $script:DataDirResolutionWarning = (T 'data-dir.json 的所有者不可信，已忽略')
         } else {
-            $pointerFull = [IO.Path]::GetFullPath($pointerDir)
-            if ($pointerFull.Length -gt 3) { $pointerFull = $pointerFull.TrimEnd('\') }
-            if (-not $pointerFull.Equals($script:DefaultDataDir, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $script:DataDir = $pointerFull
-                $script:DataDirIsCustom = $true
-                if (-not (Test-Path -LiteralPath $pointerFull -PathType Container)) {
-                    $script:DataDirResolutionWarning = (T '自定义数据目录不可用: ') + $pointerFull
+            $pointerRaw = Get-Content -LiteralPath $script:DataDirPointerFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $pointerDir = ''
+            if ($pointerRaw -and $pointerRaw.PSObject.Properties['DataDir']) { $pointerDir = ([string]$pointerRaw.DataDir).Trim() }
+            if (-not $pointerDir) {
+                $script:DataDirResolutionWarningCode = 'missing-datadir'
+                $script:DataDirResolutionWarning = (T 'data-dir.json 缺少 DataDir')
+            } elseif ($pointerDir -match '^[\\/]{2}') {
+                $script:DataDirResolutionWarningCode = 'unc'
+                $script:DataDirResolutionWarning = (T 'data-dir.json 的 DataDir 是 UNC/网络路径，已忽略')
+            } elseif ($pointerDir -notmatch '^[A-Za-z]:[\\/]') {
+                $script:DataDirResolutionWarningCode = 'not-absolute'
+                $script:DataDirResolutionWarning = (T 'data-dir.json 的 DataDir 不是绝对路径，已忽略')
+            } else {
+                $pointerFull = [IO.Path]::GetFullPath($pointerDir)
+                if ($pointerFull.Length -gt 3) { $pointerFull = $pointerFull.TrimEnd('\') }
+                if (-not $pointerFull.Equals($script:DefaultDataDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    if (-not (Test-AppDataPointerPathAllowed -Path $pointerFull)) {
+                        $script:DataDirResolutionWarningCode = 'unsafe'
+                        $script:DataDirResolutionWarning = (T 'data-dir.json 的 DataDir 指向不安全的目录，已忽略')
+                    } else {
+                        $script:DataDir = $pointerFull
+                        $script:DataDirIsCustom = $true
+                        if (-not (Test-Path -LiteralPath $pointerFull -PathType Container)) {
+                            $script:DataDirResolutionWarningCode = 'custom-unavailable'
+                            $script:DataDirResolutionWarningDetail = $pointerFull
+                            $script:DataDirResolutionWarning = (T '自定义数据目录不可用: ') + $pointerFull
+                        }
+                    }
                 }
             }
         }
     } catch {
+        $script:DataDirResolutionWarningCode = 'read-failed'
+        $script:DataDirResolutionWarningDetail = [string]$_.Exception.Message
         $script:DataDirResolutionWarning = (T '读取 data-dir.json 失败: ') + $_.Exception.Message
     }
 }
@@ -93,6 +393,11 @@ $script:OperationLockWaitMs = 1500
 $script:OperationLockHeld = 0
 $script:OperationLockKind = ''
 $script:OperationLockMutex = $null
+$script:SettingsLockName = 'Global\WinUpdateLock-Settings-v1'
+$script:SettingsLockHeld = 0
+$script:SettingsLockMutex = $null
+$script:BaselineTaskSnapshotComplete = $false
+$script:LastTaskSnapshotComplete = $false
 
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -106,6 +411,34 @@ function Initialize-AppData {
             throw ((T '自定义数据目录不存在或不可访问: ') + $script:DataDir + (T '。请恢复该磁盘/目录，或删除 ') + $script:DataDirPointerFile + (T ' 后恢复默认数据目录。'))
         }
         New-Item -ItemType Directory -Force -Path $script:DataDir | Out-Null
+    }
+    if (Test-IsAdministrator) {
+        if (-not (Test-AppTrustedPathOwner -Path $script:DataDir)) {
+            throw ((T '程序数据目录所有者不可信，已停止使用: ') + $script:DataDir)
+        }
+        if ($script:DataDirAclHardenedFor -ne $script:DataDir) {
+            try { Protect-UpdateDataDirectoryTree -Path $script:DataDir }
+            catch { throw ((T '无法应用程序数据目录安全 ACL: ') + $_.Exception.Message) }
+            $script:DataDirAclHardenedFor = $script:DataDir
+        }
+        # A custom data directory is selected through the pointer in the default directory.
+        # Tighten the default pointer directory too, otherwise a medium-integrity process
+        # could replace the pointer while the custom directory itself remains protected.
+        $defaultPathNormalized = Normalize-AppDirectoryPath -Path $script:DefaultDataDir
+        if ($defaultPathNormalized -and -not $defaultPathNormalized.Equals($script:DataDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+            if (Test-Path -LiteralPath $defaultPathNormalized -PathType Container) {
+                if (-not (Test-AppTrustedPathOwner -Path $defaultPathNormalized)) {
+                    throw ((T '程序数据目录所有者不可信，已停止使用: ') + $defaultPathNormalized)
+                }
+                if ($script:DefaultDataDirAclHardenedFor -ne $defaultPathNormalized) {
+                    try { Protect-UpdateDataDirectoryTree -Path $defaultPathNormalized }
+                    catch { throw ((T '无法应用程序数据目录安全 ACL: ') + $_.Exception.Message) }
+                    $script:DefaultDataDirAclHardenedFor = $defaultPathNormalized
+                }
+            }
+        } elseif ($defaultPathNormalized -and $script:DataDirAclHardenedFor -eq $script:DataDir) {
+            $script:DefaultDataDirAclHardenedFor = $defaultPathNormalized
+        }
     }
 }
 
@@ -159,6 +492,49 @@ function Exit-UpdateOperationLock {
     $mutex = $script:OperationLockMutex
     $script:OperationLockMutex = $null
     $script:OperationLockKind = ''
+    if ($mutex) {
+        try { $mutex.ReleaseMutex() } catch { }
+        try { $mutex.Dispose() } catch { }
+    }
+}
+
+function Enter-UpdateSettingsLock {
+    param([int]$WaitMs = 5000)
+    if ($script:SettingsLockHeld -gt 0) {
+        $script:SettingsLockHeld++
+        return $true
+    }
+    try {
+        $mutex = New-Object System.Threading.Mutex($false, $script:SettingsLockName)
+    } catch {
+        throw ((T '无法访问全机设置锁: ') + $_.Exception.Message)
+    }
+    $acquired = $false
+    try {
+        try {
+            $acquired = $mutex.WaitOne([Math]::Max(0, [int]$WaitMs))
+        } catch [System.Threading.AbandonedMutexException] {
+            $acquired = $true
+        }
+    } catch {
+        try { $mutex.Dispose() } catch { }
+        throw
+    }
+    if (-not $acquired) {
+        try { $mutex.Dispose() } catch { }
+        return $false
+    }
+    $script:SettingsLockMutex = $mutex
+    $script:SettingsLockHeld = 1
+    return $true
+}
+
+function Exit-UpdateSettingsLock {
+    if ($script:SettingsLockHeld -le 0) { return }
+    $script:SettingsLockHeld--
+    if ($script:SettingsLockHeld -gt 0) { return }
+    $mutex = $script:SettingsLockMutex
+    $script:SettingsLockMutex = $null
     if ($mutex) {
         try { $mutex.ReleaseMutex() } catch { }
         try { $mutex.Dispose() } catch { }
@@ -374,6 +750,12 @@ function Read-UpdateDiscoveryCache {
         $script:DiscoveryCacheLoaded = $true
         return $null
     }
+    if (-not (Test-AppTrustedPathOwner -Path $path)) {
+        $script:DiscoveryCache = $null
+        $script:DiscoveryCacheStamp = $stamp
+        $script:DiscoveryCacheLoaded = $true
+        return $null
+    }
     if ($script:DiscoveryCacheLoaded -and $script:DiscoveryCacheStamp -eq $stamp) {
         return $script:DiscoveryCache
     }
@@ -393,6 +775,7 @@ function Save-UpdateDiscoveryCache {
     if (-not $Discovery) { return $false }
     Initialize-AppData
     try {
+        Remove-UpdateUnsafeDataFile -Path $script:DiscoveryFile
         $json = $Discovery | ConvertTo-Json -Depth 8
         $utf8 = New-Object System.Text.UTF8Encoding($false)
         $temp = $script:DiscoveryFile + '.tmp-' + [guid]::NewGuid().ToString('N')
@@ -543,13 +926,18 @@ function Get-UpdateRestoreServiceNames {
         $seen[$key] = $true
         $result.Add([string]$n)
     }
+    # A backup that was validated structurally and passed the owner/integrity checks is the
+    # authoritative record of extra services that earlier versions locked. Include those safe
+    # service names too; otherwise a service discovered before discovery.json existed would
+    # stay disabled after unlock/uninstall. Reject names that could escape the Services key.
     if ($Backup -and $Backup.PSObject.Properties['Services'] -and $Backup.Services) {
-        foreach ($prop in $Backup.Services.PSObject.Properties) {
-            if (-not $prop.Name) { continue }
-            $key = ([string]$prop.Name).ToLowerInvariant()
+        foreach ($prop in @($Backup.Services.PSObject.Properties)) {
+            $n = [string]$prop.Name
+            if (-not $n -or $n.Length -gt 255 -or $n -eq '.' -or $n -eq '..' -or $n -match '[\\/:*?"<>|\x00-\x1f]') { continue }
+            $key = $n.ToLowerInvariant()
             if ($seen.ContainsKey($key)) { continue }
             $seen[$key] = $true
-            $result.Add([string]$prop.Name)
+            $result.Add($n)
         }
     }
     return $result.ToArray()
@@ -558,6 +946,8 @@ function Get-UpdateRestoreServiceNames {
 function Get-BaselineTaskSnapshot {
     # The ScheduledTasks module/cmdlets are expensive to load and query (~1s).
     # Reading the Task Scheduler 2.0 COM API is much faster and avoids loading the module.
+    # Completion is tracked so callers can fail closed instead of treating an empty or
+    # partial enumeration as proof that every update task is disabled/unlocked.
     $out = @()
     $folderFailed = $false
     try {
@@ -579,23 +969,35 @@ function Get-BaselineTaskSnapshot {
             }
         }
         if ($out.Count -gt 0 -and -not $folderFailed) {
+            $script:BaselineTaskSnapshotComplete = $true
             return ,@($out | Sort-Object { $_.TaskPath }, { $_.TaskName })
         }
-    } catch { }
+    } catch {
+        $folderFailed = $true
+    }
     $out = @()
-    try {
-        foreach ($t in Get-UpdateTaskObjects) {
-            $out += [ordered]@{ TaskPath = [string]$t.TaskPath; TaskName = [string]$t.TaskName; State = [string]$t.State }
+    $fallbackComplete = $true
+    foreach ($folderPath in $script:TaskFolders) {
+        $taskPath = $folderPath.TrimEnd('\') + '\'
+        try {
+            foreach ($t in @(Get-ScheduledTask -TaskPath $taskPath -ErrorAction Stop)) {
+                $out += [ordered]@{ TaskPath = [string]$t.TaskPath; TaskName = [string]$t.TaskName; State = [string]$t.State }
+            }
+        } catch {
+            if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound_TaskPath*') { $fallbackComplete = $false }
         }
-    } catch { }
-    return ,$out
+    }
+    $script:BaselineTaskSnapshotComplete = $fallbackComplete
+    return ,@($out | Sort-Object { $_.TaskPath }, { $_.TaskName })
 }
 
 function Get-TaskSnapshot {
     param($Discovery = $null)
     $baseline = Get-BaselineTaskSnapshot
+    $baselineComplete = [bool]$script:BaselineTaskSnapshotComplete
     $extras = @(Get-ExtraUpdateTaskTargets -Discovery $Discovery)
     if ($extras.Count -eq 0) {
+        $script:LastTaskSnapshotComplete = $baselineComplete
         if ($null -eq $baseline) { return ,@() }
         return ,@($baseline | Sort-Object { $_.TaskPath }, { $_.TaskName })
     }
@@ -614,6 +1016,7 @@ function Get-TaskSnapshot {
         }
     }
     $scheduler = $null
+    $extrasComplete = $true
     try {
         $scheduler = New-Object -ComObject Schedule.Service
         $scheduler.Connect()
@@ -638,8 +1041,26 @@ function Get-TaskSnapshot {
             }
             $seen[$key] = $true
             $out.Add([ordered]@{ TaskPath = $path; TaskName = $name; State = $state })
-        } catch { }
+        } catch {
+            $fallbackError = $null
+            if ($scheduler) {
+                try {
+                    $task = Get-ScheduledTask -TaskPath $path -TaskName $name -ErrorAction Stop
+                    $seen[$key] = $true
+                    $out.Add([ordered]@{ TaskPath = $path; TaskName = $name; State = [string]$task.State })
+                    continue
+                } catch { $fallbackError = $_ }
+            } else {
+                $fallbackError = $_
+            }
+            # A missing extra task is stale discovery state, not an enumeration failure.
+            # Any other read error must make the snapshot incomplete (fail closed).
+            if ($fallbackError -and $fallbackError.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*') {
+                $extrasComplete = $false
+            }
+        }
     }
+    $script:LastTaskSnapshotComplete = ($baselineComplete -and $extrasComplete)
     return ,@($out | Sort-Object { $_.TaskPath }, { $_.TaskName })
 }
 
@@ -942,8 +1363,14 @@ function Invoke-SystemTaskAction {
     if (-not (Test-Path -LiteralPath $script:HelperSource)) {
         throw ((T '缺少辅助脚本: ') + $script:HelperSource)
     }
+    if (Test-Path -LiteralPath $script:HelperCopy) {
+        Remove-Item -LiteralPath $script:HelperCopy -Force -ErrorAction Stop
+    }
     Copy-Item -LiteralPath $script:HelperSource -Destination $script:HelperCopy -Force
     Remove-Item -LiteralPath $script:TaskResult -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $script:TaskRequest) {
+        Remove-Item -LiteralPath $script:TaskRequest -Force -ErrorAction Stop
+    }
     $request = [ordered]@{
         GeneratedAt = (Get-Date).ToString('o')
         Tasks = @($TaskStates | ForEach-Object {
@@ -952,7 +1379,7 @@ function Invoke-SystemTaskAction {
     }
     $request | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:TaskRequest -Encoding UTF8
     $argLine = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script:HelperCopy + '" -RequestPath "' + $script:TaskRequest + '" -ResultPath "' + $script:TaskResult + '"'
-    $taskAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
+    $taskAction = New-ScheduledTaskAction -Execute $script:PowerShellExePath -Argument $argLine
     $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(5))
     $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
@@ -1067,11 +1494,17 @@ function Get-OverallState {
     $rootPolicyOn = (($p1 -eq 1) -and ($p2 -eq 1))
     $fullPolicyOn = ($rootPolicyOn -and ($p3 -eq 1))
     $tasks = Get-TaskSnapshot -Discovery $Discovery
+    $tasksComplete = [bool]$script:LastTaskSnapshotComplete
     $taskLocked = (@($tasks | Where-Object { $_.State -ne 'Disabled' }).Count -eq 0)
-    if ($fullyDisabled -eq $serviceNames.Count -and $running -eq 0 -and $aclLocked -eq $serviceNames.Count -and $fullPolicyOn -and $taskLocked) { return 'Locked' }
-    # Keep the original Unlocked semantics: this is also used by the CLI update
-    # flow and the uninstaller while update mode temporarily releases services.
-    if ($startLockPresent -eq 0 -and $aclLocked -eq 0 -and -not $rootPolicyOn) { return 'Unlocked' }
+    if ($fullyDisabled -eq $serviceNames.Count -and $running -eq 0 -and $aclLocked -eq $serviceNames.Count -and $fullPolicyOn -and $tasksComplete -and $taskLocked) { return 'Locked' }
+    # During an explicit update session, NoAutoUpdate is intentionally enabled and
+    # services/policies are temporarily released, so keep the Unlocked state used by
+    # the update flow. Outside update mode, NoAutoUpdate left behind means the system
+    # is still partially locked and must not be reported as fully Unlocked.
+    if ($startLockPresent -eq 0 -and $aclLocked -eq 0 -and -not $rootPolicyOn) {
+        if (Test-UpdateModeActive) { return 'Unlocked' }
+        if ($tasksComplete -and $p3 -ne 1) { return 'Unlocked' }
+    }
     return 'Mixed'
 }
 
@@ -1082,6 +1515,7 @@ function Get-LockSelfCheck {
     if ($script:DataDirResolutionWarning) { $issues.Add((T '数据目录引导异常: ') + $script:DataDirResolutionWarning) }
     elseif ($script:DataDirIsCustom -and -not (Test-Path -LiteralPath $script:DataDir -PathType Container)) { $issues.Add((T '自定义数据目录不可用: ') + $script:DataDir) }
     $state = Get-OverallState -Discovery $Discovery
+    if (-not $script:LastTaskSnapshotComplete) { $issues.Add((T '无法完整枚举 Windows 更新任务，状态判定可能不可靠。')) }
     if ($state -ne 'Locked') { $issues.Add((T '总体状态不是已锁定: ') + $state) }
     $serviceNames = @(Get-UpdateServiceTargets -Discovery $Discovery)
     foreach ($n in $serviceNames) {
@@ -1093,6 +1527,10 @@ function Get-LockSelfCheck {
         if (-not (Test-ServiceKeyAclLocked -Name $n)) { $issues.Add(($n + (T ': 服务键 ACL 未锁定'))) }
     }
     $tasks = Get-TaskSnapshot -Discovery $Discovery
+    if (-not $script:LastTaskSnapshotComplete) {
+        $taskEnumMessage = (T '无法完整枚举 Windows 更新任务，状态判定可能不可靠。')
+        if (-not $issues.Contains($taskEnumMessage)) { $issues.Add($taskEnumMessage) }
+    }
     $badTasks = @($tasks | Where-Object { $_.State -ne 'Disabled' }).Count
     if ($badTasks -gt 0) { $issues.Add(((T '有 ') + $badTasks + (T ' 个 Windows 更新任务未禁用'))) }
     if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'DisableWindowsUpdateAccess') -ne 1) { $issues.Add((T '策略 DisableWindowsUpdateAccess 未启用')) }
@@ -1124,6 +1562,30 @@ function Normalize-AppDirectoryPath {
     return $full
 }
 
+function ConvertTo-WindowsCommandLineArgument {
+    param([AllowNull()][string]$Value)
+    if ($null -eq $Value) { return '""' }
+    if ($Value.Length -eq 0) { return '""' }
+    if ($Value -notmatch '[\s"]') { return $Value }
+    $builder = New-Object System.Text.StringBuilder
+    [void]$builder.Append('"')
+    $backslashes = 0
+    foreach ($ch in $Value.ToCharArray()) {
+        if ([int]$ch -eq 92) { $backslashes++; continue }
+        if ([int]$ch -eq 34) {
+            if ($backslashes -gt 0) { [void]$builder.Append(('\' * ($backslashes * 2))) }
+            [void]$builder.Append('\"')
+            $backslashes = 0
+            continue
+        }
+        if ($backslashes -gt 0) { [void]$builder.Append(('\' * $backslashes)); $backslashes = 0 }
+        [void]$builder.Append($ch)
+    }
+    if ($backslashes -gt 0) { [void]$builder.Append(('\' * ($backslashes * 2))) }
+    [void]$builder.Append('"')
+    return $builder.ToString()
+}
+
 function ConvertTo-UpdateReminderTime {
     param([string]$Time)
     if ($Time -notmatch '^\s*(\d{1,2}):(\d{2})\s*$') { throw (T '提醒时间格式应为 HH:mm。') }
@@ -1148,6 +1610,10 @@ function Get-DefaultAppSettings {
 function Read-AppSettings {
     $settings = Get-DefaultAppSettings
     if (-not (Test-Path -LiteralPath $script:SettingsFile)) { return $settings }
+    if (-not (Test-AppTrustedPathOwner -Path $script:SettingsFile)) {
+        Write-AppLog ((T '数据文件所有者不可信，已忽略: ') + $script:SettingsFile) 'WARN'
+        return $settings
+    }
     $raw = $null
     try {
         $raw = Get-Content -LiteralPath $script:SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -1166,8 +1632,10 @@ function Read-AppSettings {
         if ($raw.PSObject.Properties['ReminderTime'] -and $raw.ReminderTime) {
             try { $settings.ReminderTime = ConvertTo-UpdateReminderTime -Time ([string]$raw.ReminderTime) } catch { }
         }
-        if ($raw.PSObject.Properties['LogDir'] -and $raw.LogDir) {
-            try { $settings.LogDir = Normalize-AppDirectoryPath -Path ([string]$raw.LogDir) } catch { }
+        if ($raw.PSObject.Properties['LogDir'] -and $raw.LogDir -is [string] -and -not [string]::IsNullOrWhiteSpace([string]$raw.LogDir)) {
+            try {
+                if (([string]$raw.LogDir) -match '^(?:[A-Za-z]:[\\/]|[\\/]{2})') { $settings.LogDir = Normalize-AppDirectoryPath -Path ([string]$raw.LogDir) }
+            } catch { }
         }
         if ($raw.PSObject.Properties['Theme'] -and $raw.Theme) {
             $themeName = ([string]$raw.Theme).ToLowerInvariant()
@@ -1179,6 +1647,27 @@ function Read-AppSettings {
         }
     }
     return $settings
+}
+
+function Write-AppSettingsNormalized {
+    param($Settings)
+    Initialize-AppData
+    Remove-UpdateUnsafeDataFile -Path $script:SettingsFile
+    $json = $Settings | ConvertTo-Json -Depth 5
+    $temp = $script:SettingsFile + '.tmp-' + [guid]::NewGuid().ToString('N')
+    $backupTemp = $script:SettingsFile + '.bak-' + [guid]::NewGuid().ToString('N')
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    try {
+        [IO.File]::WriteAllText($temp, $json, $utf8)
+        if (Test-Path -LiteralPath $script:SettingsFile) {
+            [IO.File]::Replace($temp, $script:SettingsFile, $backupTemp)
+        } else {
+            [IO.File]::Move($temp, $script:SettingsFile)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $backupTemp) { Remove-Item -LiteralPath $backupTemp -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 function Save-AppSettings {
@@ -1210,23 +1699,41 @@ function Save-AppSettings {
             $normalized.Language = $languageName
         }
     }
-    Initialize-AppData
-    $json = $normalized | ConvertTo-Json -Depth 5
-    $temp = $script:SettingsFile + '.tmp-' + [guid]::NewGuid().ToString('N')
-    $backupTemp = $script:SettingsFile + '.bak-' + [guid]::NewGuid().ToString('N')
-    $utf8 = New-Object System.Text.UTF8Encoding($false)
-    try {
-        [IO.File]::WriteAllText($temp, $json, $utf8)
-        if (Test-Path -LiteralPath $script:SettingsFile) {
-            [IO.File]::Replace($temp, $script:SettingsFile, $backupTemp)
-        } else {
-            [IO.File]::Move($temp, $script:SettingsFile)
-        }
-    } finally {
-        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
-        if (Test-Path -LiteralPath $backupTemp) { Remove-Item -LiteralPath $backupTemp -Force -ErrorAction SilentlyContinue }
-    }
+    [void](Write-AppSettingsNormalized -Settings $normalized)
     return $normalized
+}
+
+function Save-AppSettingsPatch {
+    param($Patch)
+    if (-not (Enter-UpdateSettingsLock)) { throw (T '无法获取设置写入锁。') }
+    try {
+        Initialize-AppData
+        $normalized = Read-AppSettings
+        if ($Patch) {
+            if ($Patch.PSObject.Properties['CloseToTray']) { $normalized.CloseToTray = [bool]$Patch.CloseToTray }
+            if ($Patch.PSObject.Properties['ReminderDay']) {
+                $day = 0
+                if (-not [int]::TryParse([string]$Patch.ReminderDay, [ref]$day) -or $day -lt 1 -or $day -gt 28) { throw (T '每月提醒日期必须在 1-28 之间。') }
+                $normalized.ReminderDay = $day
+            }
+            if ($Patch.PSObject.Properties['ReminderTime']) { $normalized.ReminderTime = ConvertTo-UpdateReminderTime -Time ([string]$Patch.ReminderTime) }
+            if ($Patch.PSObject.Properties['LogDir'] -and $Patch.LogDir) { $normalized.LogDir = Normalize-AppDirectoryPath -Path ([string]$Patch.LogDir) }
+            if ($Patch.PSObject.Properties['Theme'] -and $Patch.Theme) {
+                $themeName = ([string]$Patch.Theme).ToLowerInvariant()
+                if ($script:AllowedThemeNames -notcontains $themeName) { throw (T '主题设置无效。') }
+                $normalized.Theme = $themeName
+            }
+            if ($Patch.PSObject.Properties['Language']) {
+                $languageName = Resolve-AppLanguageOption -Value ([string]$Patch.Language)
+                if (-not $languageName) { throw (T '语言设置无效。') }
+                $normalized.Language = $languageName
+            }
+        }
+        [void](Write-AppSettingsNormalized -Settings $normalized)
+        return $normalized
+    } finally {
+        Exit-UpdateSettingsLock
+    }
 }
 
 function Move-UpdateLogFile {
@@ -1239,6 +1746,11 @@ function Move-UpdateLogFile {
     if (-not (Test-Path -LiteralPath $toDirPath)) { New-Item -ItemType Directory -Force -Path $toDirPath | Out-Null }
     if (-not (Test-Path -LiteralPath $toDirPath -PathType Container)) { throw ((T '日志位置不是文件夹: ') + $toDirPath) }
     if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { return $to }
+    # Different directory paths can reach the same physical file through junctions,
+    # mount points, or symbolic links. Never append/delete what is actually the same file.
+    $sourceIdentity = Resolve-UpdatePhysicalPath -Path $from
+    $targetIdentity = Resolve-UpdatePhysicalPath -Path $to
+    if ($sourceIdentity -and $targetIdentity -and $sourceIdentity.Equals($targetIdentity, [System.StringComparison]::OrdinalIgnoreCase)) { return $to }
     if (Test-Path -LiteralPath $to -PathType Leaf) {
         $sourceText = [IO.File]::ReadAllText($from, (New-Object System.Text.UTF8Encoding($false)))
         $targetText = [IO.File]::ReadAllText($to, (New-Object System.Text.UTF8Encoding($false)))
@@ -1255,16 +1767,27 @@ function Move-UpdateLogFile {
 
 function Set-UpdateLogDirectory {
     param([string]$NewDir)
+    if (-not (Enter-UpdateOperationLock -Kind 'log-directory')) { throw (T '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。') }
+    try {
+        if (Test-UpdateModeActive) { throw (T '当前处于更新会话中，无法更改程序数据目录或日志位置。') }
+        return (Set-UpdateLogDirectoryInternal -NewDir $NewDir)
+    } finally {
+        Exit-UpdateOperationLock
+    }
+}
+
+function Set-UpdateLogDirectoryInternal {
+    param([string]$NewDir)
     $target = Normalize-AppDirectoryPath -Path $NewDir
     if (-not (Test-Path -LiteralPath $target)) { New-Item -ItemType Directory -Force -Path $target | Out-Null }
     if (-not (Test-Path -LiteralPath $target -PathType Container)) { throw ((T '日志保存位置不是文件夹: ') + $target) }
     $current = Read-AppSettings
     $oldDir = $current.LogDir
     if (-not $oldDir) { $oldDir = $script:DataDir }
-    $current.LogDir = $target
+    # Save only LogDir so a concurrent settings change in another window is not lost.
     # Save the setting first, then move the log. If the move fails,
     # restore the previous location so settings and log never stay out of sync.
-    $saved = Save-AppSettings -Settings $current
+    $saved = Save-AppSettingsPatch -Patch ([pscustomobject]@{ LogDir = $target })
     if ((-not $oldDir.Equals($target, [System.StringComparison]::OrdinalIgnoreCase))) {
         try {
             Move-UpdateLogFile -FromDir $oldDir -ToDir $target | Out-Null
@@ -1272,9 +1795,7 @@ function Set-UpdateLogDirectory {
             $moveError = $_.Exception.Message
             $rollbackNote = ''
             try {
-                $rollback = Read-AppSettings
-                $rollback.LogDir = $oldDir
-                [void](Save-AppSettings -Settings $rollback)
+                [void](Save-AppSettingsPatch -Patch ([pscustomobject]@{ LogDir = $oldDir }))
             } catch {
                 $rollbackNote = (T '；回滚设置失败: ') + $_.Exception.Message
             }
@@ -1290,8 +1811,9 @@ function Test-UpdatePathUnder {
     param([string]$Path, [string]$Root)
     if (-not $Path -or -not $Root) { return $false }
     try {
-        $p = [IO.Path]::GetFullPath($Path)
-        $r = [IO.Path]::GetFullPath($Root)
+        $p = Resolve-UpdatePhysicalPath -Path $Path
+        $r = Resolve-UpdatePhysicalPath -Path $Root
+        if (-not $p -or -not $r) { return $false }
         if ($p.Length -gt 3) { $p = $p.TrimEnd('\') }
         if ($r.Length -gt 3) { $r = $r.TrimEnd('\') }
         if ($p.Equals($r, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
@@ -1322,6 +1844,16 @@ function Write-UpdateDataDirectoryPointer {
     if (-not (Test-Path -LiteralPath $script:DefaultDataDir)) {
         New-Item -ItemType Directory -Force -Path $script:DefaultDataDir | Out-Null
     }
+    $defaultForAcl = Normalize-AppDirectoryPath -Path $script:DefaultDataDir
+    if (Test-IsAdministrator -and $script:DefaultDataDirAclHardenedFor -ne $defaultForAcl) {
+        if (-not (Test-AppTrustedPathOwner -Path $defaultForAcl)) {
+            throw ((T '程序数据目录所有者不可信，已停止使用: ') + $defaultForAcl)
+        }
+        try { Protect-UpdateDataDirectoryTree -Path $defaultForAcl }
+        catch { throw ((T '无法应用程序数据目录安全 ACL: ') + $_.Exception.Message) }
+        $script:DefaultDataDirAclHardenedFor = $defaultForAcl
+    }
+    Remove-UpdateUnsafeDataFile -Path $script:DataDirPointerFile
     $json = ([ordered]@{
         Version = 1
         DataDir = $target
@@ -1367,8 +1899,49 @@ function Set-UpdateDataDirectoryAcl {
     Set-Acl -LiteralPath $target -AclObject $acl -ErrorAction Stop
 }
 
+function Test-UpdateDirectoryHasReparsePoint {
+    param([string]$Path)
+    $root = Normalize-AppDirectoryPath -Path $Path
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) { return $false }
+    $rootItem = Get-Item -LiteralPath $root -Force -ErrorAction Stop
+    if (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $true }
+    $pending = New-Object System.Collections.Generic.Stack[string]
+    $pending.Push($root)
+    while ($pending.Count -gt 0) {
+        $current = $pending.Pop()
+        foreach ($child in @(Get-ChildItem -LiteralPath $current -Force -ErrorAction Stop)) {
+            if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $true }
+            if ($child.PSIsContainer) { $pending.Push($child.FullName) }
+        }
+    }
+    return $false
+}
+
+function Protect-UpdateDataDirectoryTree {
+    param([string]$Path)
+    $root = Normalize-AppDirectoryPath -Path $Path
+    if (Test-AppPathHasReparsePoint -Path $root) {
+        throw ((T '程序数据目录包含符号链接或目录联接，已停止使用: ') + $root)
+    }
+    if (Test-UpdateDirectoryHasReparsePoint -Path $root) {
+        throw ((T '程序数据目录包含符号链接或目录联接，已停止使用: ') + $root)
+    }
+    $pending = New-Object System.Collections.Generic.Stack[string]
+    $pending.Push($root)
+    while ($pending.Count -gt 0) {
+        $current = $pending.Pop()
+        Set-UpdateDataDirectoryAcl -Path $current
+        foreach ($child in @(Get-ChildItem -LiteralPath $current -Directory -Force -ErrorAction SilentlyContinue)) {
+            if (-not $child.PSIsContainer) { continue }
+            if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            $pending.Push($child.FullName)
+        }
+    }
+}
+
 function Update-UpdateDataDirectoryRuntime {
     param([string]$DataDir, [string]$LogDir)
+    $script:DataDirAclHardenedFor = ''
     $normalized = Normalize-AppDirectoryPath -Path $DataDir
     $script:DataDir = $normalized
     $script:DataDirIsCustom = -not $normalized.Equals((Normalize-AppDirectoryPath -Path $script:DefaultDataDir), [System.StringComparison]::OrdinalIgnoreCase)
@@ -1390,6 +1963,23 @@ function Update-UpdateDataDirectoryRuntime {
 
 function Set-UpdateDataDirectory {
     param([string]$NewDir)
+    if (-not (Enter-UpdateOperationLock -Kind 'data-directory')) { throw (T '另一个 Windows 会话正在执行 Windows 更新操作，请稍后再试。') }
+    $settingsLockHeld = $false
+    try {
+        if (Test-UpdateModeActive) { throw (T '当前处于更新会话中，无法更改程序数据目录或日志位置。') }
+        # Migration reads/writes settings and swaps the active data directory. Serialize it with
+        # ordinary settings saves using the fixed order operation lock -> settings lock.
+        if (-not (Enter-UpdateSettingsLock)) { throw (T '无法获取设置写入锁。') }
+        $settingsLockHeld = $true
+        return (Move-UpdateDataDirectoryInternal -NewDir $NewDir)
+    } finally {
+        if ($settingsLockHeld) { Exit-UpdateSettingsLock }
+        Exit-UpdateOperationLock
+    }
+}
+
+function Move-UpdateDataDirectoryInternal {
+    param([string]$NewDir)
     if (-not (Test-IsAdministrator)) { throw (T '需要管理员权限才能更改程序数据目录。') }
     if ([string]::IsNullOrWhiteSpace($NewDir)) { throw (T '数据目录不能为空。') }
     $requested = $NewDir.Trim()
@@ -1402,9 +1992,16 @@ function Set-UpdateDataDirectory {
     if ($target.Equals($oldDataDir, [System.StringComparison]::OrdinalIgnoreCase)) { throw (T '新目录与当前程序数据目录相同。') }
     if ($target.Length -gt 200) { throw (T '数据目录路径过长，请使用更短的本机路径。') }
     if (-not (Test-Path -LiteralPath $oldDataDir -PathType Container)) { throw ((T '当前程序数据目录不存在: ') + $oldDataDir) }
+    if (Test-UpdateDirectoryHasReparsePoint -Path $oldDataDir) { throw ((T '程序数据目录包含符号链接或目录联接，无法安全迁移: ') + $oldDataDir) }
     if ((Test-UpdatePathUnder -Path $target -Root $oldDataDir) -or (Test-UpdatePathUnder -Path $oldDataDir -Root $target)) { throw (T '新目录不能位于当前数据目录内，也不能包含当前数据目录。') }
     foreach ($forbidden in @($env:SystemRoot, $env:ProgramFiles, [Environment]::GetEnvironmentVariable('ProgramFiles(x86)'), $script:AppRoot)) {
         if ($forbidden -and (Test-UpdatePathUnder -Path $target -Root $forbidden)) { throw ((T '不能把数据目录放在系统或程序目录内: ') + $forbidden) }
+    }
+    # Migration must accept exactly the paths the pointer loader will later trust. Owner is
+    # skipped here because the target is often a user-created empty folder; Set-UpdateDataDirectoryAcl
+    # assigns it to Administrators before the pointer is written.
+    if (-not $targetIsDefault -and -not (Test-AppDataPointerPathAllowed -Path $target -SkipOwnerCheck)) {
+        throw ((T '目标文件夹不能作为程序数据目录: ') + $target)
     }
     $targetRoot = [IO.Path]::GetPathRoot($target)
     if (-not $targetRoot -or $targetRoot.Equals($target, [System.StringComparison]::OrdinalIgnoreCase)) { throw (T '不能把磁盘根目录本身作为数据目录，请选择一个文件夹。') }
@@ -1421,6 +2018,7 @@ function Set-UpdateDataDirectory {
         $existingTarget = Get-Item -LiteralPath $target -Force -ErrorAction Stop
         if (-not $existingTarget.PSIsContainer) { throw ((T '目标路径不是文件夹: ') + $target) }
         if (($existingTarget.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw (T '目标文件夹不能是符号链接或目录联接。') }
+        if (Test-UpdateDirectoryHasReparsePoint -Path $target) { throw (T '目标文件夹包含符号链接或目录联接。') }
         $entries = @(Get-ChildItem -LiteralPath $target -Force -ErrorAction Stop)
         if ($targetIsDefault) {
             $pointerLeaf = Split-Path -Leaf $script:DataDirPointerFile
@@ -1611,19 +2209,57 @@ function Get-UpdateLogSummary {
     try {
         $result.Exists = $true
         $result.TotalBytes = (Get-Item -LiteralPath $Path).Length
+        $bomLength = 0
+        try {
+            $fs = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+            try {
+                $probe = New-Object byte[] 3
+                if ($fs.Read($probe, 0, 3) -eq 3 -and $probe[0] -eq 0xEF -and $probe[1] -eq 0xBB -and $probe[2] -eq 0xBF) { $bomLength = 3 }
+            } finally { $fs.Dispose() }
+        } catch { }
         $earliest = $null
         $enc = New-Object System.Text.UTF8Encoding($false)
+        $currentBucket = 'Info'
+        $firstBucket = ''
         foreach ($line in [IO.File]::ReadLines($Path, [Text.Encoding]::UTF8)) {
-            $lineBytes = [long]$enc.GetByteCount([string]$line) + 2
-            if ([string]$line -match '\[ERROR\]') { $result.ErrorBytes += $lineBytes; $result.ErrorCount++ }
-            elseif ([string]$line -match '\[WARN\]') { $result.WarnBytes += $lineBytes; $result.WarnCount++ }
-            else { $result.InfoBytes += $lineBytes; $result.InfoCount++ }
-            $m = [regex]::Match([string]$line, '^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]')
-            if ($m.Success) {
+            $text = [string]$line
+            $lineBytes = [long]$enc.GetByteCount($text) + 2
+            $timestampMatch = [regex]::Match($text, '^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] \[(INFO|OK|WARN|ERROR)\]')
+            if ($timestampMatch.Success) {
+                $level = $timestampMatch.Groups[2].Value
+                if ($level -eq 'ERROR') { $currentBucket = 'Error'; $result.ErrorCount++ }
+                elseif ($level -eq 'WARN') { $currentBucket = 'Warn'; $result.WarnCount++ }
+                else { $currentBucket = 'Info'; $result.InfoCount++ }
+                if (-not $firstBucket) { $firstBucket = $currentBucket }
                 try {
-                    $dt = [datetime]::ParseExact($m.Groups[1].Value, 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+                    $dt = [datetime]::ParseExact($timestampMatch.Groups[1].Value, 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
                     if (-not $earliest -or $dt -lt $earliest) { $earliest = $dt }
                 } catch { }
+            } else {
+                if (-not $firstBucket) { $firstBucket = $currentBucket }
+            }
+            switch ($currentBucket) {
+                'Error' { $result.ErrorBytes += $lineBytes }
+                'Warn' { $result.WarnBytes += $lineBytes }
+                default { $result.InfoBytes += $lineBytes }
+            }
+        }
+        if ($bomLength -gt 0) {
+            if (-not $firstBucket) { $firstBucket = 'Info' }
+            switch ($firstBucket) {
+                'Error' { $result.ErrorBytes += $bomLength }
+                'Warn' { $result.WarnBytes += $bomLength }
+                default { $result.InfoBytes += $bomLength }
+            }
+        }
+        $classifiedBytes = [long]$result.InfoBytes + [long]$result.WarnBytes + [long]$result.ErrorBytes
+        $difference = [long]$result.TotalBytes - $classifiedBytes
+        if ($difference -ne 0) {
+            if (-not $firstBucket) { $firstBucket = 'Info' }
+            switch ($firstBucket) {
+                'Error' { $result.ErrorBytes += $difference }
+                'Warn' { $result.WarnBytes += $difference }
+                default { $result.InfoBytes += $difference }
             }
         }
         $result.Earliest = $earliest
@@ -1691,7 +2327,7 @@ function Set-UpdateDesktopLauncher {
     if (-not (Test-Path -LiteralPath $folder)) { throw ((T '桌面目录不存在: ') + $folder) }
     $wsh = New-Object -ComObject WScript.Shell
     $shortcut = $wsh.CreateShortcut($targetPath)
-    $shortcut.TargetPath = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+    $shortcut.TargetPath = $script:PowerShellExePath
     $shortcut.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $script:AppRoot 'UpdateLock.GUI.ps1') + '"'
     $shortcut.WorkingDirectory = $script:AppRoot
     $sourceIcon = Join-Path $script:AppRoot 'assets\win-updatelock.ico'
@@ -1717,7 +2353,7 @@ function Enable-UpdateStartup {
     if (-not (Test-Path -LiteralPath $scriptFile)) { throw (T '找不到 UpdateLock.GUI.ps1。') }
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $argLine = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $scriptFile + '" -Hidden'
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
+    $action = New-ScheduledTaskAction -Execute $script:PowerShellExePath -Argument $argLine
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
@@ -1748,19 +2384,20 @@ function Enable-UpdateReminder {
     if ($DayOfMonth -lt 1 -or $DayOfMonth -gt 28) { throw (T '每月提醒日期必须在 1-28 之间。') }
     $normalizedTime = ConvertTo-UpdateReminderTime -Time $Time
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $schArgs = @('/Create', '/TN', $script:ReminderTaskName, '/TR', 'cmd.exe /c exit', '/SC', 'MONTHLY', '/D', [string]$DayOfMonth, '/ST', $normalizedTime, '/RL', 'HIGHEST', '/RU', $user, '/IT', '/F')
-    $out = & schtasks.exe @schArgs 2>&1
+    $schArgs = @('/Create', '/TN', $script:ReminderTaskName, '/TR', ((Join-Path $env:SystemRoot 'System32\cmd.exe') + ' /c exit'), '/SC', 'MONTHLY', '/D', [string]$DayOfMonth, '/ST', $normalizedTime, '/RL', 'HIGHEST', '/RU', $user, '/IT', '/F')
+    $schtasksExe = Join-Path $env:SystemRoot 'System32\schtasks.exe'
+    $out = & $schtasksExe @schArgs 2>&1
     if ($LASTEXITCODE -ne 0) { throw ((T '创建每月提醒计划任务失败: ') + ($out -join ' ')) }
     try {
         $argLine = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $scriptFile + '"'
-        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine
+        $action = New-ScheduledTaskAction -Execute $script:PowerShellExePath -Argument $argLine
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
         Set-ScheduledTask -TaskName $script:ReminderTaskName -Action $action -Settings $settings -ErrorAction Stop | Out-Null
     } catch {
         try { Unregister-ScheduledTask -TaskName $script:ReminderTaskName -Confirm:$false -ErrorAction SilentlyContinue } catch { }
         throw ((T '设置每月提醒计划任务失败: ') + $_.Exception.Message)
     }
-    Write-AppLog ((T '已开启每月更新提醒（每月 ') + $DayOfMonth + (T ' 日 ') + $normalizedTime + '）。')
+    Write-AppLog ((T '已开启每月更新提醒（每月 ') + $DayOfMonth + (T ' 日 ') + $normalizedTime + (T '）。'))
 }
 
 function Disable-UpdateReminder {
@@ -1777,6 +2414,10 @@ function Disable-UpdateReminder {
 
 function Read-Backup {
     if (-not (Test-Path -LiteralPath $script:BackupFile)) { return $null }
+    if (-not (Test-AppTrustedPathOwner -Path $script:BackupFile)) {
+        Write-AppLog (T '备份文件所有者不可信，已忽略。') 'WARN'
+        return $null
+    }
     try {
         return (Get-Content -LiteralPath $script:BackupFile -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch {
@@ -1821,6 +2462,7 @@ function Test-BackupIntegrity {
 function Save-Backup {
     param($Snapshot)
     Initialize-AppData
+    Remove-UpdateUnsafeDataFile -Path $script:BackupFile
     $json = $Snapshot | ConvertTo-Json -Depth 8
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     $temp = $script:BackupFile + '.tmp-' + [guid]::NewGuid().ToString('N')
@@ -1931,10 +2573,12 @@ function Register-UpdateWatchdog {
     if ($Minutes -lt 1) { $Minutes = 1 }
     $cli = Join-Path $PSScriptRoot 'UpdateLock.ps1'
     $argLine = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $cli + '" -Action autolock -NoPause'
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argLine -WorkingDirectory $PSScriptRoot
-    $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes($Minutes))
+    $action = New-ScheduledTaskAction -Execute $script:PowerShellExePath -Argument $argLine -WorkingDirectory $PSScriptRoot
+    # After the initial timeout, retry every five minutes for up to 24 hours. A one-shot
+    # watchdog would be permanently lost if enumeration/owner/ACL checks made autolock fail.
+    $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes($Minutes)) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Hours 24)
     $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName $script:AutoRelockTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
     Write-AppLog ((T '更新超时守护已设置: ') + $Minutes + (T ' 分钟后自动上锁。'))
 }
@@ -1971,8 +2615,8 @@ function Get-AppReleaseNotes {
     for ($i = $start + 1; $i -lt $lines.Count; $i++) {
         $line = $lines[$i]
         if ($line -match '^##\s+') { break }
-        if ($line -match '^###\s+(.+)$') { $out.Add('【' + $Matches[1].Trim() + '】'); continue }
-        if ($line -match '^####\s+(.+)$') { $out.Add('【' + $Matches[1].Trim() + '】'); continue }
+        if ($line -match '^###\s+(.+)$') { $out.Add((T '【') + $Matches[1].Trim() + (T '】')); continue }
+        if ($line -match '^####\s+(.+)$') { $out.Add((T '【') + $Matches[1].Trim() + (T '】')); continue }
         if ($line -match '^(\s*)-\s+(.+)$') { $out.Add($Matches[1] + '• ' + $Matches[2]); continue }
         $out.Add($line)
     }
@@ -2106,11 +2750,15 @@ function Invoke-AppUpdate {
 }
 
 function Test-UpdateModeActive {
-    return (Test-Path -LiteralPath $script:UpdateModeMarker)
+    if (-not (Test-Path -LiteralPath $script:UpdateModeMarker)) { return $false }
+    return (Test-AppTrustedPathOwner -Path $script:UpdateModeMarker)
 }
 
 function Set-UpdateModeActive {
     Initialize-AppData
+    if (Test-Path -LiteralPath $script:UpdateModeMarker) {
+        try { Remove-Item -LiteralPath $script:UpdateModeMarker -Force -ErrorAction Stop } catch { }
+    }
     [ordered]@{ StartedAt = (Get-Date).ToString('o'); ProcessId = $PID } | ConvertTo-Json | Set-Content -LiteralPath $script:UpdateModeMarker -Encoding UTF8
 }
 
@@ -2135,6 +2783,7 @@ function Enter-UpdateMode {
     Write-UpdateDiscoveryNotice -Discovery $discovery -Prefix (T '更新模式前：')
     $serviceTargets = @(Get-UpdateServiceTargets -Discovery $discovery)
     $state = Get-OverallState -Discovery $discovery
+    if (-not $script:LastTaskSnapshotComplete) { throw (T '无法完整枚举 Windows 更新任务，操作已停止；请运行诊断与修复。') }
     $alreadyInMode = Test-UpdateModeActive
     $discoveryComplete = Test-UpdateDiscoveryComplete -Discovery $discovery
     Write-AppLog (T '进入更新模式（自动更新任务/策略保持关闭）...')
@@ -2170,6 +2819,7 @@ function Enter-UpdateMode {
             $baseline.Acl[$n] = Get-ServiceKeyDaclSddl -Name $n
         }
         $baseline.Tasks = Get-TaskSnapshot -Discovery $discovery
+        if (-not $script:LastTaskSnapshotComplete) { throw (T '无法完整枚举 Windows 更新任务，操作已停止；请运行诊断与修复。') }
         Save-Backup -Snapshot $baseline
         Write-AppLog (T '已保存更新前的正常状态备份。')
     }
@@ -2195,6 +2845,14 @@ function Enter-UpdateMode {
 
     if ($state -ne 'Unlocked') {
         $backup = Read-Backup
+        if ($backup) {
+            $backupValidForRestore = $false
+            try { $backupValidForRestore = Test-BackupIntegrity -Backup $backup } catch { $backupValidForRestore = $false }
+            if (-not $backupValidForRestore) {
+                Write-AppLog (T '更新模式：备份无效，已忽略其中的服务 ACL/启动类型；按 Windows 默认值恢复更新服务。') 'WARN'
+                $backup = $null
+            }
+        }
         $restoreServiceNames = @(Get-UpdateRestoreServiceNames -Backup $backup -Discovery $discovery)
         foreach ($n in $restoreServiceNames) {
             $sddl = $null
@@ -2223,6 +2881,7 @@ function Enter-UpdateMode {
 
     # Disable after starting the update services: Windows may re-enable a couple of update tasks when they start.
     $tasks = Get-TaskSnapshot -Discovery $discovery
+    if (-not $script:LastTaskSnapshotComplete) { throw (T '无法完整枚举 Windows 更新任务，操作已停止；请运行诊断与修复。') }
     $enabledTasks = @($tasks | Where-Object { $_.State -ne 'Disabled' })
     if ($enabledTasks.Count -gt 0) {
         $requests = @($tasks | ForEach-Object { [ordered]@{ TaskPath = [string]$_.TaskPath; TaskName = [string]$_.TaskName; State = 'Disabled' } })
@@ -2235,6 +2894,56 @@ function Enter-UpdateMode {
     Write-AppLog (T '更新模式已开启：Windows 更新可手动查询/安装，自动更新保持关闭。')
 }
 
+function Invoke-WatchdogEmergencyLock {
+    # Safety-net path used when the timeout watchdog cannot take the operation mutex
+    # (or the normal lock fails). It never touches backups or the shared SYSTEM task
+    # helper: locking the baseline services, policies and service-key ACLs is enough to
+    # block Windows Update, and avoids racing a stuck operation for the helper task.
+    Initialize-AppData
+    Write-AppLog (T '超时守护：执行应急上锁（服务、策略和服务键 ACL）。') 'WARN'
+    $serviceTargets = @(Get-UpdateServiceTargets -Discovery $null)
+    if ($serviceTargets.Count -eq 0) { $serviceTargets = @($script:ServiceNames) }
+    foreach ($n in $serviceTargets) {
+        try {
+            $svc = Get-Service -Name $n -ErrorAction Stop
+            if ($svc.Status -ne 'Stopped') { Stop-Service -Name $n -Force -ErrorAction Stop }
+        } catch { Write-AppLog ((T '停止服务 ') + $n + (T ' 失败: ') + $_.Exception.Message) 'WARN' }
+    }
+    foreach ($n in $serviceTargets) { Set-ServiceStartNumber -Name $n -Start 4 }
+    Set-PolicyLock
+    foreach ($n in $serviceTargets) {
+        try { Set-ServiceKeyLockedAcl -Name $n }
+        catch { Write-AppLog ((T '锁定 ') + $n + (T ' 的 ACL 失败: ') + $_.Exception.Message) 'ERROR' }
+    }
+    foreach ($n in $serviceTargets) {
+        try { Stop-Service -Name $n -Force -ErrorAction SilentlyContinue } catch { }
+    }
+    $failed = New-Object System.Collections.Generic.List[string]
+    foreach ($n in $serviceTargets) {
+        if ((Get-ServiceStartNumber -Name $n) -ne 4) { $failed.Add($n + (T ': 启动类型未完全禁用')) }
+        if (-not (Test-ServiceKeyAclLocked -Name $n)) { $failed.Add($n + (T ': 服务键 ACL 未锁定')) }
+        $svc = $null
+        try { $svc = Get-Service -Name $n -ErrorAction Stop } catch { $svc = $null }
+        if (-not $svc) {
+            $failed.Add($n + (T ': 服务不存在'))
+        } else {
+            if ($svc.StartType -ne 'Disabled') { $failed.Add($n + (T ': 启动类型未完全禁用')) }
+            if ($svc.Status -ne 'Stopped') { $failed.Add($n + (T ': 服务当前在运行')) }
+        }
+    }
+    if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'DisableWindowsUpdateAccess') -ne 1) { $failed.Add((T '策略 DisableWindowsUpdateAccess 未启用')) }
+    if ((Get-PropertyOrNull -Path $script:PolicyRoot -Name 'SetDisableUXWUAccess') -ne 1) { $failed.Add((T '策略 SetDisableUXWUAccess 未启用')) }
+    if ((Get-PropertyOrNull -Path $script:PolicyAu -Name 'NoAutoUpdate') -ne 1) { $failed.Add((T '策略 NoAutoUpdate 未启用')) }
+    if ($failed.Count -gt 0) {
+        $message = (T '超时守护应急上锁未完成，等待重试: ') + ($failed -join [Environment]::NewLine)
+        Write-AppLog $message 'ERROR'
+        throw $message
+    }
+    Write-AppLog (T '超时守护应急上锁完成（服务、策略和服务键 ACL 已锁定；更新任务未处理）。') 'OK'
+    Remove-UpdateWatchdog
+    Clear-UpdateModeMarker
+}
+
 function Invoke-Lock {
     Initialize-AppData
     $discovery = $null
@@ -2243,6 +2952,7 @@ function Invoke-Lock {
     $serviceTargets = @(Get-UpdateServiceTargets -Discovery $discovery)
     $state = Get-OverallState -Discovery $discovery
     $discoveryComplete = Test-UpdateDiscoveryComplete -Discovery $discovery
+    if (-not $script:LastTaskSnapshotComplete) { throw (T '无法完整枚举 Windows 更新任务，操作已停止；请运行诊断与修复。') }
     if ($state -eq 'Locked') {
         $currentBackup = Read-Backup
         if (-not $currentBackup -or -not (Test-BackupIntegrity -Backup $currentBackup)) {
@@ -2315,6 +3025,7 @@ function Invoke-Lock {
             $snapshot.Acl[$n] = Get-ServiceKeyDaclSddl -Name $n
         }
         $snapshot.Tasks = Get-TaskSnapshot -Discovery $discovery
+        if (-not $script:LastTaskSnapshotComplete) { throw (T '无法完整枚举 Windows 更新任务，操作已停止；请运行诊断与修复。') }
         Save-Backup -Snapshot $snapshot
         Write-AppLog ((T '已备份当前状态到 ') + $script:BackupFile)
     }
@@ -2333,6 +3044,7 @@ function Invoke-Lock {
         catch { Write-AppLog ((T '锁定 ') + $n + (T ' 的 ACL 失败: ') + $_.Exception.Message) 'ERROR' }
     }
     $allTasks = Get-TaskSnapshot -Discovery $discovery
+    if (-not $script:LastTaskSnapshotComplete) { throw (T '无法完整枚举 Windows 更新任务，操作已停止；请运行诊断与修复。') }
     if ($allTasks.Count -gt 0) {
         $requests = @($allTasks | ForEach-Object { [ordered]@{ TaskPath = $_.TaskPath; TaskName = $_.TaskName; State = 'Disabled' } })
         try {
@@ -2345,6 +3057,17 @@ function Invoke-Lock {
     foreach ($n in $serviceTargets) {
         try { Stop-Service -Name $n -Force -ErrorAction SilentlyContinue } catch { }
     }
+    # Task helpers, ACL writes and service stops are best-effort and log warnings on failure.
+    # Do not declare success (or delete the timeout watchdog) unless the observed state is fully
+    # locked; otherwise autolock can fall back to the emergency lock or keep retrying.
+    $finalState = 'Unknown'
+    try { $finalState = [string](Get-OverallState -Discovery $discovery) } catch { Write-AppLog ((T '锁定后状态校验失败: ') + $_.Exception.Message) 'ERROR' }
+    if ($finalState -ne 'Locked') {
+        $message = (T '重新上锁失败（当前状态: ') + $finalState + (T '）。')
+        Write-AppLog $message 'ERROR'
+        try { Write-Get-Status -Discovery $discovery } catch { }
+        throw $message
+    }
     Write-AppLog (T '锁定完成。') 'OK'
     Remove-UpdateWatchdog
     Clear-UpdateModeMarker
@@ -2355,8 +3078,24 @@ function Invoke-Unlock {
     Initialize-AppData
     Write-AppLog (T '开始解锁 Windows 更新...')
     $backup = Read-Backup
+    if ($backup) {
+        $backupValidForRestore = $false
+        try { $backupValidForRestore = Test-BackupIntegrity -Backup $backup } catch { $backupValidForRestore = $false }
+        if (-not $backupValidForRestore) {
+            Write-AppLog (T '备份无效，已忽略其中的服务 ACL/启动类型和策略；按 Windows 默认值恢复。') 'WARN'
+            $backup = $null
+        }
+    }
     if (-not $backup) {
-        Write-AppLog (T '没有找到备份，将按 Windows 默认值恢复。') 'WARN'
+        Write-AppLog (T '没有找到有效备份，将按 Windows 默认值恢复。') 'WARN'
+    }
+    # The no-backup/empty-task fallback will attempt to set every enumerated update task to
+    # Ready. Take that snapshot before mutating services or policies so an incomplete
+    # enumeration cannot leave a half-restored system.
+    $fallbackUnlockTasks = $null
+    if (-not ($backup -and $backup.Tasks)) {
+        $fallbackUnlockTasks = Get-TaskSnapshot
+        if (-not $script:LastTaskSnapshotComplete) { throw (T '无法完整枚举 Windows 更新任务，操作已停止；请运行诊断与修复。') }
     }
     $serviceNames = @(Get-UpdateRestoreServiceNames -Backup $backup)
     $restoreRows = New-Object System.Collections.Generic.List[object]
@@ -2409,7 +3148,11 @@ function Invoke-Unlock {
             catch { Write-AppLog ((T '恢复更新任务失败: ') + $_.Exception.Message) 'ERROR' }
         }
     } else {
-        $current = Get-TaskSnapshot
+        $current = $fallbackUnlockTasks
+        if ($null -eq $current) {
+            $current = Get-TaskSnapshot
+            if (-not $script:LastTaskSnapshotComplete) { throw (T '无法完整枚举 Windows 更新任务，操作已停止；请运行诊断与修复。') }
+        }
         $requests = @($current | ForEach-Object { [ordered]@{ TaskPath = $_.TaskPath; TaskName = $_.TaskName; State = 'Ready' } })
         if ($requests.Count -gt 0) {
             try { [void](Invoke-SystemTaskAction -TaskStates $requests) }
@@ -2435,6 +3178,146 @@ function Invoke-Unlock {
     Clear-UpdateModeMarker
     Write-AppLog (T '解锁完成，Windows 更新已恢复正常。') 'OK'
     Write-Get-Status
+}
+
+function Test-UpdateRestoreComplete {
+    $issues = New-Object System.Collections.Generic.List[string]
+    $backup = Read-Backup
+    $backupValid = $false
+    if ($backup) {
+        try { $backupValid = Test-BackupIntegrity -Backup $backup } catch { $backupValid = $false }
+    }
+    if (-not $backupValid) { $backup = $null }
+
+    try {
+        foreach ($n in @(Get-UpdateRestoreServiceNames -Backup $backup)) {
+            $isBaseline = ($script:ServiceNames -contains $n)
+            $hasBackupEntry = [bool]($backupValid -and $backup.Services -and $backup.Services.PSObject.Properties[$n])
+            $currentStart = Get-ServiceStartNumber -Name $n
+            if ($null -eq $currentStart) {
+                # A non-baseline service removed by Windows after the backup was taken cannot be
+                # restored and is not a leftover lock. Baseline services are required for WU.
+                if ($isBaseline) { $issues.Add((T '更新服务启动类型未恢复: ') + $n) }
+                continue
+            }
+            $aclLocked = $false
+            try { $aclLocked = [bool](Test-ServiceKeyAclLocked -Name $n) } catch { $aclLocked = $true }
+            if (-not $isBaseline -and -not $hasBackupEntry) {
+                # This extra service is outside the restored backup. Only flag a leftover
+                # lock; an ordinary non-default start type that was never locked is not ours.
+                if ($aclLocked) { $issues.Add((T '更新服务键 ACL 未恢复: ') + $n) }
+                if ($currentStart -eq 4) { $issues.Add((T '更新服务启动类型未恢复: ') + $n) }
+                continue
+            }
+            $expectedStart = Get-ServiceDefaultStartNumber -Name $n
+            if ($hasBackupEntry) {
+                $entry = $backup.Services.PSObject.Properties[$n].Value
+                if ($entry -and $entry.PSObject.Properties['Start']) { $expectedStart = [int]$entry.Start }
+            }
+            if ($null -eq $currentStart -or [int]$currentStart -ne [int]$expectedStart) {
+                $issues.Add((T '更新服务启动类型未恢复: ') + $n)
+            }
+            if ($aclLocked) {
+                $issues.Add((T '更新服务键 ACL 未恢复: ') + $n)
+            }
+        }
+    } catch {
+        $issues.Add((T '更新服务状态校验失败: ') + $_.Exception.Message)
+    }
+
+    try {
+        $currentPolicies = Get-PolicySnapshot
+        foreach ($group in @('Root', 'Au')) {
+            $names = @()
+            if ($group -eq 'Root') { $names = @($script:PolicyRootNames) } else { $names = @($script:PolicyAuNames) }
+            foreach ($name in $names) {
+                $expected = $null
+                if ($backupValid -and $backup.Policies) {
+                    $groupProp = $backup.Policies.PSObject.Properties[$group]
+                    if ($groupProp -and $groupProp.Value) {
+                        $valueProp = $groupProp.Value.PSObject.Properties[$name]
+                        if ($valueProp) { $expected = $valueProp.Value }
+                    }
+                }
+                $actual = $null
+                if ($group -eq 'Root') {
+                    if ($currentPolicies -and $currentPolicies.Root) { $actual = $currentPolicies.Root[$name] }
+                } else {
+                    if ($currentPolicies -and $currentPolicies.Au) { $actual = $currentPolicies.Au[$name] }
+                }
+                $expectedText = ''
+                if ($null -ne $expected) { $expectedText = [string]$expected }
+                $actualText = ''
+                if ($null -ne $actual) { $actualText = [string]$actual }
+                if ($expectedText -ne $actualText) {
+                    $issues.Add((T 'Windows 更新策略未恢复: ') + $name)
+                }
+            }
+        }
+    } catch {
+        $issues.Add((T 'Windows 更新策略校验失败: ') + $_.Exception.Message)
+    }
+
+    try {
+        $currentTasks = Get-TaskSnapshot
+        if (-not $script:LastTaskSnapshotComplete) {
+            $issues.Add((T '无法完整枚举 Windows 更新任务，无法确认恢复完整。'))
+        }
+        $currentIndex = @{}
+        foreach ($task in $currentTasks) {
+            if (-not $task) { continue }
+            $key = (([string]$task.TaskPath).TrimEnd('\') + '\' + ([string]$task.TaskName)).ToLowerInvariant()
+            $currentIndex[$key] = $task
+        }
+        $expectedTasks = @()
+        if ($backupValid -and $backup.Tasks) {
+            foreach ($task in @($backup.Tasks)) {
+                if ($task -and $task.PSObject.Properties['TaskPath'] -and $task.PSObject.Properties['TaskName']) { $expectedTasks += $task }
+            }
+        }
+        if ($expectedTasks.Count -gt 0) {
+            foreach ($task in $expectedTasks) {
+                $key = (([string]$task.TaskPath).TrimEnd('\') + '\' + ([string]$task.TaskName)).ToLowerInvariant()
+                if (-not $currentIndex.ContainsKey($key)) {
+                    # Windows feature updates may remove/rename update tasks. A task that no longer
+                    # exists cannot be restored by this tool and must not block uninstall forever.
+                    continue
+                }
+                # Only fail when a task that was enabled in the backup is still disabled. Extra
+                # disabled tasks introduced by Windows are not evidence of a failed restore.
+                if ([string]$task.State -ne 'Disabled' -and [string]$currentIndex[$key].State -eq 'Disabled') {
+                    $issues.Add((T '更新任务仍处于禁用状态: ') + [string]$task.TaskPath + [string]$task.TaskName)
+                }
+            }
+        } else {
+            # Without a usable backup task baseline, Invoke-Unlock uses the fallback that asks
+            # for every currently enumerated update task to be Ready. Any task still Disabled is
+            # therefore an unhandled leftover, not harmless Windows drift.
+            foreach ($task in $currentTasks) {
+                if (-not $task -or [string]$task.State -ne 'Disabled') { continue }
+                $issues.Add((T '更新任务仍处于禁用状态: ') + [string]$task.TaskPath + [string]$task.TaskName)
+            }
+        }
+    } catch {
+        $issues.Add((T '更新任务状态校验失败: ') + $_.Exception.Message)
+    }
+
+    try {
+        if (Test-Path -LiteralPath $script:UpdateModeMarker) {
+            $issues.Add((T '更新模式标记仍存在。'))
+        }
+    } catch { }
+    try {
+        if (Get-ScheduledTask -TaskName $script:AutoRelockTaskName -ErrorAction SilentlyContinue) {
+            $issues.Add((T '更新超时守护任务仍存在。'))
+        }
+    } catch { }
+
+    return [pscustomobject]@{
+        Success = ($issues.Count -eq 0)
+        Issues = @($issues.ToArray())
+        BackupValid = $backupValid
+    }
 }
 
 function Get-UpdateDiagnostics {
@@ -2698,7 +3581,7 @@ function Invoke-UpdateFlow {
                 $indices = @(0..($items.Count - 1))
                 break
             }
-            $parts = $answer -split '[,，\s]+' | Where-Object { $_ -ne '' }
+            $parts = $answer -split '[,\uFF0C\s]+' | Where-Object { $_ -ne '' }
             $tmp = @()
             $ok = $true
             foreach ($p in $parts) {
@@ -2779,7 +3662,7 @@ function Show-Help {
     Write-Host ''
     Write-Host (T '更新超时保护: 选择阶段 30 分钟 / 安装阶段 120 分钟，到期自动重新上锁。')
     Write-Host (T '更新模式期间自动更新任务/策略保持关闭，只下载/安装你明确选择的更新。')
-    Write-Host (T 'GUI 快捷键: F5 刷新, F1 帮助, Ctrl+E 我要更新, Ctrl+L 锁定, Ctrl+U 永久解锁, Ctrl+Shift+U 检查软件更新。')
+    Write-Host (T 'GUI 快捷键: F1 帮助, F5 刷新, F6 诊断与修复, F7 开启/关闭每月更新提醒, F8 设置, Ctrl+F 筛选最近操作日志, Ctrl+E 我要更新, Ctrl+L 锁定, Ctrl+U 永久解锁, Ctrl+Shift+U 检查软件更新。')
     Write-Host ''
     Write-Host (T '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.Reminder.ps1, UpdateLock.Localization.ps1, UpdateLock.cmd, Uninstall.ps1, Uninstall.cmd, assets\win-updatelock.ico, locales\en-US.json')
     Write-Host ((T '备份和日志在: ') + $script:DataDir)
@@ -2850,11 +3733,29 @@ function Test-UpdateAutoRestartNeeded {
     try { $reboot = [bool]$InstallResult.RebootRequired } catch { }
     if (-not $reboot) { return $false }
     if ($LockState -ne 'Locked') { return $false }
+    if ($InstallResult.PSObject.Properties['Missing']) {
+        $missing = @($InstallResult.Missing)
+        if ($missing.Count -gt 0) { return $false }
+    }
+    if ($InstallResult.PSObject.Properties['Details']) {
+        $details = @($InstallResult.Details)
+        foreach ($detail in $details) {
+            if (-not $detail -or -not $detail.PSObject.Properties['Code']) { return $false }
+            $detailCode = -1
+            try { $detailCode = [int]$detail.Code } catch { }
+            if ($detailCode -ne 2) { return $false }
+        }
+        if ($InstallResult.PSObject.Properties['Selected']) {
+            $selected = @($InstallResult.Selected)
+            if ($selected.Count -gt 0 -and $details.Count -ne $selected.Count) { return $false }
+        }
+    }
     return $true
 }
 
 function Get-UpdateAutoRestartArguments {
-    return @('/r', '/t', '60', '/c', (T 'WinUpdateLock: Windows 更新需要重启，60 秒后自动重启。可用 shutdown /a 取消。'))
+    $comment = (T 'WinUpdateLock: Windows 更新需要重启，60 秒后自动重启。可用 shutdown /a 取消。')
+    return ('/r /t 60 /c ' + (ConvertTo-WindowsCommandLineArgument -Value $comment))
 }
 
 function Get-PendingUpdateInfo {
@@ -2983,6 +3884,7 @@ try {
         $script:LogFile = Join-Path $script:LogDir 'update-lock.log'
     }
 } catch { }
+try { $script:DataDirResolutionWarning = Resolve-DataDirResolutionWarningText } catch { }
 if ($script:DataDirResolutionWarning) {
     try { Write-AppLog ((T '数据目录引导文件异常: ') + $script:DataDirResolutionWarning) 'WARN' } catch { }
 }

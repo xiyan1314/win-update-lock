@@ -1,3 +1,3 @@
 @echo off
 rem WinUpdateLock GUI launcher
-powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0UpdateLock.GUI.ps1"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0UpdateLock.GUI.ps1"

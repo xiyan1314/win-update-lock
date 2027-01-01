@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.11.2)
+    WinUpdateLock GUI (v0.11.3)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -41,7 +41,7 @@ if (-not (Test-IsAdministrator)) {
     if ($SmokeTest) { $argList += '-SmokeTest' }
     if ($Hidden) { $argList += '-Hidden' }
     try {
-        Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs | Out-Null
+        Start-Process -FilePath $script:PowerShellExePath -ArgumentList $argList -Verb RunAs | Out-Null
     } catch {
         [System.Windows.Forms.MessageBox]::Show((T '需要管理员权限。'), 'WinUpdateLock') | Out-Null
     }
@@ -292,6 +292,7 @@ $script:LanguageRestartPending = $false
 $script:SettingsThemeChangeBusy = $false
 $script:SettingsLanguageChangeBusy = $false
 $script:SettingsDialogBaseline = $null
+$script:SettingsDialogInitial = $null
 $script:SettingsDialog = $null
 $script:ExitRequested = $false
 $script:HiddenContext = $null
@@ -751,28 +752,6 @@ function Update-UiTheme {
     return $true
 }
 
-function New-PersistedSettingsSnapshot {
-    $snapshot = [pscustomobject]@{
-        CloseToTray = $false
-        ReminderDay = 1
-        ReminderTime = '10:00'
-        LogDir = ''
-        Theme = 'system'
-        Language = 'system'
-    }
-    if ($script:Settings) {
-        try { $snapshot.CloseToTray = [bool]$script:Settings.CloseToTray } catch { }
-        try { $snapshot.ReminderDay = [int]$script:Settings.ReminderDay } catch { }
-        try { $snapshot.ReminderTime = [string]$script:Settings.ReminderTime } catch { }
-        try { $snapshot.LogDir = [string]$script:Settings.LogDir } catch { }
-        try { if ($script:Settings.PSObject.Properties['Theme'] -and $script:Settings.Theme) { $snapshot.Theme = [string]$script:Settings.Theme } } catch { }
-        try { if ($script:Settings.PSObject.Properties['Language'] -and $script:Settings.Language) { $snapshot.Language = [string]$script:Settings.Language } } catch { }
-    }
-    $runtimeLogDir = [string]$script:LogDir
-    if ($runtimeLogDir) { $snapshot.LogDir = $runtimeLogDir }
-    return $snapshot
-}
-
 function Set-SettingsThemeChoice {
     param([string]$Theme)
     if ($script:SettingsThemeChangeBusy) { return }
@@ -786,11 +765,9 @@ function Set-SettingsThemeChoice {
     if ($oldChoice -eq $choice) { return }
     $script:SettingsThemeChangeBusy = $true
     try {
-        $desired = New-PersistedSettingsSnapshot
-        $desired.Theme = $choice
         $saved = $null
         $saveError = ''
-        try { $saved = Save-AppSettings -Settings $desired } catch { $saveError = [string]$_.Exception.Message }
+        try { $saved = Save-AppSettingsPatch -Patch ([pscustomobject]@{ Theme = $choice }) } catch { $saveError = [string]$_.Exception.Message }
         if ($saveError) {
             $c = $script:SettingsUiControls
             if ($c) {
@@ -864,7 +841,7 @@ function Set-SettingsLanguageChoice {
             $hasOtherChanges = $true
             try { $hasOtherChanges = Test-SettingsDialogOtherChanges } catch { $hasOtherChanges = $true }
             if ($hasOtherChanges) {
-                $message = (T '切换界面语言会立即保存并重启程序；其他尚未保存的更改将不会保留。') + [Environment]::NewLine + [Environment]::NewLine + (T '继续？')
+                $message = (T '切换界面语言会自动保存并重启程序；其他尚未保存的更改将不会保留。') + [Environment]::NewLine + [Environment]::NewLine + (T '继续？')
                 $answer = [System.Windows.Forms.MessageBox]::Show($message, (T 'WinUpdateLock - 设置'), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
                 if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) {
                     Set-SettingsLanguageComboChoice -Choice $oldOption
@@ -872,11 +849,9 @@ function Set-SettingsLanguageChoice {
                 }
             }
         }
-        $desired = New-PersistedSettingsSnapshot
-        $desired.Language = $newOption
         $saved = $null
         $saveError = ''
-        try { $saved = Save-AppSettings -Settings $desired } catch { $saveError = [string]$_.Exception.Message }
+        try { $saved = Save-AppSettingsPatch -Patch ([pscustomobject]@{ Language = $newOption }) } catch { $saveError = [string]$_.Exception.Message }
         if ($saveError) {
             Set-SettingsLanguageComboChoice -Choice $oldOption
             Show-UiMessage ((T '保存设置文件失败: ') + $saveError) (T 'WinUpdateLock - 设置') 'Error'
@@ -896,7 +871,7 @@ function Set-SettingsLanguageChoice {
 }
 
 function Get-SettingsPathTooltipText {
-    return ((T '设置保存在 ') + $script:SettingsFile + (T '；保存后立即生效。') + ' ' + (T '主题切换会立即生效并保存。') + ' ' + (T '界面和日志语言；选择后会立即保存；实际语言改变时程序会自动重启。'))
+    return ((T '设置保存在 ') + $script:SettingsFile + (T '；保存后立即生效。') + ' ' + (T '主题切换会立即生效并保存。') + ' ' + (T '界面和日志语言；选择后会自动保存；实际语言改变时程序会自动重启。'))
 }
 
 function Set-UiButtonStyle {
@@ -1176,7 +1151,7 @@ function Update-UiState {
             $backupSummary = (T '存在')
             try {
                 $created = [datetime]$b.CreatedAt
-                $backupSummary += '（' + $created.ToString('yyyy-MM-dd HH:mm') + '）'
+                $backupSummary += ' (' + $created.ToString('yyyy-MM-dd HH:mm') + ')'
             } catch { }
         } else { $backupSummary = (T '读取失败') }
     }
@@ -1683,8 +1658,21 @@ function Invoke-UpdateQueryResult {
             $ok = $true
         } catch { $err = [string]$_.Exception.Message }
         finally {
-            try { if ((Get-OverallState) -ne 'Locked') { Invoke-Lock } } catch { }
-            try { Remove-UpdateWatchdog } catch { }
+            $relockState = 'Unknown'
+            try { $relockState = [string](Get-OverallState) } catch { $relockState = 'Unknown' }
+            if ($relockState -ne 'Locked') {
+                try { Invoke-Lock } catch {
+                    if (-not $err) { $err = [string]$_.Exception.Message }
+                }
+                try { $relockState = [string](Get-OverallState) } catch { $relockState = 'Unknown' }
+            }
+            if ($relockState -eq 'Locked') {
+                try { Remove-UpdateWatchdog } catch { }
+            } else {
+                $ok = $false
+                $relockError = (T '重新上锁失败（当前状态: ') + $relockState + (T '）。')
+                if ($err) { $err += [Environment]::NewLine + $relockError } else { $err = $relockError }
+            }
         }
         [ordered]@{ Ok = $ok; Error = $err } | ConvertTo-Json | Set-Content -LiteralPath $statusFile -Encoding UTF8
     }
@@ -1720,7 +1708,9 @@ function Show-InstallResult {
         try { $lockState = Get-OverallState } catch { }
         if (Test-UpdateAutoRestartNeeded -InstallResult $r -Requested $true -LockState $lockState) {
             try {
-                Start-Process -FilePath 'shutdown.exe' -ArgumentList (Get-UpdateAutoRestartArguments) -WindowStyle Hidden -ErrorAction Stop
+                $shutdownPath = Join-Path $env:SystemRoot 'System32\shutdown.exe'
+                $shutdownProc = Start-Process -FilePath $shutdownPath -ArgumentList (Get-UpdateAutoRestartArguments) -WindowStyle Hidden -PassThru -Wait -ErrorAction Stop
+                if ($shutdownProc.ExitCode -ne 0) { throw ((T 'shutdown.exe 退出码: ') + $shutdownProc.ExitCode) }
                 $lines += (T '已计划在 60 秒后自动重启（需要取消时，请在命令行运行 shutdown /a）。')
                 Write-AppLog (T '已安排 60 秒后自动重启。')
             } catch {
@@ -1890,7 +1880,7 @@ function Start-RelockJob {
 
 function Invoke-LockFromUi {
     if ($script:Busy -or (Test-UiModalActive)) { return }
-    $ans = [System.Windows.Forms.MessageBox]::Show((T '锁定 Windows 更新？') + [Environment]::NewLine + (T '会备份当前状态并立即停止更新功能。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    $ans = [System.Windows.Forms.MessageBox]::Show((T '锁定 Windows 更新？') + [Environment]::NewLine + (T '会备份当前状态并立即停止更新功能。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
     if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     Start-UiJob -Kind 'lock' -BusyText (T '正在锁定 Windows 更新...') -Arguments @($script:CorePath, $script:JobStatusFile, 'lock') -JobScript {
         param($corePath, $statusFile, $action)
@@ -1902,7 +1892,7 @@ function Invoke-LockFromUi {
 
 function Invoke-UnlockFromUi {
     if ($script:Busy -or (Test-UiModalActive)) { return }
-    $ans = [System.Windows.Forms.MessageBox]::Show((T '永久解锁？') + [Environment]::NewLine + (T '系统会恢复自动更新；以后需要手动再点“锁定更新”。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    $ans = [System.Windows.Forms.MessageBox]::Show((T '永久解锁？') + [Environment]::NewLine + (T '系统会恢复自动更新；以后需要手动再点“锁定更新”。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
     if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     Start-UiJob -Kind 'unlock' -BusyText (T '正在解锁 Windows 更新...') -Arguments @($script:CorePath, $script:JobStatusFile, 'unlock') -JobScript {
         param($corePath, $statusFile, $action)
@@ -1918,10 +1908,10 @@ function Invoke-CancelUiJobFromUi {
     $state = [string]$script:Job.State
     if (@('Completed', 'Failed', 'Stopped') -contains $state) { return }
     if ($script:JobKind -eq 'install') {
-        $ans = [System.Windows.Forms.MessageBox]::Show((T '取消正在进行的 Windows 更新安装，可能导致安装未完成。确定要停止等待并恢复锁定吗？'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        $ans = [System.Windows.Forms.MessageBox]::Show((T '取消正在进行的 Windows 更新安装，可能导致安装未完成。确定要停止等待并恢复锁定吗？'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     } elseif ($script:JobKind -eq 'appinstall') {
-        $ans = [System.Windows.Forms.MessageBox]::Show((T '取消软件更新可能导致程序文件不完整。确定要取消吗？'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        $ans = [System.Windows.Forms.MessageBox]::Show((T '取消软件更新可能导致程序文件不完整。确定要取消吗？'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     }
     Request-UiJobCancel -Reason 'cancel'
@@ -1942,7 +1932,7 @@ function Show-ShortcutHelp {
         (T 'Ctrl+U        永久解锁'),
         (T 'Ctrl+Shift+U  检查软件更新'),
         '',
-        (T '“更多...”菜单中还有：设置、诊断与修复、每月更新提醒、卸载 WinUpdateLock。')
+        (T '“更多...”菜单中还有：检查软件更新、快捷键、设置、诊断与修复、每月更新提醒、卸载 WinUpdateLock。')
     )
     Show-UiMessage ($lines -join [Environment]::NewLine) (T 'WinUpdateLock - 快捷键') 'Information'
 }
@@ -1955,7 +1945,7 @@ function Open-SettingsDialog {
 function Update-SettingsPathUi {
     $c = $script:SettingsUiControls
     if (-not $c -or -not $c.SettingsPathInfo) { return }
-    $c.SettingsPathInfo.Text = (T '设置保存在 ') + $script:SettingsFile + '。'
+    $c.SettingsPathInfo.Text = (T '设置保存在 ') + $script:SettingsFile + (T '。')
     try { $c.SettingsTip.SetToolTip($c.SettingsPathInfo, (Get-SettingsPathTooltipText)) } catch { }
 }
 
@@ -1986,11 +1976,28 @@ function Restart-WinUpdateLockGui {
         try { $mutex.Dispose() } catch { }
     }
     $argList = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'))
+    if ($Hidden) { $argList += '-Hidden' }
     $script:ExitRequested = $true
+    $restartError = ''
     try {
-        Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -WorkingDirectory $PSScriptRoot -ErrorAction Stop | Out-Null
+        $newProc = Start-Process -FilePath $script:PowerShellExePath -ArgumentList $argList -WorkingDirectory $PSScriptRoot -PassThru -ErrorAction Stop
+        $newProcessAlive = $false
+        try {
+            if ($newProc.WaitForInputIdle(2000)) {
+                $newProcessAlive = $true
+            } else {
+                $newProcessAlive = -not $newProc.HasExited
+            }
+        } catch {
+            $newProcessAlive = -not $newProc.HasExited
+        }
+        if (-not $newProcessAlive) {
+            $restartError = (T '新进程启动后立即退出。')
+        }
     } catch {
-        $err = [string]$_.Exception.Message
+        $restartError = [string]$_.Exception.Message
+    }
+    if ($restartError) {
         $script:ExitRequested = $false
         try {
             $createdNew = $false
@@ -1998,7 +2005,7 @@ function Restart-WinUpdateLockGui {
             if ($createdNew) { $script:InstanceMutex = $reacquired }
             else { try { $reacquired.Dispose() } catch { } }
         } catch { }
-        Show-UiMessage ((T '自动重启失败，请手动关闭并重新打开 WinUpdateLock: ') + $err) 'WinUpdateLock' 'Error'
+        Show-UiMessage ((T '自动重启失败，请手动关闭并重新打开 WinUpdateLock: ') + $restartError) 'WinUpdateLock' 'Error'
         return
     }
     try { $script:Form.Close() } catch { }
@@ -2008,6 +2015,14 @@ function Show-SettingsDialog {
     $script:PendingDiagnosticsOpen = $false
     $settings = $script:Settings
     if (-not $settings) { try { $settings = Read-AppSettings } catch { $settings = Get-DefaultAppSettings } }
+    $script:SettingsDialogInitial = [pscustomobject]@{
+        CloseToTray = [bool]$settings.CloseToTray
+        ReminderDay = [int]$settings.ReminderDay
+        ReminderTime = [string]$settings.ReminderTime
+        LogDir = [string]$settings.LogDir
+        Theme = [string]$settings.Theme
+        Language = [string]$settings.Language
+    }
     $script:SettingsDialog = New-Object System.Windows.Forms.Form
     $dlg = $script:SettingsDialog
     $dlg.Text = (T 'WinUpdateLock 设置')
@@ -2024,7 +2039,7 @@ function Show-SettingsDialog {
     $script:SettingsUiControls = $controls
 
     $info = New-Object System.Windows.Forms.Label
-    $info.Text = (T '设置保存在 ') + $script:SettingsFile + '。'
+    $info.Text = (T '设置保存在 ') + $script:SettingsFile + (T '。')
     $info.Location = New-Object System.Drawing.Point(20, 14)
     $info.AutoSize = $false
     $info.Size = New-Object System.Drawing.Size(180, 20)
@@ -2063,13 +2078,23 @@ function Show-SettingsDialog {
     $languageCombo.SelectedIndex = $languageIndex
     $dlg.Controls.Add($languageCombo)
     $controls.LanguageCombo = $languageCombo
-    $languageTipText = (T '界面和日志语言；选择后会立即保存；实际语言改变时程序会自动重启。')
+    $languageTipText = (T '界面和日志语言；选择后会自动保存；实际语言改变时程序会自动重启。')
     $settingsTip.SetToolTip($languageLabel, $languageTipText)
     $settingsTip.SetToolTip($languageCombo, $languageTipText)
+    $languageChangeTimer = New-Object System.Windows.Forms.Timer
+    $languageChangeTimer.Interval = 250
+    $controls.SettingsLanguageChangeTimer = $languageChangeTimer
+    $languageChangeTimer.Add_Tick({
+        $c = $script:SettingsUiControls
+        if (-not $c -or -not $c.LanguageCombo -or -not $c.SettingsLanguageChangeTimer) { return }
+        try { $c.SettingsLanguageChangeTimer.Stop() } catch { }
+        try { Set-SettingsLanguageChoice -Language (Get-SettingsLanguageOptionFromIndex -Index $c.LanguageCombo.SelectedIndex) } catch { }
+    })
     $languageCombo.Add_SelectedIndexChanged({
         $c = $script:SettingsUiControls
-        if (-not $c -or -not $c.LanguageCombo) { return }
-        Set-SettingsLanguageChoice -Language (Get-SettingsLanguageOptionFromIndex -Index $c.LanguageCombo.SelectedIndex)
+        if (-not $c -or -not $c.LanguageCombo -or -not $c.SettingsLanguageChangeTimer) { return }
+        try { $c.SettingsLanguageChangeTimer.Stop() } catch { }
+        try { $c.SettingsLanguageChangeTimer.Start() } catch { }
     })
 
     $themeLabel = New-Object System.Windows.Forms.Label
@@ -2349,7 +2374,30 @@ function Show-SettingsDialog {
     $diagnosticsBtn.Location = New-Object System.Drawing.Point(176, 570)
     $diagnosticsBtn.Size = New-Object System.Drawing.Size(180, 32)
     $diagnosticsBtn.Add_Click({
-        $ans = [System.Windows.Forms.MessageBox]::Show((T '将关闭设置并打开诊断与修复窗口。尚未保存的设置更改不会保留。是否继续？'), (T 'WinUpdateLock - 设置'), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        # If a saved language change is already waiting for its restart, clicking diagnostics
+        # closes Settings and lets that restart happen instead of showing a diagnostics prompt
+        # that would be discarded afterwards.
+        if ($script:LanguageRestartPending) {
+            if ($script:SettingsDialog) {
+                $script:SettingsDialog.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+                $script:SettingsDialog.Close()
+            }
+            return
+        }
+        # A debounced language choice is normally committed when Settings closes. Process it
+        # before honoring diagnostics; if it requires a restart, that takes precedence and the
+        # diagnostics window must be opened again after the restart.
+        $c = $script:SettingsUiControls
+        $languageTimer = $null
+        if ($c) { $languageTimer = $c.SettingsLanguageChangeTimer }
+        if ($c -and $languageTimer -and $languageTimer.Enabled) {
+            try { $languageTimer.Stop() } catch { }
+            if ($c.LanguageCombo) {
+                try { Set-SettingsLanguageChoice -Language (Get-SettingsLanguageOptionFromIndex -Index $c.LanguageCombo.SelectedIndex) } catch { }
+                if ($script:LanguageRestartPending -or -not $script:SettingsDialog -or $script:SettingsDialog.DialogResult -ne [System.Windows.Forms.DialogResult]::None) { return }
+            }
+        }
+        $ans = [System.Windows.Forms.MessageBox]::Show((T '将关闭设置并打开诊断与修复窗口。尚未保存的设置更改不会保留。是否继续？'), (T 'WinUpdateLock - 设置'), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         $script:PendingDiagnosticsOpen = $true
         if ($script:SettingsDialog) {
@@ -2386,7 +2434,8 @@ function Show-SettingsDialog {
         if (-not $c) { return }
         $errors = New-Object System.Collections.Generic.List[string]
         $oldEffectiveLanguage = ''
-        try { $oldEffectiveLanguage = Resolve-AppLanguage -Setting ([string]$script:Settings.Language) } catch { }
+        try { $oldEffectiveLanguage = [string](Get-AppUiLanguage) } catch { }
+        if (-not $oldEffectiveLanguage) { try { $oldEffectiveLanguage = Resolve-AppLanguage -Setting ([string]$script:Settings.Language) } catch { } }
         $languageChoice = 'system'
         if ($c.LanguageCombo) {
             if ($c.LanguageCombo.SelectedIndex -eq 1) { $languageChoice = 'zh-CN' }
@@ -2398,6 +2447,9 @@ function Show-SettingsDialog {
         $themeChoice = 'system'
         if ($c.ThemeLight.Checked) { $themeChoice = 'light' }
         elseif ($c.ThemeDark.Checked) { $themeChoice = 'dark' }
+        $location = 'none'
+        if ($c.LauncherCurrent.Checked) { $location = 'currentUser' }
+        elseif ($c.LauncherPublic.Checked) { $location = 'public' }
         $desired = [pscustomobject]@{
             CloseToTray = [bool]$c.CloseTrayCheck.Checked
             ReminderDay = $dayNumber
@@ -2406,11 +2458,69 @@ function Show-SettingsDialog {
             Theme = $themeChoice
             Language = $languageChoice
         }
+        # Compare against the latest in-memory settings, not only the dialog-open snapshot.
+        # Theme/Language are auto-saved while the dialog is open, and a pending debounced
+        # language choice must be compared with the last persisted value.
+        $patchBaseline = $script:Settings
+        if (-not $patchBaseline) { $patchBaseline = $script:SettingsDialogInitial }
+        $patch = [ordered]@{}
+        if ($patchBaseline) {
+            if ([bool]$desired.CloseToTray -ne [bool]$patchBaseline.CloseToTray) { $patch['CloseToTray'] = [bool]$desired.CloseToTray }
+            if ([int]$desired.ReminderDay -ne [int]$patchBaseline.ReminderDay) { $patch['ReminderDay'] = [int]$desired.ReminderDay }
+            if (([string]$desired.ReminderTime) -ne ([string]$patchBaseline.ReminderTime)) { $patch['ReminderTime'] = [string]$desired.ReminderTime }
+            if (([string]$desired.LogDir) -ne ([string]$patchBaseline.LogDir)) { $patch['LogDir'] = [string]$desired.LogDir }
+            if (([string]$desired.Theme) -ne ([string]$patchBaseline.Theme)) { $patch['Theme'] = [string]$desired.Theme }
+            if (([string]$desired.Language) -ne ([string]$patchBaseline.Language)) { $patch['Language'] = [string]$desired.Language }
+        } else {
+            $patch['CloseToTray'] = [bool]$desired.CloseToTray
+            $patch['ReminderDay'] = [int]$desired.ReminderDay
+            $patch['ReminderTime'] = [string]$desired.ReminderTime
+            $patch['LogDir'] = [string]$desired.LogDir
+            $patch['Theme'] = [string]$desired.Theme
+            $patch['Language'] = [string]$desired.Language
+        }
+        # System-side effects are not covered by the settings-file merge: only replay them
+        # when the corresponding control changed. A no-change save must have no side effects.
+        $uiBaseline = $script:SettingsDialogBaseline
+        $launcherChanged = $true
+        $startupChanged = $true
+        $reminderCheckChanged = $true
+        $reminderScheduleChanged = $true
+        if ($uiBaseline) {
+            $launcherChanged = ($location -ne [string]$uiBaseline.Launcher)
+            $startupChanged = ([bool]$c.StartupCheck.Checked -ne [bool]$uiBaseline.Startup)
+            $reminderCheckChanged = ([bool]$c.ReminderCheck.Checked -ne [bool]$uiBaseline.ReminderCheck)
+            $reminderScheduleChanged = ([int]$c.ReminderDay.Value -ne [int]$uiBaseline.ReminderDay) -or ([int]$c.ReminderHour.Value -ne [int]$uiBaseline.ReminderHour) -or ([int]$c.ReminderMinute.Value -ne [int]$uiBaseline.ReminderMinute)
+        }
+        $reminderChanged = ($reminderCheckChanged -or $reminderScheduleChanged)
+        $hasFileChanges = ($patch.Count -gt 0)
+        $hasSystemChanges = ($launcherChanged -or $startupChanged -or $reminderChanged)
+        if ((-not $hasFileChanges) -and (-not $hasSystemChanges) -and ($errors.Count -eq 0)) {
+            # No settings file was changed, but another session may have saved settings while this
+            # dialog was open. Refresh in-memory state so later menu/settings actions do not keep
+            # using stale values; this is still a read-only no-op save.
+            try {
+                $latest = Read-AppSettings
+                if ($latest) {
+                    $script:Settings = $latest
+                    if ($latest.LogDir) {
+                        $script:LogDir = [string]$latest.LogDir
+                        $script:LogFile = Join-Path $script:LogDir 'update-lock.log'
+                    }
+                    Update-LogPathUi
+                }
+            } catch { }
+            if ($script:SettingsDialog) {
+                $script:SettingsDialog.DialogResult = [System.Windows.Forms.DialogResult]::OK
+                $script:SettingsDialog.Close()
+            }
+            return
+        }
         $saved = $null
         $savedOk = $false
         $languageRestart = $false
         try {
-            $saved = Save-AppSettings -Settings $desired
+            $saved = Save-AppSettingsPatch -Patch ([pscustomobject]$patch)
             $savedOk = $true
             try {
                 $newEffectiveLanguage = Resolve-AppLanguage -Setting ([string]$saved.Language)
@@ -2418,24 +2528,41 @@ function Show-SettingsDialog {
             } catch { }
         } catch { $errors.Add((T '保存设置文件失败: ') + $_.Exception.Message) }
         if ($savedOk) {
-            $location = 'none'
-            if ($c.LauncherCurrent.Checked) { $location = 'currentUser' }
-            elseif ($c.LauncherPublic.Checked) { $location = 'public' }
-            try { Set-UpdateDesktopLauncher -Location $location }
-            catch { $errors.Add((T '桌面启动器: ') + $_.Exception.Message) }
+            # Persisted language changes need a restart even if a later system side effect
+            # fails; keep the pending state so closing the dialog still applies the language.
+            $script:LanguageRestartPending = [bool]$languageRestart
+            if ($launcherChanged) {
+                try { Set-UpdateDesktopLauncher -Location $location }
+                catch { $errors.Add((T '桌面启动器: ') + $_.Exception.Message) }
+            }
 
-            $startupDesired = [bool]$c.StartupCheck.Checked
-            try {
-                $startupCurrent = [bool](Test-UpdateStartupEnabled)
-                if ($startupDesired -and -not $startupCurrent) { Enable-UpdateStartup }
-                elseif (-not $startupDesired -and $startupCurrent) { Disable-UpdateStartup }
-            } catch { $errors.Add((T '登录启动: ') + $_.Exception.Message) }
+            if ($startupChanged) {
+                $startupDesired = [bool]$c.StartupCheck.Checked
+                try {
+                    $startupCurrent = [bool](Test-UpdateStartupEnabled)
+                    if ($startupDesired -and -not $startupCurrent) { Enable-UpdateStartup }
+                    elseif (-not $startupDesired -and $startupCurrent) { Disable-UpdateStartup }
+                } catch { $errors.Add((T '登录启动: ') + $_.Exception.Message) }
+            }
 
-            $reminderDesired = [bool]$c.ReminderCheck.Checked
-            try {
-                if ($reminderDesired) { Enable-UpdateReminder -DayOfMonth $dayNumber -Time $timeText }
-                else { Disable-UpdateReminder }
-            } catch { $errors.Add((T '每月提醒: ') + $_.Exception.Message) }
+            if ($reminderChanged) {
+                $reminderDesired = [bool]$c.ReminderCheck.Checked
+                $reminderSavedDay = $dayNumber
+                $reminderSavedTime = $timeText
+                if ($saved) {
+                    try { if ($saved.PSObject.Properties['ReminderDay']) { $reminderSavedDay = [int]$saved.ReminderDay } } catch { }
+                    try { if ($saved.PSObject.Properties['ReminderTime'] -and $saved.ReminderTime) { $reminderSavedTime = [string]$saved.ReminderTime } } catch { }
+                }
+                # Only touch the reminder task when the enabled checkbox changed, or when an
+                # enabled reminder's schedule changed. Use the merged saved values so external
+                # date/time changes are preserved and file and task stay consistent.
+                if ($reminderCheckChanged -or ($reminderDesired -and $reminderScheduleChanged)) {
+                    try {
+                        if ($reminderDesired) { Enable-UpdateReminder -DayOfMonth $reminderSavedDay -Time $reminderSavedTime }
+                        else { Disable-UpdateReminder }
+                    } catch { $errors.Add((T '每月提醒: ') + $_.Exception.Message) }
+                }
+            }
         }
         if ($saved) {
             $script:Settings = $saved
@@ -2447,13 +2574,15 @@ function Show-SettingsDialog {
         } else { try { $script:Settings = Read-AppSettings } catch { } }
         if ($errors.Count -gt 0) {
             $message = $errors -join [Environment]::NewLine
-            if ($savedOk) { $message += [Environment]::NewLine + [Environment]::NewLine + (T '注意：设置文件已经保存；以上失败项目会在重新保存时重试。取消不会回滚已保存的设置。') }
+            if ($savedOk) {
+                $message += [Environment]::NewLine + [Environment]::NewLine + (T '注意：设置文件已经保存；以上失败项目会在重新保存时重试。取消不会回滚已保存的设置。')
+                if ($languageRestart) { $message += [Environment]::NewLine + (T '语言更改已保存；关闭设置后将自动重启以应用新语言。') }
+            }
             Show-UiMessage $message (T 'WinUpdateLock - 设置') 'Error'
             return
         }
         Write-AppLog (T '设置已保存。')
         try { Update-UiState } catch { }
-        if ($languageRestart) { $script:LanguageRestartPending = $true }
         if ($script:SettingsDialog) {
             $script:SettingsDialog.DialogResult = [System.Windows.Forms.DialogResult]::OK
             $script:SettingsDialog.Close()
@@ -2493,11 +2622,34 @@ function Show-SettingsDialog {
         }
     } catch { $script:SettingsDialogBaseline = $null }
     Set-UiDialogChrome -Form $dlg
+    try { $dlg.ActiveControl = $saveBtn } catch { }
     [void]$dlg.ShowDialog($script:Form)
+    # The language combo is debounced. If the dialog is closed within that window (Cancel,
+    # Esc, X, Save, diagnostics), commit the final selection here so it behaves like the
+    # previous auto-save semantics instead of silently dropping it.
+    $pendingLanguageChoice = ''
+    try {
+        $pendingTimer = $null
+        if ($script:SettingsUiControls) { $pendingTimer = $script:SettingsUiControls.SettingsLanguageChangeTimer }
+        if ($pendingTimer -and $pendingTimer.Enabled -and $script:SettingsUiControls -and $script:SettingsUiControls.LanguageCombo) {
+            $pendingTimer.Stop()
+            $pendingLanguageChoice = Get-SettingsLanguageOptionFromIndex -Index $script:SettingsUiControls.LanguageCombo.SelectedIndex
+        }
+    } catch { }
+    if ($pendingLanguageChoice) {
+        try { Set-SettingsLanguageChoice -Language $pendingLanguageChoice } catch { }
+    }
+    try {
+        if ($script:SettingsUiControls -and $script:SettingsUiControls.SettingsLanguageChangeTimer) {
+            $script:SettingsUiControls.SettingsLanguageChangeTimer.Stop()
+            $script:SettingsUiControls.SettingsLanguageChangeTimer.Dispose()
+        }
+    } catch { }
     try { $dlg.Dispose() } catch { }
     $script:SettingsDialog = $null
     $script:SettingsUiControls = $null
     $script:SettingsDialogBaseline = $null
+    $script:SettingsDialogInitial = $null
     $pendingDiagnostics = [bool]$script:PendingDiagnosticsOpen
     $script:PendingDiagnosticsOpen = $false
     $restartForLanguage = [bool]$script:LanguageRestartPending
@@ -2540,7 +2692,7 @@ function Update-DataHistoryUi {
     } else {
         $summaryText = (T '占用 ') + (Format-UpdateLogSize -Bytes $summary.TotalBytes)
         if ($summary.Earliest) { $summaryText += (T '，最早记录于 ') + $summary.Earliest.ToString('yyyy-MM-dd HH:mm') }
-        $summaryText += '。'
+        $summaryText += (T '。')
         if ($summary.Error) { $summaryText += (T ' 读取警告: ') + $summary.Error }
         $c.SummaryLabel.Text = $summaryText
         $infoBytes = [long]$summary.InfoBytes
@@ -2847,7 +2999,7 @@ function Show-DataHistoryDialog {
                 Show-UiMessage ((T '程序数据目录不存在: ') + $script:DataDir) (T 'WinUpdateLock - 数据与历史') 'Error'
                 return
             }
-            Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $script:DataDir + '"')
+            Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"' + $script:DataDir + '"')
         } catch { Show-UiMessage ((T '打开程序数据目录失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error' }
     })
 
@@ -2869,7 +3021,8 @@ function Show-DataHistoryDialog {
                  (T '继续？')),
                 (T 'WinUpdateLock - 数据与历史'),
                 [System.Windows.Forms.MessageBoxButtons]::YesNo,
-                [System.Windows.Forms.MessageBoxIcon]::Warning)
+                [System.Windows.Forms.MessageBoxIcon]::Warning,
+                [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
             if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
             $script:DataHistoryDialog.UseWaitCursor = $true
             try { [System.Windows.Forms.Application]::DoEvents() } catch { }
@@ -2899,7 +3052,8 @@ function Show-DataHistoryDialog {
                  (T '继续？')),
                 (T 'WinUpdateLock - 数据与历史'),
                 [System.Windows.Forms.MessageBoxButtons]::YesNo,
-                [System.Windows.Forms.MessageBoxIcon]::Question)
+                [System.Windows.Forms.MessageBoxIcon]::Question,
+                [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
             if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
             $script:DataHistoryDialog.UseWaitCursor = $true
             try { [System.Windows.Forms.Application]::DoEvents() } catch { }
@@ -2919,7 +3073,7 @@ function Show-DataHistoryDialog {
     $openBtn.Add_Click({
         try {
             if (-not (Test-Path -LiteralPath $script:LogDir)) { New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null }
-            Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $script:LogDir + '"')
+            Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"' + $script:LogDir + '"')
         } catch { Show-UiMessage ((T '打开保存位置失败: ') + $_.Exception.Message) (T 'WinUpdateLock - 数据与历史') 'Error' }
     })
 
@@ -2963,7 +3117,8 @@ function Show-DataHistoryDialog {
             ((T '清除已保存的操作历史？') + [Environment]::NewLine + [Environment]::NewLine + (T '将删除日志文件：') + [Environment]::NewLine + $script:LogFile + [Environment]::NewLine + [Environment]::NewLine + (T 'Windows 更新备份、设置文件和锁定状态不会受影响。此操作不可撤销。')),
             (T 'WinUpdateLock - 数据与历史'),
             [System.Windows.Forms.MessageBoxButtons]::YesNo,
-            [System.Windows.Forms.MessageBoxIcon]::Warning)
+            [System.Windows.Forms.MessageBoxIcon]::Warning,
+            [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
         if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         try {
             Clear-UpdateLogFile -Path $script:LogFile
@@ -3036,12 +3191,12 @@ function Format-UpdateDiscoveryReport {
     $services = @($d.Services)
     $extraServices = @($services | Where-Object { -not $_.IsBaseline })
     [void]$lines.Add((T '服务：共 ') + $services.Count + (T ' 个（额外 ') + $extraServices.Count + (T ' 个）'))
-    foreach ($s in $extraServices) { [void]$lines.Add((T '  额外服务：') + [string]$s.Name + '（' + [string]$s.StartType + '）') }
+    foreach ($s in $extraServices) { [void]$lines.Add((T '  额外服务：') + [string]$s.Name + ' (' + [string]$s.StartType + ')') }
     $tasks = @($d.Tasks)
     $baselineTasks = @($tasks | Where-Object { $_.IsBaseline })
     $extraTasks = @($tasks | Where-Object { -not $_.IsBaseline })
     [void]$lines.Add((T '计划任务：共 ') + $tasks.Count + (T ' 个（内置 ') + $baselineTasks.Count + (T ' 个，额外 ') + $extraTasks.Count + (T ' 个）'))
-    foreach ($t in $extraTasks) { [void]$lines.Add((T '  额外任务：') + [string]$t.TaskPath + [string]$t.TaskName + '（' + [string]$t.State + '）') }
+    foreach ($t in $extraTasks) { [void]$lines.Add((T '  额外任务：') + [string]$t.TaskPath + [string]$t.TaskName + ' (' + [string]$t.State + ')') }
     $policies = @($d.Policies)
     $extraPolicies = @($policies | Where-Object { -not $_.IsBaseline })
     [void]$lines.Add((T '策略：共 ') + $policies.Count + (T ' 个（额外 ') + $extraPolicies.Count + (T ' 个；额外策略仅展示，不自动改写）'))
@@ -3082,14 +3237,14 @@ function Format-UpdateDiagnosticsReport {
     if ($sc -and $sc.Healthy) {
         [void]$lines.Add((T '自检结果：通过，未发现问题。'))
     } elseif ($sc) {
-        [void]$lines.Add((T '发现问题（') + [int]$sc.IssueCount + '）：')
+        [void]$lines.Add((T '发现问题（') + [int]$sc.IssueCount + (T '）：'))
         foreach ($issue in @($sc.Issues)) { [void]$lines.Add('  · ' + [string]$issue) }
     } else {
         [void]$lines.Add((T '自检结果不可用。'))
     }
     [void]$lines.Add('')
     if ($Diagnostics.Repairable) {
-        [void]$lines.Add((T '修复方式：') + (Get-UpdateRepairModeText -Mode ([string]$Diagnostics.RepairMode)) + '。')
+        [void]$lines.Add((T '修复方式：') + (Get-UpdateRepairModeText -Mode ([string]$Diagnostics.RepairMode)) + (T '。'))
         [void]$lines.Add((T '点击“修复...”会按上述方式执行，完成后重新校验。'))
     } else {
         [void]$lines.Add((T '修复提示：') + [string]$Diagnostics.RepairBlockedReason)
@@ -3291,8 +3446,8 @@ function Show-DiagnosticsDialog {
         $last = $script:DiagnosticsLast
         if (-not $last -or -not $last.Repairable) { return }
         $modeText = Get-UpdateRepairModeText -Mode ([string]$last.RepairMode)
-        $msg = (T '修复方式：') + $modeText + '。' + [Environment]::NewLine + [Environment]::NewLine + (T '自动发现的额外更新任务/服务也会纳入修复后的锁定。是否继续？')
-        $ans = [System.Windows.Forms.MessageBox]::Show($msg, (T 'WinUpdateLock - 修复'), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        $msg = (T '修复方式：') + $modeText + (T '。') + [Environment]::NewLine + [Environment]::NewLine + (T '自动发现的额外更新任务/服务也会纳入修复后的锁定。是否继续？')
+        $ans = [System.Windows.Forms.MessageBox]::Show($msg, (T 'WinUpdateLock - 修复'), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         $script:DiagnosticsResult = 'repair'
         if ($script:DiagnosticsDialog) {
@@ -3378,7 +3533,7 @@ function Show-UpdateRepairResult {
     $lines = New-Object System.Collections.Generic.List[string]
     if ($result.Success) { [void]$lines.Add((T '修复完成。')) } else { [void]$lines.Add((T '修复未完全成功。')) }
     if ($result.Message) { [void]$lines.Add([string]$result.Message) }
-    if ($result.Mode -and $result.Mode -ne 'None') { [void]$lines.Add((T '修复方式：') + (Get-UpdateRepairModeText -Mode ([string]$result.Mode)) + '。') }
+    if ($result.Mode -and $result.Mode -ne 'None') { [void]$lines.Add((T '修复方式：') + (Get-UpdateRepairModeText -Mode ([string]$result.Mode)) + (T '。')) }
     if ($result.StateBefore -or $result.StateAfter) {
         $beforeText = Get-UpdateUiStateText -State ([string]$result.StateBefore)
         $afterText = Get-UpdateUiStateText -State ([string]$result.StateAfter)
@@ -3407,7 +3562,7 @@ function Invoke-ToggleReminderFromUi {
     $enabled = $false
     try { $enabled = Test-UpdateReminderEnabled } catch { }
     if ($enabled) {
-        $ans = [System.Windows.Forms.MessageBox]::Show((T '关闭每月更新提醒？') + [Environment]::NewLine + (T '将删除 WinUpdateLock-Reminder 计划任务。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        $ans = [System.Windows.Forms.MessageBox]::Show((T '关闭每月更新提醒？') + [Environment]::NewLine + (T '将删除 WinUpdateLock-Reminder 计划任务。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         try {
             Disable-UpdateReminder
@@ -3419,7 +3574,7 @@ function Invoke-ToggleReminderFromUi {
         $reminderDay = 1
         $reminderTime = '10:00'
         if ($script:Settings) { $reminderDay = [int]$script:Settings.ReminderDay; $reminderTime = [string]$script:Settings.ReminderTime }
-        $ans = [System.Windows.Forms.MessageBox]::Show((T '开启每月更新提醒？') + [Environment]::NewLine + (T '将创建 WinUpdateLock-Reminder 计划任务，每月 ') + $reminderDay + (T ' 日 ') + $reminderTime + (T ' 提醒你检查 Windows 更新（需要登录 Windows 时才会显示）。') + [Environment]::NewLine + (T '提醒中也会显示锁状态自检结果；时间可在“设置...”中修改。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        $ans = [System.Windows.Forms.MessageBox]::Show((T '开启每月更新提醒？') + [Environment]::NewLine + (T '将创建 WinUpdateLock-Reminder 计划任务，每月 ') + $reminderDay + (T ' 日 ') + $reminderTime + (T ' 提醒你检查 Windows 更新（需要登录 Windows 时才会显示）。') + [Environment]::NewLine + (T '提醒中也会显示锁状态自检结果；时间可在“设置...”中修改。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
         if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         try {
             Enable-UpdateReminder -DayOfMonth $reminderDay -Time $reminderTime
@@ -3668,10 +3823,10 @@ function Show-AppUpdateCheckResult {
         return
     }
     if (-not $info.UpdateAvailable) {
-        Show-UiMessage ((T '当前已是最新版本 v') + $info.CurrentVersion + '。') 'WinUpdateLock' 'Information'
+        Show-UiMessage ((T '当前已是最新版本 v') + $info.CurrentVersion + (T '。')) 'WinUpdateLock' 'Information'
         return
     }
-    $msg = (T '发现 WinUpdateLock 新版本 v') + $info.LatestVersion + (T '（当前 v') + $info.CurrentVersion + '）。' + [Environment]::NewLine + [Environment]::NewLine + (T '你可以点“自动更新”下载并安装，也可以打开下面的 GitHub 地址手动下载；是否更新由你决定。') + [Environment]::NewLine + (T '自动更新会备份旧程序文件，Windows 更新锁定状态不受影响。')
+    $msg = (T '发现 WinUpdateLock 新版本 v') + $info.LatestVersion + (T '（当前 v') + $info.CurrentVersion + (T '）。') + [Environment]::NewLine + [Environment]::NewLine + (T '你可以点“自动更新”下载并安装，也可以打开下面的 GitHub 地址手动下载；是否更新由你决定。') + [Environment]::NewLine + (T '自动更新会备份旧程序文件，Windows 更新锁定状态不受影响。')
     $notesText = [string]$info.Notes
     if ([string]::IsNullOrWhiteSpace($notesText)) {
         $notesText = (T '未能读取该版本的更新说明。')
@@ -3700,7 +3855,7 @@ function Show-AppUpdateInstallResult {
         return
     }
     if ($res.Installed) {
-        Show-UiMessage ((T 'WinUpdateLock 已更新到 v') + $res.NewVersion + '。' + [Environment]::NewLine + (T '请退出并重新打开程序以使用新版本。') + [Environment]::NewLine + (T '旧程序文件已备份到: ') + $res.BackupDir) 'WinUpdateLock' 'Information'
+        Show-UiMessage ((T 'WinUpdateLock 已更新到 v') + $res.NewVersion + (T '。') + [Environment]::NewLine + (T '请退出并重新打开程序以使用新版本。') + [Environment]::NewLine + (T '旧程序文件已备份到: ') + $res.BackupDir) 'WinUpdateLock' 'Information'
     } else {
         Show-UiMessage ([string]$res.Message) 'WinUpdateLock' 'Information'
     }
@@ -3736,7 +3891,7 @@ function Invoke-CheckAppUpdateFromUi {
 function Invoke-UninstallFromUi {
     if ($script:Busy -or (Test-UiModalActive)) { return }
     $msg = (T '确定要卸载 WinUpdateLock 吗？') + [Environment]::NewLine + (T '将永久恢复 Windows 自动更新，并删除本程序的计划任务、快捷方式、数据和应用文件。') + [Environment]::NewLine + (T '此操作不可撤销。')
-    $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    $ans = [System.Windows.Forms.MessageBox]::Show($msg, 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
     if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     $uninstaller = Join-Path $PSScriptRoot 'Uninstall.ps1'
     if (-not (Test-Path -LiteralPath $uninstaller)) {
@@ -3745,7 +3900,7 @@ function Invoke-UninstallFromUi {
     }
     $argLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $uninstaller + '" -Force -WaitForPid ' + $PID
     try {
-        Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine | Out-Null
+        Start-Process -FilePath $script:PowerShellExePath -ArgumentList $argLine | Out-Null
     } catch {
         Show-UiMessage ((T '启动卸载程序失败: ') + $_.Exception.Message) 'WinUpdateLock' 'Error'
         return
