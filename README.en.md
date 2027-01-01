@@ -8,7 +8,7 @@
 [![PowerShell 5.1](https://img.shields.io/badge/PowerShell-5.1-5391FE?style=flat-square)](#requirements)
 
 **Current version:** v0.12.0 — the first green release.
-**Release:** [v0.12.0](https://github.com/xiyan1314/win-update-lock/releases/tag/v0.12.0) · **Portable asset:** `WinUpdateLock-v0.12.0-portable.zip` (plus its `.sha256` sidecar when published) · **Release notes:** [docs/RELEASE_NOTES_v0.12.0.md](docs/RELEASE_NOTES_v0.12.0.md)
+**Release:** [v0.12.0](https://github.com/xiyan1314/win-update-lock/releases/tag/v0.12.0) · **Portable asset:** `WinUpdateLock-v0.12.0-portable.zip` (plus its `.sha256` sidecar included) · **Release notes:** [docs/RELEASE_NOTES_v0.12.0.md](docs/RELEASE_NOTES_v0.12.0.md)
 
 > **Windows Update only when you ask.**
 > WinUpdateLock hard-locks Windows automatic updates by default. When you want updates, explicitly unlock, choose the updates you want, install them, and let the app lock everything again automatically.

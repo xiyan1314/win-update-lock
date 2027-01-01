@@ -12,7 +12,7 @@
                   },
                   {
                       "Path":  "CHANGELOG.md",
-                      "Sha256":  "8534CD0D7893BCD3AE00AC7E0ADF9D4A41E88138E26421916A573853FFCC021E"
+                      "Sha256":  "DDF6CEC182AE4873E83391856B30E0DCF9D89DCF948012CB59B042E4A9701B88"
                   },
                   {
                       "Path":  "docs\\RELEASE_NOTES_v0.12.0.md",
@@ -48,7 +48,7 @@
                   },
                   {
                       "Path":  "docs\\TESTING.md",
-                      "Sha256":  "1245663DF5CDA11C03C13D33D29AEA4CA78C84C0E95466ACBFC4824EC4F5F179"
+                      "Sha256":  "EB47266A63575305659AD87CF7BF751B15FC97EF628742E44724A12234C21712"
                   },
                   {
                       "Path":  "LICENSE",
@@ -60,7 +60,7 @@
                   },
                   {
                       "Path":  "README.en.md",
-                      "Sha256":  "C35FF81415DCF0FD02507D27404856DE78790954DC44FE47D7A97D915F45E17B"
+                      "Sha256":  "9F9660C37A049110B96DAC8250EB8648634BA206CF3A8C284283F52329F56CB0"
                   },
                   {
                       "Path":  "README.md",

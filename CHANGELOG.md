@@ -19,7 +19,7 @@
 
 ### 注意
 
-- 发布目标：推送 main、创建 v0.12.0 tag，并上传 WinUpdateLock-v0.12.0-portable.zip 与 .sha256 到 GitHub Releases；实际发布状态见 GitHub Releases。代码签名仍因缺少可用证书与签名工具而延后，自更新不校验发布签名。
+- 已发布（2027-01-01）：main 与 tag v0.12.0 已推送；GitHub Release id 506314482（https://github.com/xiyan1314/win-update-lock/releases/tag/v0.12.0）已上传 WinUpdateLock-v0.12.0-portable.zip（736409 bytes，SHA-256 0305C9A5CCF4D21EFEDD182C366BAC2100126B115C568E782AFBD74B3511FA15）与同名 .sha256，并从发布页下载复验；topics、描述和 homepage 已更新。发布时 main/tag commit 为 9757f89；本发布状态/T140 在发布后补记到 main，标签与 Release 资产保持 9757f89。代码签名仍因缺少可用证书与签名工具而延后，自更新不校验发布签名。
 - 旧 v0.11.x 客户端仍会在 tags 中看到 v0.12.0，可能把源码包覆盖到旧 clone；重启后新版入口会部署受保护运行目录并迁移任务，推荐直接下载绿色包运行。旧版在升级前已存在的安全窗口无法由新版彻底消除。
 - 同用户中完整性进程可通过用户环境变量影响提权进程；v0.12.0 已收紧 PSModulePath 与系统二进制路径，但未签名首次运行包与其他用户环境变量仍是 UAC 同用户信任边界，详见 README/README.en 与 T141。
 - 版本号升至 0.12.0。
