@@ -1,6 +1,31 @@
 # 测试记录
 
-## v0.11.3（未发布，2027-01-01）
+## v0.12.0（绿色便携版，2027-01-01）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T131 | v0.12.0 静态与构建校验 | Windows PowerShell 5.1：8 个产品脚本（Core/GUI/CLI/Reminder/Uninstall/Runtime + Localization/SystemTaskAction）Parser 0 错误；6 个中文脚本单 BOM，Localization/SystemTaskAction 无 BOM；T() 与 locales/en-US.json 821/821，missing=0、extra=0；Core 版本 0.12.0；README/CHANGELOG/TESTING 为 CRLF、无 BOM；tools/build-green-release.ps1 生成/校验 release-manifest.json 与绿色 zip。构建脚本生成/校验通过；最终归档在文档冻结后重新构建，SHA-256 记录在发布资产同名 .sha256 文件中。 |
+| T132 | 受保护运行目录部署、重复启动与不降级 | 临时包/运行目录/ProgramData；ACL/owner/mutex/进程检查与迁移替换为桩（部署、清单和 health 逻辑为真实代码）。首次调用：Deployed=True、RuntimeVersion=0.12.0、运行目录含 UpdateLock.Core.ps1/UpdateLock.Runtime.ps1/release-manifest.json/README.en.md、Errors=0；第二次：Deployed=False、UsedExisting=True，未覆盖。另用 0.12.1 运行目录 + 0.12.0 包测试：Deployed=False、UsedExisting=True、UsedNewerRuntime=True、RuntimeVersion=0.12.1，核心版本保持 0.12.1（不降级）。未修改真实 Program Files/ACL。 |
+| T133 | 旧任务与快捷方式迁移/失败回退 | 临时 Core + 假 Task Scheduler/快捷方式桩。旧 Startup（PowerShell -File 旧路径 + 额外 notepad 动作）、Reminder（直接 Execute 旧脚本）、AutoRelock（旧路径 CLI）均迁移到运行目录，额外动作保留；已迁移但 WorkingDirectory 仍旧时被修复；Set 失败时删除旧任务并产生警告（无错误）；Set+Unregister 均失败时产生错误并保留任务；Get-ScheduledTask 返回 Access denied 记错误，NotFound 跳过；迁移后读回验证动作。快捷方式归属辅助函数验证：仅目标/参数引用 UpdateLock.GUI 但名称/描述/图标均不属于本程序时返回 False，描述或名称命中且引用正确时返回 True，无引用时返回 False。未注册真实任务或改真实快捷方式。后续补测：归属函数对名为 Windows更新开关.lnk 且引用正确时返回 True、无关名称/描述/图标返回 False；Expand-UpdateArchiveSafely 对 ../evil.txt 抛出“包含不安全路径”且未在目标目录外写出文件，正常 zip 可解压。 |
+| T134 | 运行中 WinUpdateLock 进程检测 | 临时启动 powershell.exe -File 假 UpdateLock.GUI.ps1、powershell.exe -File 未命名脚本、cmd.exe /c 假 Uninstall.cmd；Get-UpdateRunningAppProcesses 返回 GUI 与 cmd 两项，未返回无关脚本，也未返回当前测试进程；cmd Uninstall.cmd 被识别。测试后结束临时进程；未触碰真实任务。 |
+| T135 | 迁移待重试标记、入口准备与通知门控 | 临时运行目录 + 假 Sync：注入迁移错误后 Set-UpdateRuntimeMigrationPending 写入标记；Invoke-UpdateRuntimeEntryPreparation（AppRoot=运行时）重试迁移仍失败，返回 Errors 且标记保留；改为成功后再次调用返回 Errors=0、标记清除、迁移计数保留。通知：已部署 + Errors 时包含“不要删除绿色包/重新运行”，不含“可以移动或删除”；迁移成功时才包含可删除与已迁移提示。 |
+| T136 | 卸载直接删除运行目录与失败保留 | 临时包 + 运行目录 + ProgramData，隔离卸载器桩（管理员/任务/快捷方式/恢复跳过）。场景1（无任务、-KeepData）：退出码 0，运行目录被直接删除并验证，数据目录保留，绿色包目录保留，%TEMP% 未产生 WinUpdateLock-uninstall-* 清理脚本。场景2（任务卸载失败）：退出码 1，运行目录与数据目录均保留，失败明细列出，绿色包保留。场景3（从运行目录自身运行 Uninstall.ps1）：退出码 0，退出时运行目录仍存在，随后内联 EncodedCommand 约 3-10 秒内将其删除，数据目录按 -KeepData 保留，未产生 WinUpdateLock-uninstall-* 临时脚本。未使用真实任务/快捷方式/UAC。 |
+| T137 | 0.12.0→0.12.1 Release 资产自更新 | 从 0.12.0 绿色 zip 解压作为运行目录；用 0.12.1 目标绿色 zip/.sha256 与假 GitHub API/Invoke-WebRequest 桩；真实 Invoke-AppUpdate、Expand-UpdateArchiveSafely、manifest/expected-version、备份、payload 复制与 runtime health 代码。结果：Installed=True、NewVersion=0.12.1、Source=release-asset，先后请求资产 zip 与 .sha256；运行目录 Core=0.12.1、release-manifest Version=0.12.1、健康检查通过、备份目录生成。未验证 GUI 进程内更新/重启与失败回滚。 |
+| T138 | 绿色 zip 构建与自校验 | build-green-release.ps1 生成 release-manifest.json（27 个 payload 文件）与 WinUpdateLock-v0.12.0-portable.zip（28 个归档文件，含 manifest），顶层单文件夹 WinUpdateLock-v0.12.0；解压后逐个 canonical SHA-256 与 manifest 对照通过，无多余文件、无 .git/tools/dist；生成同名 .sha256。最终归档在文档冻结后重新构建，SHA-256 见发布资产同名 .sha256 文件。 |
+| T139 | 独立审查、设计审计与残余记录 | 三位独立子代理：code-review 完成只读设计/实现审计（首次运行 UAC 信任、自更新架构、卸载 TEMP 脚本、事务/并发、任务迁移、主版本 tag 过渡、构建/双语等）；bug-hunter 完成威胁模型、9 条安全不变量、威胁目录与 P0 测试矩阵；feature-review 完成完整 README.en.md 并复更。已按报告修复：强制 manifest + canonical 哈希 + stage/runtime 校验；可信 Program Files 根；部署锁/操作锁与迁移同锁、pending 标记与启动阻断、通知门控；任务查询/WorkingDirectory/Execute/读回验证与失败回退删除；进程检测覆盖 GUI/CLI/cmd Uninstall、限制祖先排除；Reminder 守卫；autolock 优先健康 runtime + 受保护部署/应急回退；Uninstall 去掉 %TEMP% 提权脚本、包路径直接删除验证、失败保留数据/运行目录；自更新改 Release 资产/校验/受保护临时目录/回滚；SystemTaskAction 明确 DataDir 例外。残余：首次运行 UAC 仍执行未签名包代码（无代码签名）；标准用户 UAC 归属管理员账户且任务名为全机固定名；旧 v0.11.x 仍会看到 v0.12.0 tag 并可能覆盖旧 clone（未用实际旧客户端验证）；自更新在运行 GUI 中替换文件并需重启（非原子切换/无签名）；Startup/Reminder 不取部署锁的极短替换窗口；直接启动 runtime 不做全量健康扫描；真实管理员/UAC、Program Files 首装/ACL、任务注册迁移未在干净管理员 VM 验收。 |
+| T140 | 发布资产与仓库标签验证 | 发布后补记：main 与 tag v0.12.0、GitHub Release 资产 WinUpdateLock-v0.12.0-portable.zip 与 .sha256、下载后 SHA-256/解压/manifest 校验、GitHub topics 与描述的设置结果。 |
+
+### 备注（v0.12.0）
+
+- 全部新测试使用临时副本、临时 ProgramData/运行目录和桩；没有修改真实 C:\Program Files、真实计划任务、真实快捷方式、真实 Windows 更新状态或执行真实 UAC/UAC 提权。真实管理员/UAC、Program Files 首装/ACL、真实任务迁移、旧 v0.11.x 自更新/卸载和多用户场景仍需在一次性管理员 VM 验收。
+- 首次运行信任：v0.12.0 绿色包未签名；release-manifest/哈希校验针对包内完整性，不是发布者认证。该限制已写入 README/README.en/RELEASE_NOTES；代码签名与自更新签名校验延后。
+- 旧 v0.11.x 客户端仍会查询 tags 并看到 v0.12.0；其源码包更新可能写入旧 clone，之后重启会由新入口部署/迁移。推荐直接下载绿色包；旧版本升级前的风险窗口未被新版消除。未在本轮用真实 v0.11.2/v0.11.3 客户端执行完整自动更新测试。
+- 运行时部署/迁移失败会阻断启动并保留 runtime-migration-pending.json；修复或重跑绿色包后重试。无法迁移的旧任务/快捷方式会在 fallback 中删除并警告；需要时在设置中重新启用。
+- 未实现：Authenticode/代码签名、签名 manifest、original-user 捕获与 per-user 任务名、稳定 shim/版本化 runtime 目录、Startup/Reminder 部署互斥、直接 runtime 启动全量健康检查、自更新 GUI 等待退出后由新包入口部署。以上为已知残余，不声称已解决。
+- 版本/资源：0.12.0，821 条英文资源；绿色包与标签源码均包含 release-manifest.json。
+
+## v0.11.3（未单独发布，包含于 v0.12.0，2027-01-01）
+
 
 | 编号 | 测试 | 结果 |
 |---|---|---|

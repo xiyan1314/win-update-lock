@@ -21,6 +21,31 @@ if (-not (Test-IsAdministrator)) {
     exit
 }
 
+$startupWasRuntime = Test-UpdateAppRootIsRuntime
+$prep = $null
+try { $prep = Invoke-UpdateRuntimeEntryPreparation -EntryKind 'Reminder' } catch {
+    try { [System.Windows.Forms.MessageBox]::Show(((T '无法部署受保护运行文件: ') + $_.Exception.Message), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null } catch { }
+    exit 1
+}
+if ($prep) {
+    if ($prep.Errors -and @($prep.Errors).Count -gt 0) {
+        try {
+            [System.Windows.Forms.MessageBox]::Show(((T '旧计划任务或快捷方式迁移失败: ') + (@($prep.Errors) -join [Environment]::NewLine)), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        } catch { }
+        exit 1
+    }
+    if (-not $startupWasRuntime) {
+        $runtimeReminder = Join-Path $prep.RuntimeRoot 'UpdateLock.Reminder.ps1'
+        if (-not (Test-Path -LiteralPath $runtimeReminder -PathType Leaf)) {
+            try { [System.Windows.Forms.MessageBox]::Show((T '找不到 UpdateLock.Reminder.ps1。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null } catch { }
+            exit 1
+        }
+        $runtimeArgs = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $runtimeReminder + '"'))
+        try { Start-Process -FilePath $script:PowerShellExePath -ArgumentList $runtimeArgs -WorkingDirectory $prep.RuntimeRoot | Out-Null } catch { }
+        exit
+    }
+}
+
 $report = $null
 $checkError = ''
 try { $report = Get-LockSelfCheck } catch { $checkError = [string]$_.Exception.Message }

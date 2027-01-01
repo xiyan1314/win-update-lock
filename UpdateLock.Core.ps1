@@ -10,7 +10,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.11.3'
+$script:Version = '0.12.0'
 $script:PowerShellExePath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 if (-not (Test-Path -LiteralPath $script:PowerShellExePath)) { $script:PowerShellExePath = Join-Path $PSHOME 'powershell.exe' }
 $script:AppRoot = $PSScriptRoot
@@ -351,7 +351,7 @@ $script:LogDir = $script:DataDir
 $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
 $script:AppRoot = $PSScriptRoot
 $script:AppRepositorySlug = 'xiyan1314/win-update-lock'
-$script:AppRepositoryUrl = 'https://github.com/xiyan1314/win-update-lock'
+$script:AppRepositoryUrl = 'https://github.com/xiyan1314/win-update-lock/releases'
 $script:HelperSource = Join-Path $PSScriptRoot 'SystemTaskAction.ps1'
 $script:HelperCopy = Join-Path $script:DataDir 'SystemTaskAction.ps1'
 $script:TaskRequest = Join-Path $script:DataDir 'task-request.json'
@@ -2625,6 +2625,27 @@ function Get-AppReleaseNotes {
     return $result
 }
 
+function Get-AppReleaseAsset {
+    param([string]$Tag, [string]$Version)
+    $headers = @{ 'User-Agent' = ('WinUpdateLock/' + $script:Version) }
+    $url = 'https://api.github.com/repos/' + $script:AppRepositorySlug + '/releases/tags/' + [uri]::EscapeDataString($Tag)
+    try {
+        $response = Invoke-WebRequest -Uri $url -Headers $headers -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
+        $release = $response.Content | ConvertFrom-Json
+    } catch { return $null }
+    if (-not $release -or $release.draft) { return $null }
+    $assets = @($release.assets)
+    $zipAsset = $assets | Where-Object { $_.name -match ('(?i)^WinUpdateLock-v?' + [regex]::Escape($Version) + '.*\.zip$') } | Select-Object -First 1
+    if (-not $zipAsset) { $zipAsset = $assets | Where-Object { $_.name -match '(?i)\.zip$' } | Select-Object -First 1 }
+    if (-not $zipAsset) { return $null }
+    $shaAsset = $assets | Where-Object { $_.name -eq ([string]$zipAsset.name + '.sha256') } | Select-Object -First 1
+    return [pscustomobject]@{
+        Name = [string]$zipAsset.name
+        Url = [string]$zipAsset.browser_download_url
+        Sha256Url = $(if ($shaAsset) { [string]$shaAsset.browser_download_url } else { '' })
+    }
+}
+
 function Get-AppUpdateInfo {
     $tagsUrl = 'https://api.github.com/repos/' + $script:AppRepositorySlug + '/tags?per_page=100'
     $headers = @{ 'User-Agent' = ('WinUpdateLock/' + $script:Version) }
@@ -2651,8 +2672,19 @@ function Get-AppUpdateInfo {
     $current = [version]$script:Version
     $notes = ''
     $notesError = ''
+    $assetName = ''
+    $assetUrl = ''
+    $assetShaUrl = ''
     if ($best.Version -gt $current) {
         try { $notes = Get-AppReleaseNotes -Tag $best.Tag } catch { $notesError = [string]$_.Exception.Message }
+        try {
+            $asset = Get-AppReleaseAsset -Tag $best.Tag -Version $best.VersionString
+            if ($asset) {
+                $assetName = [string]$asset.Name
+                $assetUrl = [string]$asset.Url
+                $assetShaUrl = [string]$asset.Sha256Url
+            }
+        } catch { }
     }
     return [pscustomobject]@{
         CurrentVersion = $script:Version
@@ -2663,6 +2695,50 @@ function Get-AppUpdateInfo {
         RepositoryUrl = $script:AppRepositoryUrl
         Notes = $notes
         NotesError = $notesError
+        AssetName = $assetName
+        AssetUrl = $assetUrl
+        AssetSha256Url = $assetShaUrl
+    }
+}
+
+function Expand-UpdateArchiveSafely {
+    param([string]$ZipPath, [string]$Destination)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $destFull = [IO.Path]::GetFullPath($Destination)
+    if ($destFull.Length -gt 3) { $destFull = $destFull.TrimEnd('\') }
+    if (-not (Test-Path -LiteralPath $destFull)) { New-Item -ItemType Directory -Path $destFull -Force -ErrorAction Stop | Out-Null }
+    $destPrefix = $destFull + '\'
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        $count = 0
+        $total = [long]0
+        foreach ($entry in $zip.Entries) {
+            $count++
+            if ($count -gt 600) { throw (T '软件更新压缩包文件过多。') }
+            $name = [string]$entry.FullName
+            if ([string]::IsNullOrWhiteSpace($name)) { continue }
+            if ($name -match '^[A-Za-z]:' -or $name.StartsWith('/') -or $name.StartsWith('\')) {
+                throw ((T '软件更新压缩包包含不安全路径: ') + $name)
+            }
+            $segments = $name -split '[\\/]'
+            if ($segments -contains '..') { throw ((T '软件更新压缩包包含不安全路径: ') + $name) }
+            $rel = $name.Replace('/', '\')
+            $dest = [IO.Path]::GetFullPath((Join-Path $destFull $rel))
+            if (-not $dest.StartsWith($destPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw ((T '软件更新压缩包包含不安全路径: ') + $name)
+            }
+            if ($name.EndsWith('/') -or $name.EndsWith('\')) {
+                if (-not (Test-Path -LiteralPath $dest)) { New-Item -ItemType Directory -Path $dest -Force -ErrorAction Stop | Out-Null }
+                continue
+            }
+            $total += [long]$entry.Length
+            if ($total -gt 209715200) { throw (T '软件更新压缩包过大。') }
+            $parentDir = Split-Path -Parent $dest
+            if ($parentDir -and -not (Test-Path -LiteralPath $parentDir)) { New-Item -ItemType Directory -Path $parentDir -Force -ErrorAction Stop | Out-Null }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
+        }
+    } finally {
+        $zip.Dispose()
     }
 }
 
@@ -2680,60 +2756,115 @@ function Invoke-AppUpdate {
             Message = ((T '当前已是最新版本 ') + $info.CurrentVersion)
         }
     }
+    if (-not (Test-IsAdministrator)) { throw (T '需要管理员权限才能安装软件更新。') }
     if (Test-UpdateModeActive) {
         throw (T '当前正在 Windows 更新会话中，请先完成或取消更新，再安装软件更新。')
     }
-    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('WinUpdateLockUpdate-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
+    Initialize-AppData
+    $tempRoot = Join-Path (Join-Path $script:DataDir 'app-update-temp') ([guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tempRoot -Force -ErrorAction Stop | Out-Null
+    $backupDir = ''
     try {
         $zipPath = Join-Path $tempRoot 'release.zip'
         $extractDir = Join-Path $tempRoot 'extract'
-        $zipUrl = 'https://github.com/' + $info.Repository + '/archive/refs/tags/' + $info.LatestTag + '.zip'
-        Write-AppLog ((T '开始下载软件更新 ') + $info.LatestTag + '...')
+        $usingAsset = [bool]$info.AssetUrl
+        if ($usingAsset) { $zipUrl = [string]$info.AssetUrl }
+        else { $zipUrl = 'https://github.com/' + $info.Repository + '/archive/refs/tags/' + $info.LatestTag + '.zip' }
+        Write-AppLog (((T '开始下载软件更新 ') + $info.LatestTag + '...') + $(if ($usingAsset) { ' (release asset)' } else { '' }))
         $ProgressPreference = 'SilentlyContinue'
         Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
-        Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force -ErrorAction Stop
+        if ($usingAsset -and $info.AssetSha256Url) {
+            $shaText = ''
+            try {
+                $shaResponse = Invoke-WebRequest -Uri ([string]$info.AssetSha256Url) -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
+                $shaText = [string]$shaResponse.Content
+            } catch {
+                throw ((T '无法读取软件更新校验文件: ') + $_.Exception.Message)
+            }
+            if ($shaText -notmatch '([0-9A-Fa-f]{64})') { throw (T '软件更新校验文件格式无效。') }
+            $expectedZipHash = $Matches[1].ToUpperInvariant()
+            $actualZipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToUpperInvariant()
+            if ($actualZipHash -ne $expectedZipHash) {
+                throw ((T '绿色包文件哈希校验失败: ') + [string]$info.AssetName)
+            }
+        }
+        Expand-UpdateArchiveSafely -ZipPath $zipPath -Destination $extractDir
+        if (Test-UpdateDirectoryHasReparsePoint -Path $extractDir) { throw (T '软件更新压缩包包含符号链接或目录联接。') }
         $candidate = Get-ChildItem -LiteralPath $extractDir -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'UpdateLock.Core.ps1') } | Select-Object -First 1
         if (-not $candidate) { throw (T '下载包中没有找到 UpdateLock.Core.ps1。') }
         $newRoot = $candidate.FullName
-        foreach ($required in @('UpdateLock.Core.ps1', 'UpdateLock.GUI.ps1', 'UpdateLock.ps1', 'UpdateLock.Localization.ps1', 'SystemTaskAction.ps1', 'UpdateLock.cmd', 'UpdateLock.GUI.cmd', 'locales\en-US.json')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $newRoot $required))) {
-                throw ((T '下载包缺少必需文件: ') + $required)
-            }
-        }
-        $remoteCoreText = Get-Content -LiteralPath (Join-Path $newRoot 'UpdateLock.Core.ps1') -Raw -Encoding UTF8
-        if ($remoteCoreText -notmatch "Version\s*=\s*'([0-9]+\.[0-9]+\.[0-9]+)'") {
-            throw (T '无法读取下载包的版本号。')
-        }
-        $newVersionText = $Matches[1]
+        $newVersionText = Read-UpdateRuntimeVersionFile -RuntimeRoot $newRoot
+        if (-not $newVersionText) { throw (T '无法读取下载包的版本号。') }
         if ([version]$newVersionText -ne [version]$info.LatestVersion) {
             throw ((T '下载包版本 ') + $newVersionText + (T ' 与标签 ') + $info.LatestVersion + (T ' 不一致。'))
         }
-        foreach ($ps1 in Get-ChildItem -LiteralPath $newRoot -Filter '*.ps1' -File -Recurse) {
-            $tokens = $null
-            $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile($ps1.FullName, [ref]$tokens, [ref]$errors) | Out-Null
-            if ($errors -and $errors.Count -gt 0) {
-                throw ((T '下载的 ') + $ps1.Name + (T ' 无法通过语法检查。'))
-            }
-        }
-        $backupDir = Join-Path $script:DataDir ('app-backups\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $script:Version)
-        New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
-        foreach ($item in Get-ChildItem -LiteralPath $script:AppRoot -Force) {
-            if ($item.Name -eq '.git') { continue }
-            Copy-Item -LiteralPath $item.FullName -Destination $backupDir -Recurse -Force
-        }
-        Write-AppLog ((T '已备份当前程序文件到 ') + $backupDir)
+        $payload = Get-UpdateRuntimePayload -PackageRoot $newRoot -ExpectedVersion $newVersionText
+        $oldRoot = [IO.Path]::GetFullPath($script:AppRoot)
+        if ($oldRoot.Length -gt 3) { $oldRoot = $oldRoot.TrimEnd('\') }
+        $backupName = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $script:Version
+        $backupRoot = Join-Path $script:DataDir 'app-backups'
+        $backupDir = Join-Path $backupRoot $backupName
+        $suffix = 1
+        while (Test-Path -LiteralPath $backupDir) { $backupDir = Join-Path $backupRoot ($backupName + '-' + $suffix); $suffix++ }
         try {
-            foreach ($item in Get-ChildItem -LiteralPath $newRoot -Force) {
-                Copy-Item -LiteralPath $item.FullName -Destination $script:AppRoot -Recurse -Force
+            New-Item -ItemType Directory -Path $backupDir -Force -ErrorAction Stop | Out-Null
+            foreach ($item in Get-ChildItem -LiteralPath $oldRoot -Force) {
+                if ($item.Name -eq '.git') { continue }
+                Copy-Item -LiteralPath $item.FullName -Destination $backupDir -Recurse -Force -ErrorAction Stop
+            }
+            Write-AppLog ((T '已备份当前程序文件到 ') + $backupDir)
+        } catch {
+            throw ((T '无法备份当前程序文件: ') + $_.Exception.Message)
+        }
+        $oldIsRuntime = Test-UpdateAppRootIsRuntime
+        $applyError = ''
+        try {
+            if ($oldIsRuntime) {
+                $expectedPaths = @{}
+                foreach ($entry in @($payload.Files)) { $expectedPaths[([string]$entry.Path).Replace('/', '\').ToLowerInvariant()] = $true }
+                foreach ($item in @(Get-ChildItem -LiteralPath $oldRoot -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+                    if ($item.Extension -ine '.ps1' -and $item.Extension -ine '.cmd') { continue }
+                    $rel = $item.FullName.Substring($oldRoot.Length + 1).Replace('/', '\')
+                    if (-not $expectedPaths.ContainsKey($rel.ToLowerInvariant())) {
+                        try { Remove-Item -LiteralPath $item.FullName -Force -ErrorAction Stop } catch { }
+                    }
+                }
+            }
+            foreach ($entry in @($payload.Files)) {
+                $rel = ([string]$entry.Path).Replace('/', '\')
+                if (-not (Test-UpdateRuntimeRelativePathAllowed -RelativePath $rel)) { throw ((T '绿色包中的文件路径不安全: ') + $rel) }
+                $dest = Join-Path $oldRoot $rel
+                if (-not (Test-UpdatePathUnder -Path $dest -Root $oldRoot)) { throw ((T '绿色包中的文件路径不安全: ') + $rel) }
+                $parentDir = Split-Path -Parent $dest
+                if ($parentDir -and -not (Test-Path -LiteralPath $parentDir)) { New-Item -ItemType Directory -Path $parentDir -Force -ErrorAction Stop | Out-Null }
+                Copy-Item -LiteralPath $entry.FullName -Destination $dest -Force -ErrorAction Stop
+            }
+            if ($oldIsRuntime) {
+                Set-UpdateRuntimeTreeAcl -Path $oldRoot
+                $after = Get-UpdateRuntimeInstalledInfo -RuntimeRoot $oldRoot
+                if (-not $after.Healthy -or $after.Version -ne $newVersionText) {
+                    $reason = $after.Reason
+                    if (-not $reason) { $reason = 'version=' + $after.Version }
+                    throw ((T '更新后的受保护运行目录校验失败: ') + $reason)
+                }
             }
         } catch {
-            Write-AppLog ((T '更新文件时出错，尝试回滚: ') + $_.Exception.Message) 'ERROR'
-            foreach ($item in Get-ChildItem -LiteralPath $backupDir -Force) {
-                Copy-Item -LiteralPath $item.FullName -Destination $script:AppRoot -Recurse -Force
+            $applyError = [string]$_.Exception.Message
+            $rollbackError = ''
+            try {
+                foreach ($item in @(Get-ChildItem -LiteralPath $oldRoot -Force -ErrorAction Stop)) {
+                    if ($item.Name -eq '.git') { continue }
+                    try { Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop } catch { }
+                }
+                foreach ($item in @(Get-ChildItem -LiteralPath $backupDir -Force -ErrorAction Stop)) {
+                    Copy-Item -LiteralPath $item.FullName -Destination $oldRoot -Recurse -Force -ErrorAction Stop
+                }
+                if ($oldIsRuntime) { Set-UpdateRuntimeTreeAcl -Path $oldRoot }
+            } catch { $rollbackError = [string]$_.Exception.Message }
+            if ($rollbackError) {
+                throw ((T '更新文件时出错，尝试回滚: ') + $applyError + '; ' + (T '回滚失败: ') + $rollbackError + ' (' + $backupDir + ')')
             }
-            throw
+            throw ((T '更新文件时出错，尝试回滚: ') + $applyError)
         }
         Write-AppLog ((T '软件更新已安装: ') + $info.LatestVersion + (T '（需要重新打开程序）'))
         return [pscustomobject]@{
@@ -2743,6 +2874,7 @@ function Invoke-AppUpdate {
             LatestTag = $info.LatestTag
             BackupDir = $backupDir
             Message = ((T '已更新到 ') + $info.LatestVersion)
+            Source = $(if ($usingAsset) { 'release-asset' } else { 'tag-archive' })
         }
     } finally {
         try { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue } catch { }
@@ -3664,7 +3796,7 @@ function Show-Help {
     Write-Host (T '更新模式期间自动更新任务/策略保持关闭，只下载/安装你明确选择的更新。')
     Write-Host (T 'GUI 快捷键: F1 帮助, F5 刷新, F6 诊断与修复, F7 开启/关闭每月更新提醒, F8 设置, Ctrl+F 筛选最近操作日志, Ctrl+E 我要更新, Ctrl+L 锁定, Ctrl+U 永久解锁, Ctrl+Shift+U 检查软件更新。')
     Write-Host ''
-    Write-Host (T '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.Reminder.ps1, UpdateLock.Localization.ps1, UpdateLock.cmd, Uninstall.ps1, Uninstall.cmd, assets\win-updatelock.ico, locales\en-US.json')
+    Write-Host (T '文件必须放在一起: UpdateLock.ps1, UpdateLock.Core.ps1, UpdateLock.Runtime.ps1, UpdateLock.GUI.ps1, UpdateLock.GUI.cmd, SystemTaskAction.ps1, UpdateLock.Reminder.ps1, UpdateLock.Localization.ps1, UpdateLock.cmd, Uninstall.ps1, Uninstall.cmd, assets\win-updatelock.ico, locales\en-US.json')
     Write-Host ((T '备份和日志在: ') + $script:DataDir)
     Write-Host (T '注意: 长期不安装安全更新有安全风险；Windows 大版本升级后建议重新检查状态。')
 }
@@ -3888,3 +4020,6 @@ try { $script:DataDirResolutionWarning = Resolve-DataDirResolutionWarningText } 
 if ($script:DataDirResolutionWarning) {
     try { Write-AppLog ((T '数据目录引导文件异常: ') + $script:DataDirResolutionWarning) 'WARN' } catch { }
 }
+
+# Runtime deployment/migration helpers (loaded last so all Core helpers are available).
+. (Join-Path $script:AppRoot 'UpdateLock.Runtime.ps1')

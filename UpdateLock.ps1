@@ -33,6 +33,84 @@ if (-not (Test-IsAdministrator)) {
     exit
 }
 
+# A green package or an old clone must not keep running as the long-lived application.
+# Deploy/upgrade the protected runtime, migrate old tasks/shortcuts, then run from the runtime.
+$startupWasRuntime = Test-UpdateAppRootIsRuntime
+
+# The timeout watchdog must remain able to lock even if deployment is blocked by an
+# update session or a stuck operation mutex. If a healthy runtime exists, run it directly.
+if ($Action -eq 'autolock' -and -not $startupWasRuntime) {
+    $autolockRuntime = $null
+    try { $autolockRuntime = Get-UpdateRuntimeInstalledInfo -RuntimeRoot (Get-UpdateRuntimeRoot) } catch { $autolockRuntime = $null }
+    if ($autolockRuntime -and $autolockRuntime.Healthy) {
+        $runtimeCli = Join-Path $autolockRuntime.Root 'UpdateLock.ps1'
+        if (Test-Path -LiteralPath $runtimeCli -PathType Leaf) {
+            $autolockArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $runtimeCli + '"'), '-Action', 'autolock')
+            if ($NoPause) { $autolockArgs += '-NoPause' }
+            & $script:PowerShellExePath @autolockArgs
+            $autolockExit = $LASTEXITCODE
+            if ($null -eq $autolockExit) { $autolockExit = 0 }
+            exit $autolockExit
+        }
+    }
+    try {
+        $autolockPrep = Invoke-UpdateRuntimeDeployment -PackageRoot $script:AppRoot -EntryKind 'CLI' -IgnoreActiveChecks
+        foreach ($notice in @(Get-UpdateRuntimeDeploymentNotices -Result $autolockPrep)) { Write-Host $notice }
+        $runtimeCli = Join-Path $autolockPrep.RuntimeRoot 'UpdateLock.ps1'
+        if (-not (Test-Path -LiteralPath $runtimeCli -PathType Leaf)) { throw (T '找不到 UpdateLock.ps1。') }
+        $autolockArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $runtimeCli + '"'), '-Action', 'autolock')
+        if ($NoPause) { $autolockArgs += '-NoPause' }
+        & $script:PowerShellExePath @autolockArgs
+        $autolockExit = $LASTEXITCODE
+        if ($null -eq $autolockExit) { $autolockExit = 0 }
+        exit $autolockExit
+    } catch {
+        $deployError = [string]$_.Exception.Message
+        try {
+            Write-Host ((T '无法部署受保护运行文件，改用应急上锁: ') + $deployError)
+            Invoke-WatchdogEmergencyLock
+            exit 0
+        } catch {
+            Write-Host ((T '应急上锁失败: ') + $_.Exception.Message)
+            exit 1
+        }
+    }
+}
+
+$prep = $null
+try { $prep = Invoke-UpdateRuntimeEntryPreparation -EntryKind 'CLI' } catch {
+    Write-Host ((T '无法部署受保护运行文件: ') + $_.Exception.Message)
+    if (-not $NoPause) { Read-Host (T '按回车退出') | Out-Null }
+    exit 1
+}
+if ($prep) {
+    foreach ($notice in @(Get-UpdateRuntimeDeploymentNotices -Result $prep)) { Write-Host $notice }
+    if ($prep.Errors -and @($prep.Errors).Count -gt 0) {
+        if ($Action -ne 'autolock') {
+            Write-Host ((T '旧计划任务或快捷方式迁移失败: ') + (@($prep.Errors) -join '; '))
+            if (-not $NoPause) { Read-Host (T '按回车退出') | Out-Null }
+            exit 1
+        }
+    }
+    if (-not $startupWasRuntime) {
+        $runtimeCli = Join-Path $prep.RuntimeRoot 'UpdateLock.ps1'
+        if (-not (Test-Path -LiteralPath $runtimeCli -PathType Leaf)) {
+            Write-Host (T '找不到 UpdateLock.ps1。')
+            if (-not $NoPause) { Read-Host (T '按回车退出') | Out-Null }
+            exit 1
+        }
+        $relaunchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $runtimeCli + '"'))
+        if ($Action -ne 'menu') { $relaunchArgs += @('-Action', $Action) }
+        if ($DryRun) { $relaunchArgs += '-DryRun' }
+        if ($IncludeFeatureUpdates) { $relaunchArgs += '-IncludeFeatureUpdates' }
+        if ($NoPause) { $relaunchArgs += '-NoPause' }
+        & $script:PowerShellExePath @relaunchArgs
+        $relaunchExit = $LASTEXITCODE
+        if ($null -eq $relaunchExit) { $relaunchExit = 0 }
+        exit $relaunchExit
+    }
+}
+
 # autolock is the scheduled timeout safety net. If the machine-wide mutex is free it
 # performs the normal lock; if a stuck operation still holds it, it must not wait and
 # must instead run the emergency lock (services/policies/service-key ACLs only, no shared

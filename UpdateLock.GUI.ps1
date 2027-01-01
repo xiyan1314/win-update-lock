@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.11.3)
+    WinUpdateLock GUI (v0.12.0)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -46,6 +46,43 @@ if (-not (Test-IsAdministrator)) {
         [System.Windows.Forms.MessageBox]::Show((T '需要管理员权限。'), 'WinUpdateLock') | Out-Null
     }
     exit
+}
+
+# A green package or an old clone must not keep running as the long-lived application.
+# Deploy/upgrade the protected runtime, migrate old tasks/shortcuts, then start from the runtime.
+$startupWasRuntime = Test-UpdateAppRootIsRuntime
+$prep = $null
+try { $prep = Invoke-UpdateRuntimeEntryPreparation -EntryKind 'GUI' } catch {
+    try {
+        [System.Windows.Forms.MessageBox]::Show(((T '无法部署受保护运行文件: ') + $_.Exception.Message), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+    } catch { }
+    exit 1
+}
+if ($prep) {
+    $notices = @(Get-UpdateRuntimeDeploymentNotices -Result $prep)
+    if ($prep.Errors -and @($prep.Errors).Count -gt 0) {
+        $errorText = ($notices -join [Environment]::NewLine)
+        if (-not $errorText) { $errorText = (T '旧计划任务或快捷方式迁移失败: ') + (@($prep.Errors) -join '; ') }
+        try {
+            [System.Windows.Forms.MessageBox]::Show($errorText, 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        } catch { }
+        exit 1
+    }
+    if ($notices.Count -gt 0 -and -not $Hidden -and -not $SmokeTest) {
+        [System.Windows.Forms.MessageBox]::Show(($notices -join [Environment]::NewLine), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
+    }
+    if (-not $startupWasRuntime) {
+        $runtimeGui = Join-Path $prep.RuntimeRoot 'UpdateLock.GUI.ps1'
+        if (-not (Test-Path -LiteralPath $runtimeGui -PathType Leaf)) {
+            try { [System.Windows.Forms.MessageBox]::Show((T '找不到 UpdateLock.GUI.ps1。'), 'WinUpdateLock', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null } catch { }
+            exit 1
+        }
+        $runtimeArgs = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $runtimeGui + '"'))
+        if ($SmokeTest) { $runtimeArgs += '-SmokeTest' }
+        if ($Hidden) { $runtimeArgs += '-Hidden' }
+        Start-Process -FilePath $script:PowerShellExePath -ArgumentList $runtimeArgs -WorkingDirectory $prep.RuntimeRoot -ErrorAction Stop | Out-Null
+        exit
+    }
 }
 
 try { [System.Windows.Forms.Application]::EnableVisualStyles() } catch { }
@@ -4000,7 +4037,7 @@ $githubButton.Location = New-Object System.Drawing.Point(676, 30)
 $githubButton.Size = New-Object System.Drawing.Size(64, 32)
 $githubButton.Font = Get-UiFont 9
 $githubButton.TabIndex = 6
-$githubButton.Add_Click({ try { Start-Process 'https://github.com/xiyan1314/win-update-lock' } catch { } })
+$githubButton.Add_Click({ try { Start-Process $script:AppRepositoryUrl } catch { } })
 Set-UiButtonStyle -Button $githubButton -Style 'HeaderGhost' -ParentColor $script:UiPalette.Header
 $headerPanel.Controls.Add($githubButton)
 

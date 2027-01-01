@@ -1,0 +1,114 @@
+{
+    "Format":  1,
+    "Version":  "0.12.0",
+    "Files":  [
+                  {
+                      "Path":  "assets\\win-updatelock.ico",
+                      "Sha256":  "FDBD6B84AFEACA54DFD122DE25CD99B1FFEEFFAF6EF0885836252B6CD5A83339"
+                  },
+                  {
+                      "Path":  "assets\\win-updatelock-preview.png",
+                      "Sha256":  "AEC6B47E09801D86E1059FC5481FB29C830718817C69C6577BD5F1E75D9CC07D"
+                  },
+                  {
+                      "Path":  "CHANGELOG.md",
+                      "Sha256":  "CD3D63CF9B1DC352266FDF89166C8272863324EABEF460FBE0B182852327941E"
+                  },
+                  {
+                      "Path":  "docs\\RELEASE_NOTES_v0.12.0.md",
+                      "Sha256":  "6AEB51CC93014B2A1DBE47EFC244B41567B5EC91DA74A5A971A7B68575E33D93"
+                  },
+                  {
+                      "Path":  "docs\\screenshot-data-history.png",
+                      "Sha256":  "D51870ACB2F3B82CE6EB48647EB1327312574A95D59DDD90D99518EB73E1D75B"
+                  },
+                  {
+                      "Path":  "docs\\screenshot-diagnostics.png",
+                      "Sha256":  "714157665ACBE99EEBB3EBF14E92952C252B77B206C6E0169C72466F0E5A530B"
+                  },
+                  {
+                      "Path":  "docs\\screenshot-gui.png",
+                      "Sha256":  "72605D485B63DCDF2D80EBE9D9B01ACE21DED417D95FF3D2F15DD61E6C0B8698"
+                  },
+                  {
+                      "Path":  "docs\\screenshot-gui-dark.png",
+                      "Sha256":  "27170BE88CF5B1B417B9C344098CA62963F30A9C24033A15AE5907A376793AD5"
+                  },
+                  {
+                      "Path":  "docs\\screenshot-settings.png",
+                      "Sha256":  "E5496898CD71B0469ACF667F113152322EA51B669BE14000850E1B2B777506DC"
+                  },
+                  {
+                      "Path":  "docs\\screenshot-settings-dark.png",
+                      "Sha256":  "B560A955FB9FED7BC6207E12569B0B7B7E7D7B799464818C62DC7DEC6EE55B04"
+                  },
+                  {
+                      "Path":  "docs\\screenshot-update-selection.png",
+                      "Sha256":  "AE82C7B8634B930CE114F7DDF74624DA48610103B4C9CB1188F1B2E375B5F4BC"
+                  },
+                  {
+                      "Path":  "docs\\TESTING.md",
+                      "Sha256":  "6A981F95043FAA735C1802DAB6F825C6AE55A8D0485224B4F2E9829625B874A0"
+                  },
+                  {
+                      "Path":  "LICENSE",
+                      "Sha256":  "5E84A4F836DC6EE123ED67852F680ED3C7F278020C7AFEF0EE465C08518B7E72"
+                  },
+                  {
+                      "Path":  "locales\\en-US.json",
+                      "Sha256":  "774BDB7C28612B7E62F43D3BFBB599246B8C3276BBB8E1213C2DC275B7A8A339"
+                  },
+                  {
+                      "Path":  "README.en.md",
+                      "Sha256":  "4E0666FD84E3843577598E88DA80433B5849AEA2800C3E625913A4D8BC2FFB98"
+                  },
+                  {
+                      "Path":  "README.md",
+                      "Sha256":  "4F45C6D48FE7275695985AF21208F408DB03B5AF3E0FB21EFE8FDD75814D7554"
+                  },
+                  {
+                      "Path":  "SystemTaskAction.ps1",
+                      "Sha256":  "658EBAC2D87D451DF559653ACDD7F0FE5ED6BADF7EFD5C89105D1DAE39C4928A"
+                  },
+                  {
+                      "Path":  "Uninstall.cmd",
+                      "Sha256":  "CE8B305B3C89DE9C472EC4FB7777A93986402CF4A4DD650FDC545E5F1E230C1A"
+                  },
+                  {
+                      "Path":  "Uninstall.ps1",
+                      "Sha256":  "D117A40E790DC224C5B5D0DB783D19EE1337F9F2225AAB9414FF5C22B243DDC3"
+                  },
+                  {
+                      "Path":  "UpdateLock.cmd",
+                      "Sha256":  "1793933566F46B6693A9F79B5B84F13CED3A20EE4823A8D2B45CA51842EBAFBD"
+                  },
+                  {
+                      "Path":  "UpdateLock.Core.ps1",
+                      "Sha256":  "D16693F856E71724A90A47B6003A818B573D7AE7AC430FFACE8BD3DDC00FE3D3"
+                  },
+                  {
+                      "Path":  "UpdateLock.GUI.cmd",
+                      "Sha256":  "917FE4B3C4489E26F324309E079A4B254715CE71D5357C293B3CB12A5FF22903"
+                  },
+                  {
+                      "Path":  "UpdateLock.GUI.ps1",
+                      "Sha256":  "02D6306EB81DF55CBDA5F03203774ABFC1F781B6BA91FA25718B9BAC05BFA253"
+                  },
+                  {
+                      "Path":  "UpdateLock.Localization.ps1",
+                      "Sha256":  "9FB6AAFA5C74C062DB5A24FC9F6082E7394F04F8A8357D7EB3500E7C438D540D"
+                  },
+                  {
+                      "Path":  "UpdateLock.ps1",
+                      "Sha256":  "0D77D83B12F02CA92F3BA9E3FFC57E71D5F3976F5F0A333AE0E5E95FDFD1B319"
+                  },
+                  {
+                      "Path":  "UpdateLock.Reminder.ps1",
+                      "Sha256":  "EDAA7198486E3EA89D45895E163BAD02E4D2C07984CB1564D293F90804521DE4"
+                  },
+                  {
+                      "Path":  "UpdateLock.Runtime.ps1",
+                      "Sha256":  "6770EA1FFBAAD0ECB0BA541E62E296605FDEAF36346F4873DF7DF1C0AA06895D"
+                  }
+              ]
+}

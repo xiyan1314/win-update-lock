@@ -117,6 +117,45 @@ try {
     }
 } catch { }
 
+$script:PackageRoot = $PSScriptRoot
+$script:RuntimeRoot = Get-UpdateRuntimeRoot
+$script:RuntimeDetected = $false
+$script:RuntimeRemovalAllowed = $false
+if (-not $usingDataPathOverride) {
+    try {
+        if (Test-Path -LiteralPath $script:RuntimeRoot) {
+            $script:RuntimeDetected = $true
+            $runtimeProblem = ''
+            if (Test-Path -LiteralPath $script:RuntimeRoot -PathType Leaf) {
+                $runtimeProblem = (T '受保护运行目录不是本程序的目录: ') + $script:RuntimeRoot
+            } elseif (Test-AppPathHasReparsePoint -Path $script:RuntimeRoot) {
+                $runtimeProblem = (T '受保护运行目录包含符号链接或目录联接: ') + $script:RuntimeRoot
+            } elseif (Test-UpdateDirectoryHasReparsePoint -Path $script:RuntimeRoot) {
+                $runtimeProblem = (T '受保护运行目录包含符号链接或目录联接: ') + $script:RuntimeRoot
+            } elseif (-not (Test-AppTrustedPathOwner -Path $script:RuntimeRoot)) {
+                $runtimeProblem = (T '受保护运行目录所有者不可信: ') + $script:RuntimeRoot
+            } elseif (-not (Test-UpdateRuntimeIsOurs -RuntimeRoot $script:RuntimeRoot)) {
+                $runtimeProblem = (T '受保护运行目录不是本程序的目录: ') + $script:RuntimeRoot
+            }
+            if ($runtimeProblem) {
+                Write-Host ((T '受保护运行目录不安全，未删除: ') + $script:RuntimeRoot)
+                Write-Host ('  ' + $runtimeProblem)
+                [void]$script:UninstallFailures.Add(((T '受保护运行目录不安全，未删除: ') + $script:RuntimeRoot + ' (' + $runtimeProblem + ')'))
+            } else {
+                $script:RuntimeRemovalAllowed = $true
+                $script:AppRoot = $script:RuntimeRoot
+                $script:HelperSource = Join-Path $script:RuntimeRoot 'SystemTaskAction.ps1'
+            }
+        }
+    } catch {
+        $runtimeProblem = [string]$_.Exception.Message
+        if ($script:RuntimeDetected) {
+            Write-Host ((T '受保护运行目录不安全，未删除: ') + $script:RuntimeRoot + ' (' + $runtimeProblem + ')')
+            [void]$script:UninstallFailures.Add(((T '受保护运行目录不安全，未删除: ') + $script:RuntimeRoot + ' (' + $runtimeProblem + ')'))
+        }
+    }
+}
+
 if (-not $Force) {
     Write-Host ''
     Write-Host (T '=== WinUpdateLock 卸载程序 ===')
@@ -125,7 +164,7 @@ if (-not $Force) {
     Write-Host (T '  2. 删除 WinUpdateLock 的 Windows 计划任务')
     Write-Host (T '  3. 删除桌面上指向本程序的快捷方式')
     if (-not $KeepData) { Write-Host (T '  4. 删除程序数据目录（含备份；自定义数据目录与 data-dir.json 指针也会清理）') }
-    if (-not $KeepFiles) { Write-Host (T '  5. 删除程序文件夹（本目录）') }
+    if (-not $KeepFiles) { Write-Host (T '  5. 删除受保护运行目录（若已部署；下载的绿色包目录请手动删除）') }
     Write-Host ''
     $answer = Read-Host (T '如果确定继续，请输入 UNINSTALL')
     if ($answer -cne 'UNINSTALL') {
@@ -163,8 +202,19 @@ if (-not $SkipWindowsUpdateRestore) {
 }
 
 (T '正在删除 WinUpdateLock 计划任务...')
+$taskCleanupFailed = $false
 foreach ($taskName in @($script:AutoRelockTaskName, $script:SystemTaskName, $script:ReminderTaskName, $script:StartupTaskName)) {
-    $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    $task = $null
+    try {
+        $task = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+    } catch {
+        $queryMessage = [string]$_.Exception.Message
+        if (Test-UpdateTaskQueryMissingError -Message $queryMessage) { continue }
+        Write-Host ((T '  无法查询计划任务 ') + $taskName + ': ' + $queryMessage)
+        [void]$script:UninstallFailures.Add(((T '无法删除计划任务 ') + $taskName + ': ' + $queryMessage))
+        $taskCleanupFailed = $true
+        continue
+    }
     if ($task) {
         try {
             Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
@@ -172,43 +222,47 @@ foreach ($taskName in @($script:AutoRelockTaskName, $script:SystemTaskName, $scr
         } catch {
             Write-Host ((T '  无法删除计划任务 ') + $taskName + ': ' + $_.Exception.Message)
             [void]$script:UninstallFailures.Add(((T '无法删除计划任务 ') + $taskName + ': ' + $_.Exception.Message))
+            $taskCleanupFailed = $true
         }
     }
 }
 
-(T '正在删除本程序的桌面/开始菜单快捷方式...')
-$wsh = New-Object -ComObject WScript.Shell
-$appRootPrefix = $script:AppRoot.TrimEnd('\') + '\'
-$shortcutFolders = @()
-$desktopPath = [Environment]::GetFolderPath('Desktop')
-if ($desktopPath) { $shortcutFolders += $desktopPath }
-$publicDesktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonDesktopDirectory)
-if ($publicDesktop) { $shortcutFolders += $publicDesktop }
-$startMenu = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs'
-if ($startMenu -and (Test-Path -LiteralPath $startMenu)) { $shortcutFolders += $startMenu }
-foreach ($folder in $shortcutFolders) {
-    if (-not (Test-Path -LiteralPath $folder)) { continue }
-    foreach ($lnk in @(Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -Recurse -Force -ErrorAction SilentlyContinue)) {
-        try {
-            $sc = $wsh.CreateShortcut($lnk.FullName)
-            $target = [string]$sc.TargetPath
-            $shortcutArgs = [string]$sc.Arguments
-            $targetsApp = ($target -and ($target.StartsWith($appRootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or $target.Equals($script:AppRoot, [System.StringComparison]::OrdinalIgnoreCase)))
-            $argsApp = ($shortcutArgs -and ($shortcutArgs.IndexOf($appRootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -ge 0))
-            if ($targetsApp -or $argsApp) {
-                try {
-                    Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction Stop
-                    Write-Host ((T '  已删除快捷方式: ') + $lnk.FullName)
-                } catch {
-                    Write-Host ((T '  无法删除快捷方式 ') + $lnk.FullName + ': ' + $_.Exception.Message)
-                    [void]$script:UninstallFailures.Add(((T '无法删除快捷方式 ') + $lnk.FullName + ': ' + $_.Exception.Message))
+(T '正在删除本程序的桌面/开始菜单/任务栏快捷方式...')
+$shortcutCleanupFailed = $false
+$wsh = $null
+try { $wsh = New-Object -ComObject WScript.Shell } catch { $wsh = $null }
+if (-not $wsh) {
+    Write-Host (T '无法创建快捷方式处理对象。')
+    [void]$script:UninstallFailures.Add((T '无法创建快捷方式处理对象。'))
+    $shortcutCleanupFailed = $true
+} else {
+    foreach ($folder in @(Get-UpdateShortcutFolders)) {
+        if (-not (Test-Path -LiteralPath $folder)) { continue }
+        foreach ($lnk in @(Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -Recurse -Force -ErrorAction SilentlyContinue)) {
+            try {
+                $sc = $wsh.CreateShortcut($lnk.FullName)
+                $target = [string]$sc.TargetPath
+                $shortcutArgs = [string]$sc.Arguments
+                $description = [string]$sc.Description
+                $iconLocation = [string]$sc.IconLocation
+                $targetsApp = Test-UpdateShortcutOwnedByApp -ShortcutPath $lnk.FullName -TargetPath $target -Arguments $shortcutArgs -Description $description -IconLocation $iconLocation
+                if ($targetsApp) {
+                    try {
+                        Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction Stop
+                        Write-Host ((T '  已删除快捷方式: ') + $lnk.FullName)
+                    } catch {
+                        Write-Host ((T '  无法删除快捷方式 ') + $lnk.FullName + ': ' + $_.Exception.Message)
+                        [void]$script:UninstallFailures.Add(((T '无法删除快捷方式 ') + $lnk.FullName + ': ' + $_.Exception.Message))
+                        $shortcutCleanupFailed = $true
+                    }
                 }
-            }
-        } catch { }
+            } catch { }
+        }
     }
 }
+$cleanupBlocked = $taskCleanupFailed -or $shortcutCleanupFailed -or ($script:RuntimeDetected -and -not $script:RuntimeRemovalAllowed)
 
-if (-not $KeepData) {
+if (-not $KeepData -and -not $cleanupBlocked) {
     $dataDeleted = $true
     if (Test-Path -LiteralPath $script:DataDir) {
         $dataDirSafe = $true
@@ -275,33 +329,51 @@ if (-not $KeepData) {
             [void]$script:UninstallFailures.Add(((T '无法删除自定义位置的操作日志 ') + $customLogFile + ': ' + $_.Exception.Message))
         }
     }
+} elseif ($cleanupBlocked) {
+    Write-Host ((T '任务、快捷方式或运行目录清理未完成，已保留数据目录: ') + $script:DataDir)
 } else {
     Write-Host ((T '数据目录保留: ') + $script:DataDir)
 }
 
 if (-not $KeepFiles) {
-    $escapedRoot = $script:AppRoot.Replace("'", "''")
-    $cleanupLines = @(
-        'Start-Sleep -Seconds 3',
-        'for ($i = 0; $i -lt 20; $i++) {',
-        ("    if (-not (Test-Path -LiteralPath '" + $escapedRoot + "')) { break }"),
-        ("    Remove-Item -LiteralPath '" + $escapedRoot + "' -Recurse -Force -ErrorAction SilentlyContinue"),
-        '    Start-Sleep -Milliseconds 500',
-        '}',
-        'Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue'
-    )
-    $cleanupPath = Join-Path $env:TEMP ('WinUpdateLock-uninstall-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6) + '.ps1')
-    try {
-        Set-Content -LiteralPath $cleanupPath -Value ($cleanupLines -join [Environment]::NewLine) -Encoding UTF8 -ErrorAction Stop
-        Start-Process -FilePath $script:PowerShellExePath -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $cleanupPath + '"')) -WorkingDirectory $env:TEMP -WindowStyle Hidden -ErrorAction Stop | Out-Null
-        Write-Host (T '程序文件夹将在本卸载进程退出后删除：')
-        Write-Host ('  ' + $script:AppRoot)
-    } catch {
-        Write-Host ((T '无法启动程序文件夹清理: ') + $_.Exception.Message)
-        [void]$script:UninstallFailures.Add(((T '无法启动程序文件夹清理: ') + $_.Exception.Message))
+    if ($script:RuntimeRemovalAllowed -and -not $cleanupBlocked) {
+        $removalRoot = $script:RuntimeRoot
+        $runningFromRuntime = $false
+        try {
+            $packageFull = [IO.Path]::GetFullPath($script:PackageRoot).TrimEnd('\')
+            $runningFromRuntime = $packageFull.Equals($script:RuntimeRoot, [System.StringComparison]::OrdinalIgnoreCase)
+        } catch { $runningFromRuntime = $false }
+        if ($runningFromRuntime) {
+            $escapedRoot = $removalRoot.Replace("'", "''")
+            $q = [char]39
+            $cleanupCommand = 'Start-Sleep -Seconds 3; for ($i = 0; $i -lt 24; $i++) { if (-not (Test-Path -LiteralPath ' + $q + $escapedRoot + $q + ')) { break }; Remove-Item -LiteralPath ' + $q + $escapedRoot + $q + ' -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }'
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cleanupCommand))
+            try {
+                Start-Process -FilePath $script:PowerShellExePath -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-EncodedCommand', $encoded) -WorkingDirectory $env:TEMP -WindowStyle Hidden -ErrorAction Stop | Out-Null
+                Write-Host (T '程序文件夹将在本卸载进程退出后删除：')
+                Write-Host ('  ' + $removalRoot)
+            } catch {
+                Write-Host ((T '无法启动程序文件夹清理: ') + $_.Exception.Message)
+                [void]$script:UninstallFailures.Add(((T '无法启动程序文件夹清理: ') + $_.Exception.Message))
+            }
+        } else {
+            try {
+                Remove-Item -LiteralPath $removalRoot -Recurse -Force -ErrorAction Stop
+                if (Test-Path -LiteralPath $removalRoot) { throw (T '删除后目录仍存在。') }
+                Write-Host ((T '已删除受保护运行目录: ') + $removalRoot)
+            } catch {
+                Write-Host ((T '无法删除受保护运行目录: ') + $removalRoot + ': ' + $_.Exception.Message)
+                [void]$script:UninstallFailures.Add(((T '无法删除受保护运行目录: ') + $removalRoot + ': ' + $_.Exception.Message))
+            }
+        }
+    } elseif ($script:RuntimeDetected -or $cleanupBlocked) {
+        Write-Host ((T '程序文件保留: ') + $script:RuntimeRoot)
+    } else {
+        Write-Host ((T '未发现受保护运行目录；绿色包目录请手动删除: ') + $script:PackageRoot)
     }
 } else {
-    Write-Host ((T '程序文件保留: ') + $script:AppRoot)
+    if ($script:RuntimeDetected) { Write-Host ((T '程序文件保留: ') + $script:RuntimeRoot) }
+    else { Write-Host ((T '未发现受保护运行目录；绿色包目录请手动删除: ') + $script:PackageRoot) }
 }
 
 Write-Host ''
