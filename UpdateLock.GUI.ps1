@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.11.0)
+    WinUpdateLock GUI (v0.11.1)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -289,6 +289,7 @@ $script:Settings = Get-DefaultAppSettings
 try { $script:Settings = Read-AppSettings } catch { }
 if ($script:Settings -and $script:Settings.PSObject.Properties['Language']) { try { [void](Set-AppUiLanguageSetting -Setting ([string]$script:Settings.Language)) } catch { } }
 $script:LanguageRestartPending = $false
+$script:SettingsThemeChangeBusy = $false
 $script:SettingsDialog = $null
 $script:ExitRequested = $false
 $script:HiddenContext = $null
@@ -746,6 +747,59 @@ function Update-UiTheme {
         try { Update-UiState } catch { }
     }
     return $true
+}
+
+function Set-SettingsThemeChoice {
+    param([string]$Theme)
+    if ($script:SettingsThemeChangeBusy) { return }
+    $choice = ([string]$Theme).ToLowerInvariant()
+    if (@('system', 'light', 'dark') -notcontains $choice) { return }
+    if (-not $script:Settings) { return }
+    $oldChoice = 'system'
+    try {
+        if ($script:Settings.PSObject.Properties['Theme'] -and $script:Settings.Theme) { $oldChoice = ([string]$script:Settings.Theme).ToLowerInvariant() }
+    } catch { }
+    if ($oldChoice -eq $choice) { return }
+    $script:SettingsThemeChangeBusy = $true
+    try {
+        $closeToTray = $false
+        $reminderDay = 1
+        $reminderTime = '10:00'
+        $languageChoice = 'system'
+        try { $closeToTray = [bool]$script:Settings.CloseToTray } catch { }
+        try { $reminderDay = [int]$script:Settings.ReminderDay } catch { }
+        try { $reminderTime = [string]$script:Settings.ReminderTime } catch { }
+        try { if ($script:Settings.PSObject.Properties['Language'] -and $script:Settings.Language) { $languageChoice = [string]$script:Settings.Language } } catch { }
+        $logDir = [string]$script:LogDir
+        if (-not $logDir) { try { $logDir = [string]$script:Settings.LogDir } catch { } }
+        $desired = [pscustomobject]@{
+            CloseToTray = $closeToTray
+            ReminderDay = $reminderDay
+            ReminderTime = $reminderTime
+            LogDir = $logDir
+            Theme = $choice
+            Language = $languageChoice
+        }
+        $saved = $null
+        $saveError = ''
+        try { $saved = Save-AppSettings -Settings $desired } catch { $saveError = [string]$_.Exception.Message }
+        if ($saveError) {
+            $c = $script:SettingsUiControls
+            if ($c) {
+                try {
+                    if ($oldChoice -eq 'light') { $c.ThemeLight.Checked = $true }
+                    elseif ($oldChoice -eq 'dark') { $c.ThemeDark.Checked = $true }
+                    else { $c.ThemeSystem.Checked = $true }
+                } catch { }
+            }
+            Show-UiMessage ((T '保存设置文件失败: ') + $saveError) (T 'WinUpdateLock - 设置') 'Error'
+            return
+        }
+        if ($saved) { $script:Settings = $saved }
+        try { [void](Update-UiTheme) } catch { }
+    } finally {
+        $script:SettingsThemeChangeBusy = $false
+    }
 }
 
 function Set-UiButtonStyle {
@@ -1881,7 +1935,7 @@ function Show-SettingsDialog {
     $info.ForeColor = $script:UiPalette.SecondaryText
     $dlg.Controls.Add($info)
     $settingsTip = New-Object System.Windows.Forms.ToolTip
-    $settingsTip.SetToolTip($info, ((T '设置保存在 ') + $script:SettingsFile + (T '；保存后立即生效。')))
+    $settingsTip.SetToolTip($info, ((T '设置保存在 ') + $script:SettingsFile + (T '；保存后立即生效。') + ' ' + (T '主题切换会立即生效并保存。')))
     $controls.SettingsPathInfo = $info
     $controls.SettingsTip = $settingsTip
 
@@ -1957,6 +2011,23 @@ function Show-SettingsDialog {
     if ($themeChoice -eq 'light') { $themeLight.Checked = $true }
     elseif ($themeChoice -eq 'dark') { $themeDark.Checked = $true }
     else { $themeSystem.Checked = $true }
+    $themeTipText = (T '主题切换会立即生效并保存。')
+    $settingsTip.SetToolTip($themeLabel, $themeTipText)
+    $settingsTip.SetToolTip($themeSystem, $themeTipText)
+    $settingsTip.SetToolTip($themeLight, $themeTipText)
+    $settingsTip.SetToolTip($themeDark, $themeTipText)
+    $themeSystem.Add_CheckedChanged({
+        $c = $script:SettingsUiControls
+        if ($c -and $c.ThemeSystem.Checked) { Set-SettingsThemeChoice -Theme 'system' }
+    })
+    $themeLight.Add_CheckedChanged({
+        $c = $script:SettingsUiControls
+        if ($c -and $c.ThemeLight.Checked) { Set-SettingsThemeChoice -Theme 'light' }
+    })
+    $themeDark.Add_CheckedChanged({
+        $c = $script:SettingsUiControls
+        if ($c -and $c.ThemeDark.Checked) { Set-SettingsThemeChoice -Theme 'dark' }
+    })
 
     $startupGroup = New-Object WulUi.CardPanel
     $startupGroup.Title = (T '启动与后台')
@@ -2156,17 +2227,6 @@ function Show-SettingsDialog {
     $reminderDesc.ForeColor = $script:UiPalette.SecondaryText
     $reminderGroup.Controls.Add($reminderDesc)
 
-    $reminderCheck.Add_CheckedChanged({
-        $c = $script:SettingsUiControls
-        if (-not $c) { return }
-        $c.ReminderDay.Enabled = $c.ReminderCheck.Checked
-        $c.ReminderHour.Enabled = $c.ReminderCheck.Checked
-        $c.ReminderMinute.Enabled = $c.ReminderCheck.Checked
-    })
-    $reminderDay.Enabled = $reminderCheck.Checked
-    $reminderHour.Enabled = $reminderCheck.Checked
-    $reminderMinute.Enabled = $reminderCheck.Checked
-
     Set-UiChildBackground -Container $startupGroup -Color $script:UiPalette.Surface
     Set-UiChildBackground -Container $launcherGroup -Color $script:UiPalette.Surface
     Set-UiChildBackground -Container $reminderGroup -Color $script:UiPalette.Surface
@@ -2302,6 +2362,19 @@ function Show-SettingsDialog {
 
     Update-SettingsLauncherHint
     Initialize-UiDpiScale -Form $dlg
+    try {
+        $layoutScale = Get-UiFormDpiScale -Form $dlg
+        if ($layoutScale -le 0) { $layoutScale = 1.0 }
+        $smallGap = [int][Math]::Round(8 * $layoutScale)
+        $mediumGap = [int][Math]::Round(20 * $layoutScale)
+        $tinyGap = [int][Math]::Round(4 * $layoutScale)
+        $reminderDay.Left = $dayLabel.Right + $smallGap
+        $daySuffix.Left = $reminderDay.Right + $smallGap
+        $timeLabel.Left = $daySuffix.Right + $mediumGap
+        $reminderHour.Left = $timeLabel.Right + $smallGap
+        $timeColon.Left = $reminderHour.Right + $tinyGap
+        $reminderMinute.Left = $timeColon.Right + $tinyGap
+    } catch { }
     Set-UiDialogChrome -Form $dlg
     [void]$dlg.ShowDialog($script:Form)
     try { $dlg.Dispose() } catch { }

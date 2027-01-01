@@ -1,5 +1,20 @@
 # 测试记录
 
+## v0.11.1（未发布，2027-01-01）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T104 | 主题点击立即生效并自动保存 | 隔离临时 GUI（临时 ProgramData、管理员检查替换）打开设置：注入定时器将主题单选设为选中，与鼠标点击走同一 CheckedChanged 路径；无需点击保存，设置窗口立即变为所选主题，临时 settings.json 的 Theme 立即更新（light→dark 与 dark→light 均输出 clickedTheme=dark / clickedTheme=light）。一次 zh-CN 执行后读回 settings.json：Theme=dark，ReminderDay=1、ReminderTime=10:00、Language=zh-CN 未变。临时加 Stopwatch 测量的一次点击（含保存设置与重绘）约 305.3ms。 |
+| T105 | 深色主题月提醒数字与英文布局 | 150% DPI、临时设置窗口：日期/小时/分钟 NumericUpDown 不再在提醒未勾选时被禁用，文字使用深色主题 Text 颜色，深色截图可见 1、10、0。英文窗口修复前运行时 bounds：Monthly 标签 X=51、Width=85（Right=136），ReminderDay X=111、Width=90，重叠 25px，日期数字被遮挡；提醒行改为在缩放到当前 DPI 后按本地化标签实际宽度重排，最终中文/英文设置截图均显示日期与时间。 |
+| T106 | v0.11.1 收尾校验 | Core 版本=0.11.1、GUI 头文件=0.11.1、README 当前版本=v0.11.1、CHANGELOG/TESTING 含 v0.11.1 节；所有产品脚本 Parser 0 错误，五个含中文产品脚本 BOM=True，Localization/SystemTaskAction 为 ASCII 无 BOM；语言源键=字典键=697，missing=0、extra=0。主题点击与深色提醒截图使用临时数据，未触碰真实 C:\ProgramData\WinUpdateLock。 |
+
+### 备注（v0.11.1）
+
+- 主题点击测试通过注入定时器调用真实设置控件的 CheckedChanged 路径，不是物理鼠标点击；另用停止计时观察点击到保存/重绘耗时。主题点击后自动保存是由真实 Save-AppSettings 与 Update-UiTheme 执行，不需要点保存。
+- 主题即时保存意味着点击主题后再点“取消”不会回滚主题；其它设置仍按原保存/取消语义，界面工具提示和 README 已说明。
+- 月提醒的日期/时间字段现在在提醒关闭时也可预先编辑；保存时仍由提醒复选框决定是否创建/更新计划任务。先前的“提醒关闭就禁用字段”行为被移除，以解决深色主题下系统禁用文字对比不足的问题。
+- 本轮围绕深色主题与主题交互，没有重新验证作业取消、互斥或 DPI 动态切换；这些功能的测试见 v0.11.0 节。README 旧版窗口截图未重拍；真实 ProgramData 未被用于测试。
+
 ## v0.11.0（未发布，2027-01-01）
 
 | 编号 | 测试 | 结果 |

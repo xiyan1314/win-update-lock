@@ -147,6 +147,7 @@
   "不需要重启。": "No restart required.",
   "主题": "Theme",
   "主题设置无效。": "Invalid theme setting.",
+  "主题切换会立即生效并保存。": "Theme changes take effect and are saved immediately.",
   "仅支持本地固定 NTFS/ReFS 磁盘上的空文件夹；更改时整体移动并校验。": "Only empty folders on local fixed NTFS/ReFS disks are supported; when changing, everything is moved and verified.",
   "仍存在的问题（": "Remaining issues (",
   "从更新模式重新锁定：保留进入更新模式前的备份。": "Re-locking from update mode: keep the backup from before update mode was entered.",
