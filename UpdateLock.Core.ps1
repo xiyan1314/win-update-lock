@@ -24,7 +24,7 @@ try {
     $Host.UI.RawUI.WindowTitle = 'WinUpdateLock'
 } catch { }
 
-$script:Version = '0.12.2'
+$script:Version = '0.12.3'
 $script:PowerShellExePath = [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\v1.0\powershell.exe')
 if (-not [IO.File]::Exists($script:PowerShellExePath)) { $script:PowerShellExePath = [IO.Path]::Combine($PSHOME, 'powershell.exe') }
 $script:AppRoot = $PSScriptRoot
@@ -372,6 +372,14 @@ $script:LogFile = Join-Path $script:DataDir 'update-lock.log'
 $script:AppRoot = $PSScriptRoot
 $script:AppRepositorySlug = 'xiyan1314/win-update-lock'
 $script:AppRepositoryUrl = 'https://github.com/xiyan1314/win-update-lock/releases'
+$script:UpdateManifestAssetName = 'update-manifest.json'
+$script:UpdateManifestSignatureAssetName = 'update-manifest.json.sig'
+# Ed25519 update-manifest verification keys. Only these embedded keys are trusted;
+# the client never accepts a public key from the network. Key ids are matched exactly.
+$script:UpdateSigningPublicKeys = [ordered]@{
+    'primary-2027' = 'e799235994832986747b12f9a578d739c069480f8b3d7d58a5171022928ff38c'
+    'backup-2027' = '8652668ac26dda8e149234f6b49dd95b28d0ac50037e8b412bb2824c5a8413c4'
+}
 $script:HelperSource = Join-Path $PSScriptRoot 'SystemTaskAction.ps1'
 $script:HelperCopy = Join-Path $script:DataDir 'SystemTaskAction.ps1'
 $script:TaskRequest = Join-Path $script:DataDir 'task-request.json'
@@ -2703,7 +2711,7 @@ function Get-AppReleaseNotes {
     $lines = $raw -split "\r?\n"
     $start = -1
     for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($lines[$i] -match ('^##\s+v?' + [regex]::Escape($version) + '(\s|$)')) { $start = $i; break }
+        if ($lines[$i] -match ('^##\s+v?' + [regex]::Escape($version) + '(?:\s|[（(]|$)')) { $start = $i; break }
     }
     if ($start -lt 0) { throw ((T 'CHANGELOG.md 中没有 v') + $version + (T ' 的更新内容。')) }
     $out = New-Object System.Collections.Generic.List[string]
@@ -2720,79 +2728,460 @@ function Get-AppReleaseNotes {
     return $result
 }
 
-function Get-AppReleaseAsset {
-    param([string]$Tag, [string]$Version)
-    $headers = @{ 'User-Agent' = ('WinUpdateLock/' + $script:Version) }
-    $url = 'https://api.github.com/repos/' + $script:AppRepositorySlug + '/releases/tags/' + [uri]::EscapeDataString($Tag)
+# --- Ed25519 C# source (lazy Add-Type) ---
+$script:UpdateEd25519TypeSource = @'
+using System;
+using System.Numerics;
+using System.Security.Cryptography;
+
+namespace WulEd25519
+{
+    public static class Verifier
+    {
+        private static readonly BigInteger P = BigInteger.Pow(2, 255) - 19;
+        private static readonly BigInteger Order = BigInteger.Pow(2, 252) + BigInteger.Parse("27742317777372353535851937790883648493");
+        private static readonly BigInteger D = Mod(-121665 * Inv(121666));
+        private static readonly BigInteger SqrtM1 = BigInteger.ModPow(2, (P - 1) / 4, P);
+
+        private sealed class Point
+        {
+            public BigInteger X;
+            public BigInteger Y;
+            public BigInteger Z;
+            public BigInteger T;
+        }
+
+        private static BigInteger Mod(BigInteger x)
+        {
+            x %= P;
+            if (x < 0) x += P;
+            return x;
+        }
+
+        private static BigInteger Inv(BigInteger x)
+        {
+            x = Mod(x);
+            if (x.IsZero) return BigInteger.Zero;
+            return BigInteger.ModPow(x, P - 2, P);
+        }
+
+        private static BigInteger FromLittle(byte[] b)
+        {
+            byte[] le = new byte[b.Length + 1];
+            Array.Copy(b, le, b.Length);
+            return new BigInteger(le);
+        }
+
+        private static Point Identity()
+        {
+            Point r = new Point();
+            r.X = BigInteger.Zero; r.Y = BigInteger.One; r.Z = BigInteger.One; r.T = BigInteger.Zero;
+            return r;
+        }
+
+        private static Point BasePoint()
+        {
+            Point r = new Point();
+            r.X = BigInteger.Parse("15112221349535400772501151409588531511454012693041857206046113283949847762202");
+            r.Y = BigInteger.Parse("46316835694926478169428394003475163141307993866256225615783033603165251855960");
+            r.Z = BigInteger.One;
+            r.T = Mod(r.X * r.Y);
+            return r;
+        }
+
+        private static Point Add(Point p, Point q)
+        {
+            BigInteger a = Mod((p.Y - p.X) * (q.Y - q.X));
+            BigInteger b = Mod((p.Y + p.X) * (q.Y + q.X));
+            BigInteger c = Mod(p.T * 2 * D * q.T);
+            BigInteger dd = Mod(p.Z * 2 * q.Z);
+            BigInteger e = Mod(b - a);
+            BigInteger f = Mod(dd - c);
+            BigInteger g = Mod(dd + c);
+            BigInteger h = Mod(b + a);
+            Point r = new Point();
+            r.X = Mod(e * f);
+            r.Y = Mod(g * h);
+            r.T = Mod(e * h);
+            r.Z = Mod(f * g);
+            return r;
+        }
+
+        private static Point Mul(BigInteger s, Point p)
+        {
+            Point r = Identity();
+            Point q = p;
+            while (s > 0)
+            {
+                if ((s & 1) == 1) r = Add(r, q);
+                q = Add(q, q);
+                s >>= 1;
+            }
+            return r;
+        }
+
+        private static bool Equal(Point p, Point q)
+        {
+            return Mod(p.X * q.Z - q.X * p.Z).IsZero && Mod(p.Y * q.Z - q.Y * p.Z).IsZero;
+        }
+
+        private static bool IsIdentity(Point p)
+        {
+            BigInteger z = Inv(p.Z);
+            return Mod(p.X * z).IsZero && Mod(p.Y * z) == BigInteger.One;
+        }
+
+        private static bool IsSmallOrder(Point p)
+        {
+            return IsIdentity(Mul(new BigInteger(8), p));
+        }
+
+        private static bool Decode(byte[] bytes, out Point pt)
+        {
+            pt = null;
+            if (bytes == null || bytes.Length != 32) return false;
+            byte[] copy = (byte[])bytes.Clone();
+            bool sign = (copy[31] & 0x80) != 0;
+            copy[31] &= 0x7f;
+            BigInteger y = FromLittle(copy);
+            if (y >= P) return false;
+            BigInteger y2 = Mod(y * y);
+            BigInteger u = Mod(y2 - 1);
+            BigInteger v = Mod(D * y2 + 1);
+            if (v.IsZero) return false;
+            BigInteger x2 = Mod(u * Inv(v));
+            BigInteger x = BigInteger.ModPow(x2, (P + 3) / 8, P);
+            if (Mod(x * x) != x2) x = Mod(x * SqrtM1);
+            if (Mod(x * x) != x2) return false;
+            if (x.IsZero && sign) return false;
+            if (((x & 1) != 0) != sign) x = P - x;
+            pt = new Point();
+            pt.X = x; pt.Y = y; pt.Z = BigInteger.One; pt.T = Mod(x * y);
+            return true;
+        }
+
+        public static bool Verify(byte[] publicKey, byte[] message, byte[] signature)
+        {
+            if (publicKey == null || publicKey.Length != 32) return false;
+            if (signature == null || signature.Length != 64) return false;
+            if (message == null) message = new byte[0];
+            byte[] rBytes = new byte[32];
+            byte[] sBytes = new byte[32];
+            Array.Copy(signature, 0, rBytes, 0, 32);
+            Array.Copy(signature, 32, sBytes, 0, 32);
+            BigInteger s = FromLittle(sBytes);
+            if (s >= Order) return false;
+            Point a;
+            Point rPoint;
+            if (!Decode(publicKey, out a)) return false;
+            if (!Decode(rBytes, out rPoint)) return false;
+            if (IsSmallOrder(a) || IsSmallOrder(rPoint)) return false;
+            byte[] input = new byte[64 + message.Length];
+            Array.Copy(rBytes, 0, input, 0, 32);
+            Array.Copy(publicKey, 0, input, 32, 32);
+            Array.Copy(message, 0, input, 64, message.Length);
+            byte[] hash;
+            using (SHA512 sha = SHA512.Create())
+            {
+                hash = sha.ComputeHash(input);
+            }
+            BigInteger h = FromLittle(hash) % Order;
+            Point lhs = Mul(s, BasePoint());
+            Point rhs = Add(rPoint, Mul(h, a));
+            return Equal(lhs, rhs);
+        }
+    }
+}
+'@
+
+function Initialize-UpdateEd25519Verifier {
+    if ('WulEd25519.Verifier' -as [type]) { return $true }
+    Add-Type -ReferencedAssemblies 'System.Numerics' -TypeDefinition $script:UpdateEd25519TypeSource -ErrorAction Stop
+    if (-not ('WulEd25519.Verifier' -as [type])) { throw 'Ed25519 verifier type unavailable' }
+    return $true
+}
+
+function Test-UpdateEd25519Signature {
+    param(
+        [Parameter(Mandatory = $true)][string]$PublicKeyHex,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][AllowNull()][byte[]]$MessageBytes,
+        [Parameter(Mandatory = $true)][string]$SignatureHex
+    )
     try {
-        $response = Invoke-WebRequest -Uri $url -Headers $headers -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
-        $release = $response.Content | ConvertFrom-Json
-    } catch { return $null }
-    if (-not $release -or $release.draft) { return $null }
-    $assets = @($release.assets)
-    $zipAsset = $assets | Where-Object { $_.name -match ('(?i)^WinUpdateLock-v?' + [regex]::Escape($Version) + '.*\.zip$') } | Select-Object -First 1
-    if (-not $zipAsset) { $zipAsset = $assets | Where-Object { $_.name -match '(?i)\.zip$' } | Select-Object -First 1 }
-    if (-not $zipAsset) { return $null }
-    $shaAsset = $assets | Where-Object { $_.name -eq ([string]$zipAsset.name + '.sha256') } | Select-Object -First 1
-    return [pscustomobject]@{
-        Name = [string]$zipAsset.name
-        Url = [string]$zipAsset.browser_download_url
-        Sha256Url = $(if ($shaAsset) { [string]$shaAsset.browser_download_url } else { '' })
+        if ($null -eq $MessageBytes) { $MessageBytes = New-Object byte[] 0 }
+        $pubHex = [string]$PublicKeyHex
+        $sigHex = [string]$SignatureHex
+        if ($pubHex.Length -ne 64 -or $sigHex.Length -ne 128) { return $false }
+        if ($pubHex -notmatch '^[0-9A-Fa-f]{64}\z' -or $sigHex -notmatch '^[0-9A-Fa-f]{128}\z') { return $false }
+        [void](Initialize-UpdateEd25519Verifier)
+        $pub = New-Object byte[] 32
+        $sig = New-Object byte[] 64
+        for ($i = 0; $i -lt 32; $i++) { $pub[$i] = [Convert]::ToByte($pubHex.Substring($i * 2, 2), 16) }
+        for ($i = 0; $i -lt 64; $i++) { $sig[$i] = [Convert]::ToByte($sigHex.Substring($i * 2, 2), 16) }
+        return [WulEd25519.Verifier]::Verify($pub, $MessageBytes, $sig)
+    } catch { return $false }
+}
+
+function Get-UpdateSigningPublicKey {
+    param([string]$KeyId)
+    if ([string]::IsNullOrWhiteSpace($KeyId)) { return '' }
+    foreach ($id in @($script:UpdateSigningPublicKeys.Keys)) {
+        if ([string]$id -ceq $KeyId) { return [string]$script:UpdateSigningPublicKeys[$id] }
+    }
+    return ''
+}
+
+function Get-UpdateRemoteBytes {
+    param(
+        [Parameter(Mandatory = $true)][string]$Url,
+        [int]$MaxBytes = 1048576
+    )
+    if ($MaxBytes -lt 1) { $MaxBytes = 1 }
+    $request = [System.Net.HttpWebRequest]::Create($Url)
+    $request.Method = 'GET'
+    $request.Timeout = 20000
+    $request.ReadWriteTimeout = 20000
+    $request.AllowAutoRedirect = $true
+    $request.UserAgent = 'WinUpdateLock/' + $script:Version
+    $response = $null
+    try {
+        $response = $request.GetResponse()
+        if ($response.ContentLength -gt $MaxBytes) { throw (T '下载内容超过大小限制。') }
+        $stream = $response.GetResponseStream()
+        $memory = New-Object System.IO.MemoryStream
+        try {
+            $buffer = New-Object byte[] 16384
+            while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                if (($memory.Length + $read) -gt $MaxBytes) { throw (T '下载内容超过大小限制。') }
+                $memory.Write($buffer, 0, $read)
+            }
+            $bytes = $memory.ToArray()
+            return ,$bytes
+        } finally {
+            $memory.Dispose()
+            if ($stream) { $stream.Dispose() }
+        }
+    } finally {
+        if ($response) { $response.Close() }
     }
 }
 
-function Get-AppUpdateInfo {
-    $tagsUrl = 'https://api.github.com/repos/' + $script:AppRepositorySlug + '/tags?per_page=100'
-    $headers = @{ 'User-Agent' = ('WinUpdateLock/' + $script:Version) }
+function Get-AppReleaseCatalog {
+    $url = 'https://api.github.com/repos/' + $script:AppRepositorySlug + '/releases?per_page=100'
+    $headers = @{
+        'User-Agent' = ('WinUpdateLock/' + $script:Version)
+        'Accept' = 'application/vnd.github+json'
+    }
     try {
-        $response = Invoke-WebRequest -Uri $tagsUrl -Headers $headers -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
-        $parsedTags = $response.Content | ConvertFrom-Json
-        $tags = @($parsedTags)
+        $response = Invoke-WebRequest -Uri $url -Headers $headers -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
     } catch {
         throw ((T '无法连接 GitHub 检查更新: ') + $_.Exception.Message)
     }
+    try {
+        $parsed = $response.Content | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        throw (T 'GitHub Release 数据格式无效。')
+    }
+    if ($null -eq $parsed) { throw (T 'GitHub Release 数据格式无效。') }
+    return @($parsed)
+}
+
+function Select-LatestAppRelease {
+    param([object[]]$Releases)
     $best = $null
-    foreach ($tag in $tags) {
-        $name = [string]$tag.name
-        if ($name -match '^v?(\d+(?:\.\d+){1,2})$') {
-            $versionText = $Matches[1]
-            $ver = $null
-            try { $ver = [version]$versionText } catch { continue }
-            if (-not $best -or $ver -gt $best.Version) {
-                $best = [pscustomobject]@{ Version = $ver; VersionString = $versionText; Tag = $name }
-            }
+    $bestCount = 0
+    foreach ($release in @($Releases)) {
+        if ($null -eq $release) { continue }
+        $draft = $false
+        $prerelease = $false
+        $tagName = ''
+        if ($release.PSObject.Properties['draft']) { $draft = [bool]$release.draft }
+        if ($release.PSObject.Properties['prerelease']) { $prerelease = [bool]$release.prerelease }
+        if ($release.PSObject.Properties['tag_name']) { $tagName = [string]$release.tag_name }
+        if ($draft -or $prerelease) { continue }
+        if ($tagName -cnotmatch '^v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\z') { continue }
+        $versionText = $Matches[1]
+        $ver = $null
+        try { $ver = [version]$versionText } catch { continue }
+        if ($null -eq $best -or $ver -gt $best.Version) {
+            $best = [pscustomobject]@{ Version = $ver; VersionString = $versionText; Tag = $tagName; Release = $release }
+            $bestCount = 1
+        } elseif ($ver -eq $best.Version) {
+            $bestCount++
         }
     }
-    if (-not $best) { throw (T '无法从 GitHub 标签中确定最新版本。') }
+    if ($null -eq $best) { throw (T '无法从 GitHub Release 中确定最新版本。') }
+    if ($bestCount -gt 1) { throw ((T 'GitHub Release 中存在重复的版本: ') + $best.VersionString) }
+    return $best
+}
+
+function ConvertTo-UpdateSignedManifest {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][byte[]]$ManifestBytes,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][byte[]]$SignatureBytes,
+        [Parameter(Mandatory = $true)][string]$ExpectedVersion,
+        [Parameter(Mandatory = $true)][string]$ExpectedTag,
+        [long]$ExpectedAssetSize = -1
+    )
+    $utf8Strict = New-Object System.Text.UTF8Encoding($false, $true)
+    if ($null -eq $SignatureBytes -or $SignatureBytes.Length -eq 0 -or $SignatureBytes.Length -gt 16384) {
+        throw (T '更新清单签名文件无效。')
+    }
+    try { $signatureText = $utf8Strict.GetString($SignatureBytes) } catch { throw (T '更新清单签名文件无效。') }
+    try { $envelope = $signatureText | ConvertFrom-Json -ErrorAction Stop } catch { throw (T '更新清单签名文件无效。') }
+    if ($null -eq $envelope) { throw (T '更新清单签名文件无效。') }
+    $envelopeNames = @($envelope.PSObject.Properties | ForEach-Object { [string]$_.Name })
+    $requiredEnvelopeNames = @('format', 'algorithm', 'keyId', 'signature')
+    if ($envelopeNames.Count -ne $requiredEnvelopeNames.Count) { throw (T '更新清单签名文件无效。') }
+    foreach ($field in $requiredEnvelopeNames) {
+        if ($envelopeNames -cnotcontains $field) { throw (T '更新清单签名文件无效。') }
+    }
+    if (($envelope.format -isnot [int]) -or ([int]$envelope.format -ne 1)) { throw (T '更新清单签名文件无效。') }
+    if (($envelope.algorithm -isnot [string]) -or ([string]$envelope.algorithm -cne 'ed25519')) { throw (T '更新清单签名文件无效。') }
+    if ($envelope.keyId -isnot [string]) { throw (T '更新清单签名文件无效。') }
+    if ($envelope.signature -isnot [string]) { throw (T '更新清单签名文件无效。') }
+    $keyId = [string]$envelope.keyId
+    $signatureHex = [string]$envelope.signature
+    if ($signatureHex -cnotmatch '^[0-9A-Fa-f]{128}\z') { throw (T '更新清单签名文件无效。') }
+    $publicKeyHex = Get-UpdateSigningPublicKey -KeyId $keyId
+    if (-not $publicKeyHex) { throw (T '更新清单使用了未知的签名密钥。') }
+    try {
+        [void](Initialize-UpdateEd25519Verifier)
+    } catch {
+        throw ((T '无法初始化更新签名校验组件: ') + $_.Exception.Message)
+    }
+    if (-not (Test-UpdateEd25519Signature -PublicKeyHex $publicKeyHex -MessageBytes $ManifestBytes -SignatureHex $signatureHex)) {
+        throw (T '更新清单签名校验失败。')
+    }
+    if ($ManifestBytes.Length -eq 0 -or $ManifestBytes.Length -gt 65536) { throw (T '更新清单格式无效。') }
+    try { $manifestText = $utf8Strict.GetString($ManifestBytes) } catch { throw (T '更新清单格式无效。') }
+    try { $manifest = $manifestText | ConvertFrom-Json -ErrorAction Stop } catch { throw (T '更新清单格式无效。') }
+    if ($null -eq $manifest) { throw (T '更新清单格式无效。') }
+    $manifestNames = @($manifest.PSObject.Properties | ForEach-Object { [string]$_.Name })
+    $requiredManifestNames = @('format', 'algorithm', 'repository', 'version', 'tag', 'assetName', 'assetUrl', 'assetSize', 'assetSha256')
+    if ($manifestNames.Count -ne $requiredManifestNames.Count) { throw ((T '更新清单内容无效: ') + 'fields') }
+    foreach ($field in $requiredManifestNames) {
+        if ($manifestNames -cnotcontains $field) { throw ((T '更新清单内容无效: ') + $field) }
+    }
+    if (($manifest.format -isnot [int]) -or ([int]$manifest.format -ne 1)) { throw ((T '更新清单内容无效: ') + 'format') }
+    if (($manifest.algorithm -isnot [string]) -or ([string]$manifest.algorithm -cne 'ed25519')) { throw ((T '更新清单内容无效: ') + 'algorithm') }
+    foreach ($field in @('repository', 'version', 'tag', 'assetName', 'assetUrl', 'assetSha256')) {
+        if ($manifest.$field -isnot [string]) { throw ((T '更新清单内容无效: ') + $field) }
+    }
+    $repository = [string]$manifest.repository
+    $version = [string]$manifest.version
+    $tag = [string]$manifest.tag
+    $assetName = [string]$manifest.assetName
+    $assetUrl = [string]$manifest.assetUrl
+    $assetSha256 = [string]$manifest.assetSha256
+    if ($repository -cne $script:AppRepositorySlug) { throw ((T '更新清单与发布版本不一致: ') + 'repository') }
+    if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') { throw ((T '更新清单内容无效: ') + 'version') }
+    if ($tag -cne ('v' + $version)) { throw ((T '更新清单与发布版本不一致: ') + 'tag') }
+    if ($version -cne $ExpectedVersion -or $tag -cne $ExpectedTag) { throw ((T '更新清单与发布版本不一致: ') + 'version/tag') }
+    if (($manifest.assetSize -isnot [int]) -and ($manifest.assetSize -isnot [long])) { throw ((T '更新清单内容无效: ') + 'assetSize') }
+    $assetSize = [long]$manifest.assetSize
+    if ($assetSize -le 0 -or $assetSize -gt 209715200) { throw ((T '更新清单内容无效: ') + 'assetSize') }
+    if ($ExpectedAssetSize -ge 0 -and $assetSize -ne $ExpectedAssetSize) { throw ((T '更新清单与发布版本不一致: ') + 'assetSize') }
+    if ($assetSha256 -cnotmatch '^[0-9A-F]{64}\z') { throw ((T '更新清单内容无效: ') + 'assetSha256') }
+    $expectedAssetName = 'WinUpdateLock-v' + $version + '-portable.zip'
+    if ($assetName -cne $expectedAssetName) { throw ((T '更新清单与发布版本不一致: ') + 'assetName') }
+    $expectedAssetUrl = 'https://github.com/' + $script:AppRepositorySlug + '/releases/download/' + $tag + '/' + $expectedAssetName
+    if ($assetUrl -cne $expectedAssetUrl) { throw ((T '更新清单与发布版本不一致: ') + 'assetUrl') }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $manifestSha256 = ([System.BitConverter]::ToString($sha.ComputeHash($ManifestBytes)) -replace '-', '').ToUpperInvariant()
+    } finally { $sha.Dispose() }
+    return [pscustomobject]@{
+        Format = 1
+        Algorithm = 'ed25519'
+        Repository = $repository
+        Version = $version
+        Tag = $tag
+        AssetName = $assetName
+        AssetUrl = $assetUrl
+        AssetSize = $assetSize
+        AssetSha256 = $assetSha256
+        KeyId = $keyId
+        SignatureVerified = $true
+        ManifestSha256 = $manifestSha256
+    }
+}
+
+function Read-UpdateSignedManifest {
+    param([Parameter(Mandatory = $true)]$Release)
+    if ($null -eq $Release) { throw (T 'GitHub Release 数据格式无效。') }
+    if ($Release.PSObject.Properties['draft'] -and [bool]$Release.draft) { throw (T 'GitHub Release 数据格式无效。') }
+    if ($Release.PSObject.Properties['prerelease'] -and [bool]$Release.prerelease) { throw (T 'GitHub Release 数据格式无效。') }
+    $tag = ''
+    if ($Release.PSObject.Properties['tag_name']) { $tag = [string]$Release.tag_name }
+    if ($tag -cnotmatch '^v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\z') { throw (T 'GitHub Release 数据格式无效。') }
+    $versionText = $Matches[1]
+    $assets = @()
+    if ($Release.PSObject.Properties['assets'] -and $null -ne $Release.assets) { $assets = @($Release.assets) }
+    $expectedZipName = 'WinUpdateLock-v' + $versionText + '-portable.zip'
+    $zipAssets = @($assets | Where-Object { $null -ne $_ -and $_.PSObject.Properties['name'] -and ([string]$_.name -ceq $expectedZipName) })
+    $manifestAssets = @($assets | Where-Object { $null -ne $_ -and $_.PSObject.Properties['name'] -and ([string]$_.name -ceq $script:UpdateManifestAssetName) })
+    $signatureAssets = @($assets | Where-Object { $null -ne $_ -and $_.PSObject.Properties['name'] -and ([string]$_.name -ceq $script:UpdateManifestSignatureAssetName) })
+    if ($zipAssets.Count -ne 1 -or $manifestAssets.Count -ne 1 -or $signatureAssets.Count -ne 1) {
+        throw ((T 'GitHub Release 缺少已签名的更新清单或安装包: ') + $tag)
+    }
+    $zipAsset = $zipAssets[0]
+    $expectedZipUrl = 'https://github.com/' + $script:AppRepositorySlug + '/releases/download/' + $tag + '/' + $expectedZipName
+    if (-not $zipAsset.PSObject.Properties['browser_download_url'] -or ([string]$zipAsset.browser_download_url -cne $expectedZipUrl)) {
+        throw ((T 'GitHub Release 资产信息无效: ') + $expectedZipName)
+    }
+    if (-not $zipAsset.PSObject.Properties['state'] -or ([string]$zipAsset.state -cne 'uploaded')) {
+        throw ((T 'GitHub Release 资产信息无效: ') + $expectedZipName)
+    }
+    if (-not (($zipAsset.size -is [int]) -or ($zipAsset.size -is [long]))) { throw ((T 'GitHub Release 资产信息无效: ') + $expectedZipName) }
+    $zipSize = [long]$zipAsset.size
+    if ($zipSize -le 0 -or $zipSize -gt 209715200) { throw ((T 'GitHub Release 资产信息无效: ') + $expectedZipName) }
+    $manifestUrl = 'https://github.com/' + $script:AppRepositorySlug + '/releases/download/' + $tag + '/' + $script:UpdateManifestAssetName
+    $signatureUrl = 'https://github.com/' + $script:AppRepositorySlug + '/releases/download/' + $tag + '/' + $script:UpdateManifestSignatureAssetName
+    try {
+        $manifestBytes = Get-UpdateRemoteBytes -Url $manifestUrl -MaxBytes 65536
+    } catch {
+        throw ((T '无法下载已签名的更新清单: ') + $_.Exception.Message)
+    }
+    try {
+        $signatureBytes = Get-UpdateRemoteBytes -Url $signatureUrl -MaxBytes 16384
+    } catch {
+        throw ((T '无法下载更新清单签名文件: ') + $_.Exception.Message)
+    }
+    return (ConvertTo-UpdateSignedManifest -ManifestBytes $manifestBytes -SignatureBytes $signatureBytes -ExpectedVersion $versionText -ExpectedTag $tag -ExpectedAssetSize $zipSize)
+}
+
+function Get-AppUpdateInfo {
+    $catalog = @(Get-AppReleaseCatalog)
+    $best = Select-LatestAppRelease -Releases $catalog
     $current = [version]$script:Version
+    $updateAvailable = ($best.Version -gt $current)
     $notes = ''
     $notesError = ''
-    $assetName = ''
-    $assetUrl = ''
-    $assetShaUrl = ''
-    if ($best.Version -gt $current) {
+    $signed = $null
+    if ($updateAvailable) {
+        $signed = Read-UpdateSignedManifest -Release $best.Release
+        if (([string]$signed.Version -cne $best.VersionString) -or ([string]$signed.Tag -cne $best.Tag)) {
+            throw ((T '更新清单与发布版本不一致: ') + 'release')
+        }
         try { $notes = Get-AppReleaseNotes -Tag $best.Tag } catch { $notesError = [string]$_.Exception.Message }
-        try {
-            $asset = Get-AppReleaseAsset -Tag $best.Tag -Version $best.VersionString
-            if ($asset) {
-                $assetName = [string]$asset.Name
-                $assetUrl = [string]$asset.Url
-                $assetShaUrl = [string]$asset.Sha256Url
-            }
-        } catch { }
     }
     return [pscustomobject]@{
         CurrentVersion = $script:Version
         LatestVersion = $best.VersionString
         LatestTag = $best.Tag
-        UpdateAvailable = ($best.Version -gt $current)
+        UpdateAvailable = $updateAvailable
         Repository = $script:AppRepositorySlug
         RepositoryUrl = $script:AppRepositoryUrl
         Notes = $notes
         NotesError = $notesError
-        AssetName = $assetName
-        AssetUrl = $assetUrl
-        AssetSha256Url = $assetShaUrl
+        SignatureVerified = [bool]($null -ne $signed)
+        SigningKeyId = $(if ($signed) { [string]$signed.KeyId } else { '' })
+        ManifestSha256 = $(if ($signed) { [string]$signed.ManifestSha256 } else { '' })
+        AssetName = $(if ($signed) { [string]$signed.AssetName } else { '' })
+        AssetUrl = $(if ($signed) { [string]$signed.AssetUrl } else { '' })
+        AssetSize = $(if ($signed) { [long]$signed.AssetSize } else { [long]0 })
+        AssetSha256 = $(if ($signed) { [string]$signed.AssetSha256 } else { '' })
     }
 }
 
@@ -2855,6 +3244,28 @@ function Invoke-AppUpdate {
     if (Test-UpdateModeActive) {
         throw (T '当前正在 Windows 更新会话中，请先完成或取消更新，再安装软件更新。')
     }
+    if ($info.SignatureVerified -ne $true) {
+        throw (T '软件更新清单未通过签名验证，已拒绝安装。')
+    }
+    if (-not (Get-UpdateSigningPublicKey -KeyId ([string]$info.SigningKeyId))) {
+        throw (T '软件更新清单使用了未知的签名密钥，已拒绝安装。')
+    }
+    $signedZipName = 'WinUpdateLock-v' + [string]$info.LatestVersion + '-portable.zip'
+    $signedZipUrl = 'https://github.com/' + $script:AppRepositorySlug + '/releases/download/' + [string]$info.LatestTag + '/' + $signedZipName
+    $signedAssetSize = [long]0
+    if (
+        ([string]$info.LatestVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') -or
+        ([string]$info.Repository -cne $script:AppRepositorySlug) -or
+        ([string]$info.LatestTag -cne ('v' + [string]$info.LatestVersion)) -or
+        ([string]$info.AssetName -cne $signedZipName) -or
+        ([string]$info.AssetUrl -cne $signedZipUrl) -or
+        ([string]$info.AssetSha256 -cnotmatch '^[0-9A-F]{64}\z') -or
+        (-not [long]::TryParse([string]$info.AssetSize, [ref]$signedAssetSize)) -or
+        ($signedAssetSize -le 0) -or
+        ($signedAssetSize -gt 209715200)
+    ) {
+        throw (T '软件更新安装信息与签名清单不一致，已拒绝安装。')
+    }
     Initialize-AppData
     $tempRoot = Join-Path (Join-Path $script:DataDir 'app-update-temp') ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tempRoot -Force -ErrorAction Stop | Out-Null
@@ -2862,26 +3273,21 @@ function Invoke-AppUpdate {
     try {
         $zipPath = Join-Path $tempRoot 'release.zip'
         $extractDir = Join-Path $tempRoot 'extract'
-        $usingAsset = [bool]$info.AssetUrl
-        if ($usingAsset) { $zipUrl = [string]$info.AssetUrl }
-        else { $zipUrl = 'https://github.com/' + $info.Repository + '/archive/refs/tags/' + $info.LatestTag + '.zip' }
-        Write-AppLog (((T '开始下载软件更新 ') + $info.LatestTag + '...') + $(if ($usingAsset) { ' (release asset)' } else { '' }))
+        $zipUrl = $signedZipUrl
+        Write-AppLog ((T '更新清单签名校验通过（Ed25519，密钥: ') + [string]$info.SigningKeyId + (T '）。'))
+        Write-AppLog (((T '开始下载软件更新 ') + $info.LatestTag + '...') + ' (signed release asset)')
         $ProgressPreference = 'SilentlyContinue'
         Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
-        if ($usingAsset -and $info.AssetSha256Url) {
-            $shaText = ''
-            try {
-                $shaResponse = Invoke-WebRequest -Uri ([string]$info.AssetSha256Url) -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
-                $shaText = [string]$shaResponse.Content
-            } catch {
-                throw ((T '无法读取软件更新校验文件: ') + $_.Exception.Message)
-            }
-            if ($shaText -notmatch '([0-9A-Fa-f]{64})') { throw (T '软件更新校验文件格式无效。') }
-            $expectedZipHash = $Matches[1].ToUpperInvariant()
-            $actualZipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToUpperInvariant()
-            if ($actualZipHash -ne $expectedZipHash) {
-                throw ((T '绿色包文件哈希校验失败: ') + [string]$info.AssetName)
-            }
+        if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
+            throw ((T '无法下载软件更新包: ') + $signedZipName)
+        }
+        $downloadedSize = [long](Get-Item -LiteralPath $zipPath -Force).Length
+        if ($downloadedSize -ne $signedAssetSize) {
+            throw ((T '绿色包文件大小与签名清单不一致: ') + $signedZipName)
+        }
+        $actualZipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToUpperInvariant()
+        if ($actualZipHash -cne [string]$info.AssetSha256) {
+            throw ((T '绿色包文件哈希校验失败: ') + $signedZipName)
         }
         Expand-UpdateArchiveSafely -ZipPath $zipPath -Destination $extractDir
         if (Test-UpdateDirectoryHasReparsePoint -Path $extractDir) { throw (T '软件更新压缩包包含符号链接或目录联接。') }
@@ -2969,7 +3375,10 @@ function Invoke-AppUpdate {
             LatestTag = $info.LatestTag
             BackupDir = $backupDir
             Message = ((T '已更新到 ') + $info.LatestVersion)
-            Source = $(if ($usingAsset) { 'release-asset' } else { 'tag-archive' })
+            Source = 'release-asset-signed'
+            SigningKeyId = [string]$info.SigningKeyId
+            SignatureVerified = $true
+            ManifestSha256 = [string]$info.ManifestSha256
         }
     } finally {
         try { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue } catch { }

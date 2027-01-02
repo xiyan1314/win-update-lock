@@ -12,8 +12,10 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 - 上锁前会动态备份原始状态，随时可以还原；
 - 提供图形界面（WinForms）和命令行两种方式。
 
-当前版本：**v0.12.2**（绿色便携包 + 受保护运行目录 + 图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录、界面语言（跟随系统 / 简体中文 / English）、Per-Monitor V2 高 DPI、后台作业取消/超时、多会话并发隔离、绿色便携包与受保护运行目录、旧任务/快捷方式迁移、Release 资产自更新）。实测环境：Windows 11 25H2 家庭中文版（64 位），Windows PowerShell 5.1；需要 64 位 Windows 11 与 64 位 Windows PowerShell。
+当前版本：**v0.12.3**（绿色便携包 + 受保护运行目录 + 图形界面 + 命令行的 Windows 更新控制；现代卡片界面、主题（跟随系统/浅色/深色）、日志筛选、快捷键、自身软件更新与更新说明、卸载程序、托盘状态图标、单实例、更新模式、超时守护与选择窗口自动关闭、功能更新显示、安全更新预设、更新完成后自动重启、更新组件自动查找、诊断与修复、每月更新提醒、设置与桌面启动器、数据与历史、自定义程序数据目录、界面语言（跟随系统 / 简体中文 / English）、Per-Monitor V2 高 DPI、后台作业取消/超时、多会话并发隔离、绿色便携包与受保护运行目录、旧任务/快捷方式迁移、Release 资产自更新；v0.12.3 起自更新清单使用 Ed25519 签名（内置 primary-2027 / backup-2027 公钥，下载前验签、下载后核对签名大小与 SHA-256、移除无签名标签回退，876 条英文资源））。实测环境：Windows 11 25H2 家庭中文版（64 位），Windows PowerShell 5.1；需要 64 位 Windows 11 与 64 位 Windows PowerShell。
 
+> v0.12.3：自更新清单签名（2027-01-02）。主/备两对 Ed25519 密钥，私钥仅在仓库外（绝不入库/发包/上传），公钥内置于 `UpdateLock.Core.ps1`；验签器也内嵌 Core（不新增运行时文件，v0.12.2 客户端仍可用 Release 资产路径自动安装 v0.12.3）。更新只选择最高稳定 GitHub Release（draft/pre-release/非 vX.Y.Z 忽略），先对原始清单字节验签再解析，绑定仓库、版本/tag、资产名/URL/大小/SHA-256；下载后核对实际大小与 SHA-256、包内 manifest 与全部文件哈希；移除无签名标签源码回退，失败关闭。支持 primary-2027 与 backup-2027 任一内置密钥签名；GUI/CLI 显示签名 keyId，签名相关错误提示不要绕过校验手动安装。宿主机完成 T156-T158、T160-T161（含修复更新说明全角括号标题解析），T159 在发布后对真实 Release 验证并补记（未重建 VM/ISO，故未做 v0.12.3 真实管理员首装/UAC 验收）；从 v0.12.2 及更早版本首次升级到 v0.12.3 时不验签（TOFU）；绿色包本体仍未做 Authenticode 代码签名。详见 docs/UPDATE_SIGNING.md 与 docs/TESTING.md。
+>
 > v0.12.2：首次使用闭环。全新首装完成部署后弹出“首次设置”窗口，默认勾选“立即锁定 Windows 更新”“在当前用户桌面创建快捷方式”“登录 Windows 时自动启动到托盘”；点 Get started 后依次执行并显示结果摘要；Skip setup/关闭窗口则不修改系统并给出提示。绿色包顶层新增 `1-一键安装并启动.cmd`（调用原入口）和 `0-先看我.txt`；部署提示不再假设已创建启动器。首次设置仅在真正的全新首装出现（部署前无受保护运行目录、无程序数据目录/指针，且无迁移/备份/设置/Startup/启动器）；已有安装（含 v0.12.1 未配置、跳过首次设置）与旧版数据升级均不弹。VM 实测（Windows 11 Pro 26H2 en-US）：默认三项生效（Locked/backup/桌面快捷方式/Startup）、跳过路径（Unlocked/无 backup/无快捷方式/无 Startup）、旧版升级回归与卸载均通过（T150-T152、T154、T155）；UAC 为真实提示，首次设置/摘要/跳过窗口由 VM 内 UI 自动化点击；截图见 docs/screenshot-vm-firstrun-*.png。未覆盖标准用户/多用户、中文区域实机点选、旧 tag 自动更新、自更新联网、Windows Update 引擎等；仍未签名。
 >
 > v0.12.1：设置窗口主按钮由“保存”改为“确定”（英文界面 OK），行为不变（保存并关闭；Enter 确认；取消/Esc 取消）；修复英文 Windows 上桌面启动器硬编码中文文件名导致 WScript.Shell 无法保存的问题——新装/保存优先使用 ASCII WinUpdateLock.lnk，旧 Windows更新开关.lnk 仍识别、迁移、设置检测和卸载清理。本轮在 VMware Workstation 新建 Windows 11 Pro 26H2 build 26300.9457 en-US 临时管理员 VM，完成真实 UAC 干净首装（Program Files、owner/ACL、manifest/健康检查）、旧版 v0.11.2 任务/快捷方式/数据迁移、绿色包卸载与运行目录自身卸载，证据见 docs/vm-acceptance/README.md 与 docs/screenshot-vm-*.png。VM 限制：26H2 ISO 在该 VMware EFI 下引导超时改用 BIOS/MBR，Windows 安装在 D:（运行目录实际为 D:\Program Files\WinUpdateLock），UAC 由用户真实点击批准；未覆盖代码签名/自更新签名、标准用户 UAC、多用户、旧 tag 自动更新真实客户端、中文区域旧快捷方式实机、Windows Update 锁定/更新流程与自更新联网。
@@ -86,7 +88,7 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 
 ## 快速开始
 
-1. 打开 [GitHub Releases](https://github.com/xiyan1314/win-update-lock/releases) 下载最新绿色版 WinUpdateLock-v0.12.2-portable.zip（建议同时下载 .sha256 并核对）。只从官方发布页下载；当前版本未签名，首次运行时的 UAC 是你对该绿色包的信任决定。若 SmartScreen 提示“Windows 已保护你的电脑”，请先确认来源并核对 SHA-256，再点“更多信息”→“仍要运行”；杀毒软件误报时可确认来源后加入信任。
+1. 打开 [GitHub Releases](https://github.com/xiyan1314/win-update-lock/releases) 下载最新绿色版 WinUpdateLock-v0.12.3-portable.zip（建议同时下载 .sha256 并核对；Release 同时提供 update-manifest.json 与 update-manifest.json.sig 用于自更新验签）。只从官方发布页下载；**自 v0.12.3 起内置更新器会验证更新清单的 Ed25519 签名，但首次运行的绿色包本身仍未做 Authenticode 代码签名**，首次运行时的 UAC 是你对该绿色包的信任决定。若 SmartScreen 提示“Windows 已保护你的电脑”，请先确认来源并核对 SHA-256，再点“更多信息”→“仍要运行”；杀毒软件误报时可确认来源后加入信任。
 2. 解压到任意文件夹，先看 **0-先看我.txt**，再双击 **1-一键安装并启动.cmd**（或原 **UpdateLock.GUI.cmd**；会请求管理员权限）。第一次运行会校验 release-manifest.json、文件哈希与脚本语法，将受保护运行文件部署到 C:\Program Files\WinUpdateLock，并迁移旧的 WinUpdateLock-* 任务与快捷方式；随后弹出“首次设置”窗口，默认已勾选“立即锁定 Windows 更新”“在当前用户桌面创建快捷方式”“登录 Windows 时自动启动到托盘”，直接点 **Get started**，等待锁定完成并点“确定”即可。跳过设置也可稍后在主界面点“锁定更新”、在“设置...”中开启快捷方式和登录启动。部署完成后绿色包文件夹可以移动或删除。若检测到旧版/后台任务仍在运行、处于更新会话或迁移失败，程序会报错并停止启动，请先全部退出后重试。
 3. 图形界面启动后：
    - 当前状态会显示在顶部；绿色 = 已锁定，橙色 = 未锁定，红色 = 混合状态
@@ -286,22 +288,21 @@ WinUpdateLock 是一个用于 Windows 11 的更新控制器：
 
 ## 软件更新
 
-WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自官方发布资产，而不是重新下载/覆盖旧 clone：
+WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；自 v0.12.3 起只安装经过 Ed25519 签名验证的 Release 资产：
 
 - **GUI**：点“更多...” → “检查软件更新”，或按 Ctrl+Shift+U
-  - 发现新版本时弹出通知窗口，显示该版本的更新内容（从 GitHub 对应标签里的 CHANGELOG.md 读取：新增/修复/已知限制等），可选择“自动更新”、“打开下载地址”、“复制地址”或“暂不更新”；是否更新由用户决定
-  - 检查失败或自动更新失败时弹出通知窗口，显示错误信息和手动下载地址，并发出带下载地址的托盘气泡通知；可打开/复制地址，由用户决定是否手动更新
-  - 更新说明读取失败时会在通知窗口中提示，但仍可打开地址手动更新
+  - 发现新版本时只接受最新稳定 GitHub Release（tag `vX.Y.Z`，跳过 draft/pre-release）且其 `update-manifest.json` 通过内置公钥验签；通知窗口显示更新内容（从对应 tag 的 CHANGELOG.md 读取）和签名 keyId（`primary-2027` 或 `backup-2027`），可选择“自动更新”、“打开下载地址”、“复制地址”或“暂不更新”；是否更新由用户决定
+  - 检查失败或自动更新失败时弹出通知窗口，显示错误信息和发布页地址，并发出托盘气泡通知；如果错误与签名校验有关，窗口会提醒不要绕过校验手动安装该版本
+  - 更新说明读取失败时会在通知窗口中提示，但仍可打开地址查看；发布说明不属于签名信任链
   - 手动下载地址：[GitHub Releases](https://github.com/xiyan1314/win-update-lock/releases)
   - 检查和下载在后台任务中执行；检查期间可以看到进度且窗口保持可操作，确认后才开始下载/安装
-- **命令行**：-Action checkupdate 只检查；-Action updateapp 下载并安装；发现新版本时会打印更新说明，失败时会打印手动下载地址
-- 更新来源优先是 Release 资产 WinUpdateLock-v<版本>-portable.zip 与同名 .sha256；没有 Release 资产时回退到标签源码包，但两者都必须包含并通过 release-manifest.json 校验
-- 安装前校验目标版本、Release 资产 SHA-256（若发布）、压缩包路径安全（拒绝绝对路径/..）、manifest 版本与全部文件哈希、脚本语法；下载和解压临时文件位于受 ACL 保护的程序数据目录，不使用用户可写 TEMP
-- 当前程序文件备份到程序数据目录的 app-backups<时间>-<旧版本>；只把 manifest 列出的 payload 复制进受保护运行目录，删除旧版残留脚本，重新收紧 owner/ACL 并重新校验 manifest；复制或校验失败会尝试用备份回滚
-- 更新完成后需要关闭并重新打开程序；Windows 更新的锁定状态不受影响；更新会话进行中不能安装软件更新
-- 需要能访问 GitHub/Releases；受限网络或代理环境可能失败，可手动下载绿色包
-- 代码签名仍因缺少证书与签名工具而延后；软件自更新不校验发布签名，只依赖 HTTPS、Release 资产 SHA-256（若发布）与 manifest 完整性，不能防止官方资产或 GitHub 账户被篡改
-- 旧 v0.11.x 客户端仍会在 tags 中看到 v0.12.0 并可能把源码包覆盖到旧 clone；重启后新版入口会部署受保护运行目录并迁移任务，推荐旧版用户直接下载绿色包并运行一次。旧版在升级前已存在的安全窗口无法由新版彻底消除
+- **命令行**：`-Action checkupdate` 只检查；`-Action updateapp` 下载并安装；发现新版本时会打印更新说明与签名 keyId，失败时会打印发布页地址和签名警告
+- **信任流程（v0.12.3+）**：从 Releases API 选最高稳定版本 → 要求 zip、`update-manifest.json`、`update-manifest.json.sig` 均存在 → 先验签再解析清单 → 校验仓库、版本/tag、资产名/URL、资产大小与 SHA-256 与 Release 绑定 → 下载后核对实际大小/SHA-256 → 校验包内 `release-manifest.json`、全部文件哈希与脚本语法；验签或任一绑定失败即失败关闭，**不回退标签源码包或未签名资产**
+- **安装**：下载和解压临时文件位于受 ACL 保护的程序数据目录；安装前把这个版本的全部 payload 复制到受保护运行目录，删除旧版残留脚本，重新收紧 owner/ACL 并重新校验 manifest；复制或校验失败会尝试用备份回滚
+- 当前程序文件备份到程序数据目录的 `app-backups\<时间>-<旧版本>`；更新完成后需要关闭并重新打开程序；Windows 更新的锁定状态不受影响；更新会话进行中不能安装软件更新
+- **发布资产**：`WinUpdateLock-v<version>-portable.zip`、同名 `.sha256`、`update-manifest.json` 与 `update-manifest.json.sig`。`.sha256` 供人工核对和 v0.12.2 旧客户端使用；v0.12.3 更新器以签名清单中的资产大小/SHA-256 为准
+- **签名边界**：自 v0.12.3 起自更新清单已做 Ed25519 签名（主/备两把公钥内置于 Core）；但绿色包/首装入口仍未做 Authenticode 代码签名，v0.12.2 及更早客户端在首次升级到 v0.12.3 时不验签（TOFU），需先信任该次下载来源；持有私钥者可签出被客户端接受的新版本。详见 [docs/UPDATE_SIGNING.md](https://github.com/xiyan1314/win-update-lock/blob/main/docs/UPDATE_SIGNING.md)
+- 旧 v0.11.x 客户端仍会在 tags 中看到新 tag，并可能把源码包覆盖到旧 clone；推荐旧版用户直接下载官方绿色包并运行一次。旧版在升级前已存在的安全窗口无法由新版彻底消除
 
 ## 后台作业与并发
 
@@ -339,10 +340,10 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 
 ## 文件
 
-- **UpdateLock.Core.ps1**：共享核心（服务、任务、策略、ACL、备份恢复、Windows Update 查询/安装、自更新、CLI 菜单）
+- **UpdateLock.Core.ps1**：共享核心（服务、任务、策略、ACL、备份恢复、Windows Update 查询/安装、自更新、CLI 菜单）；内嵌自包含 Ed25519 自更新清单验签器（不新增运行时脚本文件）
 - **UpdateLock.Runtime.ps1**：受保护运行目录解析、manifest/哈希/ACL 校验、部署/升级、任务与快捷方式迁移、迁移待重试标记
 - **UpdateLock.Localization.ps1**：界面/日志语言解析、`T` 文本查找和语言设置
-- **locales/en-US.json**：English 语言资源（855 条）
+- **locales/en-US.json**：English 语言资源（876 条）
 - **UpdateLock.GUI.ps1**：图形界面（WinForms + 后台任务）
 - **UpdateLock.ps1**：命令行入口
 - **SystemTaskAction.ps1**：以 SYSTEM 身份启用/禁用受保护更新任务的辅助脚本；运行前复制到受 ACL 保护的程序数据目录，作为按需临时任务，不属于持久迁移对象
@@ -358,7 +359,9 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - README.en.md：完整英文 README
 - release-manifest.json：发布清单（版本与文件规范化 SHA-256）；绿色包和标签源码包都包含
 - tools/build-green-release.ps1：生成清单、绿色 zip 与 .sha256 并校验的构建脚本（不进入绿色包）
-- docs/RELEASE_NOTES_v0.12.0.md、docs/RELEASE_NOTES_v0.12.1.md、docs/RELEASE_NOTES_v0.12.2.md：各版本发布说明（中英文，随绿色包和 Release 正文使用）
+- tools/update_signing.py：构建期 Ed25519 清单签名/验证工具（不进入绿色包；私钥由发布者在仓库外保管）
+- docs/UPDATE_SIGNING.md：自更新清单签名机制、密钥保管、发布与人工验证说明（仓库文档，不进入绿色包，以兼容 v0.12.2 旧客户端白名单）
+- docs/RELEASE_NOTES_v0.12.0.md、docs/RELEASE_NOTES_v0.12.1.md、docs/RELEASE_NOTES_v0.12.2.md、docs/RELEASE_NOTES_v0.12.3.md：各版本发布说明（中英文，随绿色包和 Release 正文使用）
 - docs/vm-acceptance/README.md 与日志：v0.12.1 / v0.12.2 真实管理员 VM 验收记录（包含在绿色包内）
 - docs/screenshot-vm-uac.png、screenshot-vm-deploy-notice.png、screenshot-vm-settings-ok.png、screenshot-vm-migration-notice.png：v0.12.1 真实 VM 验收截图
 - docs/screenshot-vm-firstrun-setup.png、screenshot-vm-firstrun-done.png、screenshot-vm-firstrun-skip.png、screenshot-vm-upgrade-v0122.png：v0.12.2 真实 VM 首次设置、完成摘要、跳过提示与旧版升级提示截图
@@ -380,7 +383,7 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - **更新模式窗口期**：点击“我要更新…”后会临时解锁 Windows 更新。正常情况下完成/取消会自动上锁；若 GUI 被强制结束或托盘退出，系统计划任务会在超时后自动上锁并每 5 分钟重试（最长 24 小时；默认选择阶段 30 分钟、安装阶段 120 分钟）；如果选择窗口还开着，它会检测到上锁并自动关闭。正常上锁结束前会复核最终状态，未达到已锁定不会删除守护任务；操作互斥量被卡死作业占用或正常上锁失败时，autolock 会改为应急上锁（验证全部目标服务的启动类型、服务键 ACL 和停止状态，以及策略；不处理更新任务、不使用共享 SYSTEM 辅助任务）；应急上锁失败则保留守护任务等待重试。守护任务、登录启动、提醒和桌面启动器都指向受保护运行目录（C:\Program Files\WinUpdateLock），移动或删除绿色包不再影响它们。
 - 重复启动 GUI 仍可能先请求 UAC（因为程序需要管理员权限），确认后才会唤醒已有窗口；不会产生第二个实例或托盘图标。
 - 功能更新（Windows 大版本升级）默认隐藏，需要在更新选择窗口中勾选“显示功能更新”；安装大版本升级可能耗时较长并需要重启。
-- 软件更新优先下载 GitHub Release 绿色资产并校验 .sha256 与 release-manifest.json，在受 ACL 保护的数据目录中解压/备份/复制；没有 Release 资产时回退标签源码包（仍要求 manifest）。更新在运行中的 GUI 进程内替换受保护运行目录文件并要求退出重开，不是原子目录切换，取消/超时/失败可能留下不完整文件（会尝试用备份回滚）；受限网络/代理环境可能失败。代码签名发布仍未能完成：缺少可用证书与签名工具，当前版本未签名；自更新不校验发布签名，只依赖 HTTPS、发布资产 SHA-256（若发布）与 manifest 完整性，不能防止官方资产或 GitHub 账户被篡改。v0.11.x 旧客户端仍会看到 v0.12.0 tag 并可能把源码包覆盖到旧 clone，之后重启会触发新版部署/迁移；旧版已有安全窗口无法由新版彻底消除。
+- **自更新签名与边界（v0.12.3）**：更新只使用 GitHub Release 的签名清单，先验签（Ed25519，主/备内置公钥）再下载，并校验资产大小/SHA-256 与包内 manifest；没有 Release 资产时不再回退标签源码包；v0.12.2 及更早客户端在首次升级到 v0.12.3 时不验签。更新在运行中的 GUI 进程内替换受保护运行目录文件并要求退出重开，不是原子目录切换，取消/超时/失败可能留下不完整文件（会尝试用备份回滚）；受限网络/代理环境可能失败。**代码签名发布仍未完成：缺少可用证书与签名工具，首装绿色包仍未做 Authenticode 代码签名**；自更新清单签名不能证明首次运行包来源，也不能防止持有私钥的攻击者。详见 docs/UPDATE_SIGNING.md。旧 v0.11.x 客户端仍会看到新 tag 并可能把源码包覆盖到旧 clone，之后重启会触发新版部署/迁移；旧版已有安全窗口无法由新版彻底消除。
 - 卸载程序会永久取消本工具的 Windows 更新锁定并删除程序和备份；仅在确认恢复 Windows 更新后再删除。
 - 安全更新识别是启发式规则：依赖 Windows Update 返回的类别名/MSRC 严重性；不同系统语言或第三方更新可能识别不准，使用“只选安全更新”后请自己核对勾选结果。
 - 更新完成后自动重启选项会实际调用 shutdown.exe 计划重启；如果安装只是部分成功、结果要求重启但没有完全成功，或者系统未确认重新上锁，则不会自动重启。使用时请先保存工作，以免 60 秒倒计时造成数据丢失。
@@ -407,12 +410,13 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - 高 DPI 使用 Per-Monitor V2 和手工窗体缩放；已在 150% 缩放下验证主窗口、设置、数据与历史、诊断与修复、更新选择和更新通知。当前测试环境只有一台显示器，显示器间移动时的动态 DPI 变化仅通过调用缩放函数的模拟方式验证，未在真实多显示器环境中移动测试；125%/175% 等其它缩放比例和其它 Windows 版本尚未逐一验证。
 - 界面语言只提供简体中文与 English。跟随系统时，系统界面语言为中文则使用简体中文，否则使用 English；选择停止约 0.25 秒后自动保存，关闭设置时提交未落盘选择；若语言已保存但其他系统副作用失败，错误提示会说明关闭后仍会重启，取消不会回滚已保存语言。在防抖窗口内点击诊断会先处理语言选择，若因此重启，诊断窗口需重启后重开。实际语言变化时 GUI 会自动重启并确认新进程存活。
 - 如果标准用户安装/开启功能时在 UAC 中输入了另一个管理员凭据，登录启动、每月提醒和“当前用户桌面”启动器会绑定到提权后的管理员账户，而不是原先的标准用户；包若位于标准用户 profile 下，管理员可能无法读取。任务名 WinUpdateLock-Startup/Reminder/AutoRelock 为全机固定名，不同用户的同名任务会互相覆盖；当前版本按单管理员所有者/单用户使用设计，未实现 original-user 捕获或 per-user 任务名。
-- **首次运行信任边界**：当前绿色包未签名，UAC 提权后执行的仍是包内脚本；release-manifest/哈希只能检测包内意外损坏或部分复制，不能证明发布者。标准用户可写目录中的包在 UAC 同意前后被替换即可获得管理员代码执行；请只从官方 Releases 下载、核对 SHA-256，并在受控账户下运行。真正缓解需要代码签名/签名清单或受信任 bootstrap，当前未实现。
+- **首次运行信任边界**：自 v0.12.3 起内置更新器会验证自更新清单的 Ed25519 签名，但首次运行的绿色包本身仍未做 Authenticode 代码签名，UAC 提权后执行的仍是包内脚本；release-manifest/哈希只能检测包内意外损坏或部分复制，不能证明发布者。标准用户可写目录中的包在 UAC 同意前后被替换即可获得管理员代码执行；请只从官方 Releases 下载、核对 SHA-256，并在受控账户下运行。真正缓解首次运行信任还需要 Authenticode 代码签名或受信任 bootstrap，当前未实现。
 - **提权链环境加固**：Core 在加载任何 PowerShell 模块/自提权前把 PSModulePath 收紧为系统模块目录；.cmd 启动器也先清理 PSModulePath；PowerShell、schtasks、cmd、shutdown、explorer 路径改用 Environment.SystemDirectory 或已知文件夹，不再读取可被用户环境覆盖的 SystemRoot/ProgramFiles（见 TESTING T141）。同用户中完整性进程仍可能持久篡改其他用户环境变量（如 .cmd 初始 %SystemRoot% 或 ProgramData 覆盖；后者另有数据目录所有者/ACL 校验），这属于 UAC 同用户信任边界；未签名首次运行包仍需信任来源。
 - 需要 64 位 Windows 11 与 64 位 Windows PowerShell 5.1；32 位 PowerShell/ProgramFiles 重定向未支持。
 - 从桌面/任务直接启动受保护运行目录时，不重新执行完整 manifest/ACL 全量校验（部署和自更新时已校验）；管理员对 Program Files 的篡改不在保护范围。
 - WinUpdateLock-SystemTaskAction 为按需 SYSTEM 临时任务，执行程序数据目录中受 ACL 保护的 SystemTaskAction.ps1 副本；它不是持久迁移对象，卸载会删除，迁移不会主动改写旧 helper 任务。
 - v0.12.0 的运行时部署、自更新、任务/快捷方式迁移、卸载清理和清单/构建已在隔离临时副本/桩中验证。v0.12.1 在 VMware Workstation 新建的 Windows 11 Pro 26H2 en-US 临时管理员 VM 中补做了真实管理员环境验收：UAC 干净首装、Program Files/owner/ACL、manifest/健康检查、旧版 v0.11.2 任务/快捷方式/数据迁移、绿色包卸载、运行目录自身卸载与英文 Windows 启动器创建；详见 docs/TESTING.md T142-T147 与 docs/vm-acceptance/README.md。仍未在 VM 覆盖：代码签名/自更新签名、标准用户 UAC、多管理员/多用户、旧 v0.11.x tag 自动更新真实客户端、中文区域旧快捷方式实机、Windows Update 锁定/更新流程、自更新联网下载/重启、多显示器/DPI；VM 为 BIOS/MBR 且 Windows 在 D:，旧 v0.11.2 在英文 Windows 不能创建其中文名快捷方式（验收用等价 ASCII 替身；新版已修复新装/保存）。最终 v0.12.1 构建/发布资产验证见 docs/TESTING.md T148：45 payload + manifest = 46 归档文件，SHA-256 3A45E9594498DC29A2DD550FA4BECC6322BA477F3A0E165981109BFEA9396622，Release id 506379723，tag v0.12.1 → commit b3baf04。v0.12.2 在同一 VM 完成首次设置默认路径（T150：Locked/backup/快捷方式/Startup/摘要/卸载）、跳过路径（T151：Unlocked/无 backup/无快捷方式/无 Startup/提示/卸载）、旧 v0.11.2 升级回归（T152：不弹首次设置、迁移/数据/卸载）、升级/跳过门槛修复（T154：v0.12.1 未配置与仅旧数据 marker 升级均不弹首次设置）、最终构建键盘路径（T155：初始焦点 Get started，Enter 执行默认三项，摘要 Enter OK，状态与卸载通过）和友好入口实机启动；首次设置/摘要/跳过窗口由 VM 内 UI 自动化点击，T155 以 Enter 验证键盘路径，UAC 由主机键盘批准，VM 界面为 en-US；详见 docs/TESTING.md T149-T155 与 docs/vm-acceptance/README.md。仍未覆盖标准用户/多用户、中文区域首次设置实机点选、旧 tag 自动更新真实客户端、自更新联网、Windows Update 引擎/任务真实触发、多显示器/DPI；T154 已修复审查发现的首次设置触发门槛问题（已有安装/跳过升级不再重弹）；v0.12.2 最终构建/发布资产验证已完成（T153）：77 payload + manifest = 78 归档文件，8,602,845 bytes，SHA-256 D66AE484D1AB560E12DD12AC007247187E00E46C832B3A1202B150F4754967A7；Release id 506421574，tag v0.12.2（annotated 9baf8d9 → commit 7cab4a7）；资产已上传并从发布页复验，T154/T155 使用 63-file 构建 E712816F…，发布构建仅增加文档/截图/验收日志。
+- **v0.12.3 验证（宿主机，非 VM）**：临时 VM/ISO 已按用户要求清理，本轮未重建 VM 做真实管理员首装/UAC 验收；在宿主机完成 T156-T158、T160-T161（验签器 RFC 8032 与篡改/错误密钥/备份密钥、签名工具、客户端接受/拒绝矩阵、本地临时副本更新与旧 v0.12.2 客户端兼容/白名单测试、更新说明标题解析修复、静态/包检查）；T159 在发布后对真实 Release 资产做下载/验签/临时副本更新并补记；详见 docs/TESTING.md。首次运行信任、Authenticode 代码签名、标准用户/多用户、Windows Update 引擎等仍如前述未覆盖。
 - 本项目只处理 Windows 更新，不涉及激活、绕过许可或破坏 Defender。
 
 ## 路线图
@@ -425,7 +429,7 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - [x] 更新超时自动上锁（SYSTEM 计划任务守护，GUI 被强制结束后仍生效）
 - [x] 更新窗口期间保持“自动更新关闭”，只安装用户勾选的更新
 - [x] 键盘快捷键
-- [x] WinUpdateLock 自身软件更新（GitHub Releases 绿色资产 + manifest 校验；无资产时回退 tags 源码）
+- [x] WinUpdateLock 自身软件更新（GitHub Releases 签名清单 + Ed25519 验签 + 资产大小/SHA-256；v0.12.3 起移除 tags 源码回退）
 - [x] 卸载程序（恢复 Windows 更新并清理任务/快捷方式/数据/程序）
 - [x] 只装安全更新预设
 - [x] 更新完成后自动重启选项
@@ -445,7 +449,8 @@ WinUpdateLock 可以从 GitHub Releases 获取自身的新版本；升级来自�
 - [x] 原生高 DPI 适配（Per-Monitor V2，150% 实测）
 - [x] 后台作业取消/超时与多会话并发隔离
 - [x] 多语言（简体中文 / English；跟随系统设置，界面/帮助/日志/命令行同步切换）
-- [ ] 代码签名发布与自更新签名验证
+- [x] 自更新清单 Ed25519 签名与主/备内置公钥（v0.12.3）
+- [ ] Authenticode 代码签名发布（首装绿色包与脚本）
 
 ## License
 

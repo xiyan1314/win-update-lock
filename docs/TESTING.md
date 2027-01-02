@@ -1,5 +1,26 @@
 # 测试记录
 
+## v0.12.3（Ed25519 自更新清单签名，2027-01-02）
+
+| 编号 | 测试 | 结果 |
+|---|---|---|
+| T156 | 内嵌 Ed25519 验签器（RFC 8032 + 拒绝场景） | 在 Windows PowerShell 5.1/.NET Framework 下加载 `UpdateLock.Core.ps1` 的内嵌验签器。RFC 8032 TEST 1/2/3（空消息、1 字节、2 字节）全部通过；篡改签名、错误消息、错误公钥均拒绝；S≥L 拒绝；小阶公钥（identity）、小阶 R、非规范 y≥p 公钥、非法 hex、过短公钥均拒绝。结果：`RFC_ALL_OK=True`、`SMALL_ORDER_ALL_OK=True`。验证逻辑为无外部依赖的 C# `WulEd25519.Verifier`，仅首次验签时 Add-Type，初始化/编译失败时更新失败关闭。证据：`wul-v0123-evidence/T156-rfc-core.txt`、`T156-smallorder.txt`（临时测试脚本，位于 `%TEMP%`）。 |
+| T157 | 清单构建/签名/验证工具（`tools/update_signing.py`） | 39/39 通过：19 项（主/备密钥对应公钥 hex 与 Core 内置一致；`build-manifest` 字段与确定性；主/备签名/验证；错误密钥/交叉验证/篡改/keyId 不匹配、非法 version/tag/repository/zip 名拒绝）+ 20 项加固（keygen 目录 ACL 仅当前用户/SYSTEM/Administrators、无 Users/Everyone；拒绝已存在/非空目录与仓库内目录；生成密钥可签/验；重复 JSON key、多余字段、bool format、尾随换行/空白 signature/keyId、非法 JSON/公钥、sign-manifest 非法/重复字段清单均拒绝）。私钥只在仓库外使用，未打印/未入库。证据：`wul-v0123-evidence/T157-signing-tool.txt`、`T157-signing-tool-final.txt`（实际 v0.12.3 zip）、`T157-hardening.txt`。 |
+| T158 | 客户端验签/选择/绑定/拒绝矩阵（本地夹具） | 43 项通过（`RESULT pass=43 fail=0`）：本地已签名清单（v0.12.3、fixture zip）经主/备密钥均可接受；`Get-AppUpdateInfo` 在 mock 网络下返回签名标记/keyId/资产字段；缺失清单资产、缺失签名资产、zip URL 不匹配、资产 state 非 uploaded、Release 大小与清单不一致、签名篡改、错误密钥、未知 keyId、信封畸形/多余字段/错误 algo/format/签名长度、清单 schema（format/algorithm/repo/version/tag/assetName/assetUrl/assetSize/SHA-256、额外/缺失字段、类型错误、大小写字段名）、ExpectedAssetSize 不匹配、重复最高 Release、无合规 Release 全部拒绝；最新 Release 缺签名时不回退到旧的合规 Release；无更新/当前版本更高时不读取签名清单。另有 14 项安装入口测试（`RESULT pass=14 fail=0`）：SignatureVerified 缺失/false、未知/空 keyId、错误 repo/tag/assetName/URL/SHA-256（小写）、size=0/超限、非法版本，都在 `Initialize-AppData`/下载之前拒绝；主/备有效签名信息通过验证并到达初始化阶段。证据：`wul-v0123-evidence/T158-helper-tests.txt`、`T158-invoke-refusal.txt`。 |
+| T160 | v0.12.3 静态/本地化/密钥卫生 | 8 个产品脚本 Parser 0 错误；BOM 约定保持（Core/GUI/CLI/Runtime/Reminder/Uninstall 有 BOM；Localization/SystemTaskAction 无 BOM）；T() 字面量 876 与 `locales/en-US.json` 876 完全一致（missing=0 extra=0）；Core 版本 0.12.3、GUI 头 0.12.3；未新增 `UpdateLock.Ed25519.ps1` 或其他运行时文件名；工作树无 `*.pem`/私钥文件、无 `BEGIN ... PRIVATE KEY` 内容命中、git 跟踪无密钥路径；`tools/update_signing.py` py_compile 通过。构建包检查 15/15：最终构建 78 payload + manifest = 79 归档文件；无 `tools/`/`.git`/`docs/UPDATE_SIGNING.md`/私钥/`__pycache__`/`UpdateLock.Ed25519.ps1`，zip SHA-256 与 .sha256 一致，release-manifest 哈希与归档一致，四资产存在；最终 SHA/Release 细节见 T159。证据：`wul-v0123-evidence/T160-static.txt`、`T160-final.txt`。 |
+| T161 | 更新说明标题解析回归（全角括号，既有缺陷） | 复核发现 `Get-AppReleaseNotes` 的标题正则只接受空白/行尾，`## v0.12.3（2027-01-02，…）` 这类全角左括号标题会读取失败（v0.12.2 已有同样问题，导致更新通知/CLI 显示“无法读取更新说明”）。修复为接受空白、全角 `（`、半角 `(` 或行尾，并保留版本边界。本地 CHANGELOG mock 4/4：v0.12.3 说明读取成功（含 Ed25519、仅本版本）；v0.12.2 说明读取成功（不含 v0.12.3）；`## v0.12.30` 不会被当作 v0.12.3（正确拒绝）；不存在的 v9.9.9 拒绝（`T161_OK=True`）。证据：`wul-v0123-evidence/T161-release-notes.txt`。 |
+| T159 | v0.12.3 最终构建与发布资产验证 | **待发布后补记**（最终构建计数/SHA-256、tag/commit、Release id、4 资产重新下载、主/备验签、v0.12.3 临时副本更新、旧 v0.12.2 自更新兼容与白名单、无私钥进入资产）。 |
+
+### 备注（v0.12.3）
+
+- 环境：Windows 11 25H2 家庭中文版（64 位），Windows PowerShell 5.1.26100.10248，.NET Framework 4.0.30319；Python `cryptography`（仅构建期签名工具使用）；未使用 OpenSSL 作为客户端验签依赖。
+- **本轮没有真实 VM 验收**：临时 VM/ISO 已按用户要求清理，未重建；T156-T158、T160-T161 在宿主机完成，T159 的发布前本地临时副本测试已完成、发布后真实 Release 复核待补记（测试结束清理 `%TEMP%` 临时文件）。真实管理员首装/UAC/Program Files/ACL、Windows Update 引擎、标准用户/多用户、中文区域界面等未在本轮复验；v0.12.2 的 VM 验收记录（T143-T155）仅继续证明 v0.12.2 及之前的行为。
+- T158 的安装入口测试与 T159 的发布前本地临时副本更新测试使用测试桩替换 `Test-IsAdministrator` 与 `Initialize-AppData`（或旧版的等价函数）、数据目录指向临时目录；下载/验签/校验/解压/备份/复制/回滚代码为真实 Core 代码，但**不是真实 UAC 提权安装到 Program Files**。不要将其表述为真实管理员安装测试。
+- 密钥：主/备私钥保存在仓库外目录（ACL 限当前用户/SYSTEM/Administrators），本文件和所有证据不含私钥内容或 token；公钥 hex 为公开信息。发布者仍需将私钥离线备份；没有私钥口令加密/在线吊销列表（见 docs/UPDATE_SIGNING.md）。
+- 兼容性：验签器内嵌 `UpdateLock.Core.ps1` 而不是新增脚本，旧 v0.12.2 的 payload 白名单无需新增文件名；同版本旧客户端在 T159 预发布/发布后测试中验证可接受 v0.12.3 包（Release zip + .sha256 + manifest）。从 ≤v0.12.2 首次升级到 v0.12.3 不验签（TOFU）；v0.12.3 成功安装后，后续更新才强制验证签名清单。绿色包本体仍未做 Authenticode 代码签名；自更新清单签名不验证首装包。
+- 独立审查：`crypto-reviewer` 只读安全审查无阻塞发现；加固前与复检的验签器 201/201、解析 75/75、发布绑定 31/31 + 14/14、工具 40/40 通过。非阻塞建议已处理：keygen 改为新建目录、按当前用户 SID（`whoami /user`）收紧 ACL、失败关闭；初版因 `whoami` 文本编码导致 icacls 失败的实现已修复，并用 `Get-Acl` 实测仅当前用户/SYSTEM/Administrators；工具严格 JSON 重复键/尾随空白/类型、sign-manifest 签前 schema 校验；Core 要求 zip 资产 `state=uploaded`、签名 hex 用 `\z` 锚点并移除空白容忍。`update-flow-reviewer` 只读集成审查无安全/完整性阻塞：确认签名先于解析/下载、无标签回退、大小/SHA 先于解压、旧 v0.12.2 白名单接受 79 归档、876 资源与发布包新鲜；另发现上述更新说明标题解析既有缺陷与两处文档不准确（Release body 不使用、T159 状态），均已修复（T161、docs/UPDATE_SIGNING.md）。发布前本地安装测试（新 v0.12.3 临时副本 + 旧 v0.12.2 updater）通过，计入 T159 预发布部分。
+- 信任边界：GitHub 账户/Release 资产被篡改但未持有私钥时，v0.12.3+ 客户端拒绝未签名/不匹配的更新；Release 正文/CHANGELOG 只是未签名的展示内容；删除/替换较新 Release 可造成不更新/拒绝，但无法让 v0.12.3+ 信任未签名包。持有主/备私钥者可签出客户端接受的新版本，这是密钥管理的边界。
+
 ## v0.12.2（首次设置引导 + 友好入口，2027-01-01）
 
 | 编号 | 测试 | 结果 |

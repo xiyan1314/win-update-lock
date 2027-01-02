@@ -154,8 +154,12 @@ switch ($Action) {
     'checkupdate' {
         try {
             $info = Get-AppUpdateInfo
+            if ($info.UpdateAvailable -and (($info.SignatureVerified -ne $true) -or [string]::IsNullOrWhiteSpace([string]$info.SigningKeyId))) {
+                throw (T '更新清单签名未通过验证，已拒绝提供自动更新。')
+            }
             if ($info.UpdateAvailable) {
                 Write-Host ((T '发现新版本 ') + $info.LatestVersion + (T '（当前 ') + $info.CurrentVersion + (T '）'))
+                Write-Host ((T '更新清单签名校验通过（Ed25519，密钥: ') + [string]$info.SigningKeyId + (T '）。'))
                 Write-Host ((T '手动下载地址: ') + $script:AppRepositoryUrl)
                 if ($info.Notes) {
                     Write-Host ''
@@ -170,6 +174,7 @@ switch ($Action) {
         } catch {
             Write-Host ((T '检查更新失败: ') + $_.Exception.Message)
             Write-Host ((T '手动下载地址: ') + $script:AppRepositoryUrl)
+            Write-Host (T '如果错误与签名校验有关，请不要绕过校验手动安装该版本；请等待修复或核对官方说明。')
         }
     }
     'selfcheck' {
@@ -186,8 +191,12 @@ switch ($Action) {
     'updateapp' {
         try {
             $pre = Get-AppUpdateInfo
+            if ($pre.UpdateAvailable -and (($pre.SignatureVerified -ne $true) -or [string]::IsNullOrWhiteSpace([string]$pre.SigningKeyId))) {
+                throw (T '更新清单签名未通过验证，已拒绝提供自动更新。')
+            }
             if ($pre.UpdateAvailable) {
                 Write-Host ((T '发现新版本 ') + $pre.LatestVersion + (T '（当前 ') + $pre.CurrentVersion + (T '）'))
+                Write-Host ((T '更新清单签名校验通过（Ed25519，密钥: ') + [string]$pre.SigningKeyId + (T '）。'))
                 Write-Host ((T '手动下载地址: ') + $script:AppRepositoryUrl)
                 if ($pre.Notes) {
                     Write-Host ''
@@ -207,6 +216,7 @@ switch ($Action) {
         } catch {
             Write-Host ((T '软件更新失败: ') + $_.Exception.Message)
             Write-Host ((T '手动下载地址: ') + $script:AppRepositoryUrl)
+            Write-Host (T '如果错误与签名校验有关，请不要绕过校验手动安装该版本；请等待修复或核对官方说明。')
         }
     }
     default { Show-Menu }

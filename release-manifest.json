@@ -1,10 +1,10 @@
 {
     "Format":  1,
-    "Version":  "0.12.2",
+    "Version":  "0.12.3",
     "Files":  [
                   {
                       "Path":  "0-先看我.txt",
-                      "Sha256":  "91463A576C1714DD4EECAFB782C033C4FD98CB1569415F6CEAA041CD864C5BBD"
+                      "Sha256":  "E3D18D4D08A8B96731BDD5A9AB939AE42456B7245544C5DEDF40878226ACDEF2"
                   },
                   {
                       "Path":  "1-一键安装并启动.cmd",
@@ -20,7 +20,7 @@
                   },
                   {
                       "Path":  "CHANGELOG.md",
-                      "Sha256":  "FF90364442E945DFBFAD5060C1749F57ABDBB177CA30F5C45BF1A5C6559BF8B7"
+                      "Sha256":  "071AA8626D2DA214CAB527F48560BAAE391A6D74D84E8DA642C9DB751D91F245"
                   },
                   {
                       "Path":  "docs\\RELEASE_NOTES_v0.12.0.md",
@@ -33,6 +33,10 @@
                   {
                       "Path":  "docs\\RELEASE_NOTES_v0.12.2.md",
                       "Sha256":  "7D413CE9077FDFC3003A3D968E274ECA0A8A2E5ECAC2C1B9405038DE0CE5ACFC"
+                  },
+                  {
+                      "Path":  "docs\\RELEASE_NOTES_v0.12.3.md",
+                      "Sha256":  "8D9240557E17A7758E2CA0013AA24D3BAA5B487E9B2A7AC1952DD506BD2C3994"
                   },
                   {
                       "Path":  "docs\\screenshot-data-history.png",
@@ -96,7 +100,7 @@
                   },
                   {
                       "Path":  "docs\\TESTING.md",
-                      "Sha256":  "A8556D1EC147E45C35F4E12A0FC14D0E2F9460E12EC045B469F9DF92C5D3692E"
+                      "Sha256":  "45AFEE538CA7AEA8030083499852CD9853C568CA5EE177EE1931B88553A9BA76"
                   },
                   {
                       "Path":  "docs\\vm-acceptance\\clean-after.txt",
@@ -256,15 +260,15 @@
                   },
                   {
                       "Path":  "locales\\en-US.json",
-                      "Sha256":  "DA6AC32A99340B27814884D27BE2C4BE1B8B43F3C2F0165192B40BCF485AFE28"
+                      "Sha256":  "46BDE7A89D2F2FFE5D1B633C48E6A619CFF3035AB6B4535323D2E84656EE536E"
                   },
                   {
                       "Path":  "README.en.md",
-                      "Sha256":  "A62D09FBDA5E56F5CFFA58D811785386600B5491658DAE9137EE53FC4658764F"
+                      "Sha256":  "9B5BD918CB826119F772122F30C1A0A33432F50A4ECA77618DBA00FE95071DD7"
                   },
                   {
                       "Path":  "README.md",
-                      "Sha256":  "207F31BCC8939BF2348BC9F6D418B24D1482E4D223EABA6DC6FCBD5DF29E4A63"
+                      "Sha256":  "692615AAB15DCF3606058B3EF697E8C51D8FFA716F48B9DAD7EBC7255027E51A"
                   },
                   {
                       "Path":  "SystemTaskAction.ps1",
@@ -284,7 +288,7 @@
                   },
                   {
                       "Path":  "UpdateLock.Core.ps1",
-                      "Sha256":  "3F26C23871C8A2061E0AB3A4539F4B3A57C86F93994D6981F9B6492A9559C98A"
+                      "Sha256":  "6F5C6AAC0165C46146527B09B0D596562C047351BC7A5649D639E142C1B6023C"
                   },
                   {
                       "Path":  "UpdateLock.GUI.cmd",
@@ -292,7 +296,7 @@
                   },
                   {
                       "Path":  "UpdateLock.GUI.ps1",
-                      "Sha256":  "AD1BDDB93EB824E7DA1D985FED7CCA1D8A829B9A01F828D797A8D0568532B255"
+                      "Sha256":  "B9D59B9DE1CD674AF8D0A175D2EC00E453D8D2811ADBD7B6963F3F30C4514CCC"
                   },
                   {
                       "Path":  "UpdateLock.Localization.ps1",
@@ -300,7 +304,7 @@
                   },
                   {
                       "Path":  "UpdateLock.ps1",
-                      "Sha256":  "0D77D83B12F02CA92F3BA9E3FFC57E71D5F3976F5F0A333AE0E5E95FDFD1B319"
+                      "Sha256":  "333D9D2C66475F868E30A57E8E11A57FBB50C9F38EF6BB03E307B4D27BF3B469"
                   },
                   {
                       "Path":  "UpdateLock.Reminder.ps1",

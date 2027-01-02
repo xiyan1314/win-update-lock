@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 <#
-    WinUpdateLock GUI (v0.12.2)
+    WinUpdateLock GUI (v0.12.3)
     Requires: UpdateLock.Core.ps1, SystemTaskAction.ps1, and optionally assets\win-updatelock.ico
     in the same folder. Handles long operations (lock/unlock/update queries/install)
     in background jobs and re-locks automatically after an update run.
@@ -4103,14 +4103,19 @@ function Show-AppUpdateCheckResult {
     if (-not $info) {
         if (-not $errText) { $errText = (T '未收到软件更新检查结果。') }
         Send-UpdateBalloon ((T '自动检查软件更新失败。手动下载地址: ') + $script:AppRepositoryUrl)
-        [void](Show-AppUpdateNotice -TitleText (T 'WinUpdateLock 无法检查软件更新') -MessageText ((T '自动检查软件更新失败：') + $errText + [Environment]::NewLine + [Environment]::NewLine + (T '你可以打开下面的 GitHub 地址查看并手动下载新版本；是否更新由你决定。')) -Url $script:AppRepositoryUrl)
+        [void](Show-AppUpdateNotice -TitleText (T 'WinUpdateLock 无法检查软件更新') -MessageText ((T '自动检查软件更新失败：') + $errText + [Environment]::NewLine + [Environment]::NewLine + (T '你可以打开下面的 GitHub 地址查看并手动下载新版本；是否更新由你决定。') + [Environment]::NewLine + (T '如果错误与签名校验有关，请不要绕过校验手动安装该版本；请等待修复或核对官方说明。')) -Url $script:AppRepositoryUrl)
         return
     }
     if (-not $info.UpdateAvailable) {
         Show-UiMessage ((T '当前已是最新版本 v') + $info.CurrentVersion + (T '。')) 'WinUpdateLock' 'Information'
         return
     }
-    $msg = (T '发现 WinUpdateLock 新版本 v') + $info.LatestVersion + (T '（当前 v') + $info.CurrentVersion + (T '）。') + [Environment]::NewLine + [Environment]::NewLine + (T '你可以点“自动更新”下载并安装，也可以打开下面的 GitHub 地址手动下载；是否更新由你决定。') + [Environment]::NewLine + (T '自动更新会备份旧程序文件，Windows 更新锁定状态不受影响。')
+    if (($info.SignatureVerified -ne $true) -or [string]::IsNullOrWhiteSpace([string]$info.SigningKeyId)) {
+        Show-UiMessage (T '更新清单签名未通过验证，已拒绝提供自动更新。') 'WinUpdateLock' 'Warning'
+        return
+    }
+    $signatureText = [Environment]::NewLine + (T '更新清单签名校验通过（Ed25519，密钥: ') + [string]$info.SigningKeyId + (T '）。')
+    $msg = (T '发现 WinUpdateLock 新版本 v') + $info.LatestVersion + (T '（当前 v') + $info.CurrentVersion + (T '）。') + [Environment]::NewLine + [Environment]::NewLine + (T '你可以点“自动更新”下载并安装，也可以打开下面的 GitHub 地址手动下载；是否更新由你决定。') + [Environment]::NewLine + (T '自动更新会先校验更新清单的 Ed25519 签名，再下载并校验安装包。') + [Environment]::NewLine + (T '自动更新会备份旧程序文件，Windows 更新锁定状态不受影响。') + $signatureText
     $notesText = [string]$info.Notes
     if ([string]::IsNullOrWhiteSpace($notesText)) {
         $notesText = (T '未能读取该版本的更新说明。')
@@ -4135,7 +4140,7 @@ function Show-AppUpdateInstallResult {
     if (-not $res) {
         if (-not $errText) { $errText = (T '未收到软件更新结果。') }
         Send-UpdateBalloon ((T '自动更新失败。手动下载地址: ') + $script:AppRepositoryUrl)
-        [void](Show-AppUpdateNotice -TitleText (T 'WinUpdateLock 自动更新失败') -MessageText ((T '自动更新失败：') + $errText + [Environment]::NewLine + [Environment]::NewLine + (T '你可以打开下面的地址手动更新；是否更新由你决定。')) -Url $script:AppRepositoryUrl)
+        [void](Show-AppUpdateNotice -TitleText (T 'WinUpdateLock 自动更新失败') -MessageText ((T '自动更新失败：') + $errText + [Environment]::NewLine + [Environment]::NewLine + (T '你可以打开下面的地址手动更新；是否更新由你决定。') + [Environment]::NewLine + (T '如果错误与签名校验有关，请不要绕过校验手动安装该版本；请等待修复或核对官方说明。')) -Url $script:AppRepositoryUrl)
         return
     }
     if ($res.Installed) {
